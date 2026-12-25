@@ -53,8 +53,8 @@ fn grouped_tables_keep_values_and_totals() {
     assert_eq!(name, "Sales");
     let bytes = Cursor::new(exported.bytes.clone());
     let mut book: Xlsx<_> = open_workbook_from_rs(bytes).unwrap();
-    book.load_merged_regions().unwrap();
-    assert!(book.merged_regions().is_empty(), "Excel cannot sort merged cells");
+    let merged = book.merge_cells_by_sheet_name("Sales").unwrap();
+    assert!(merged.is_empty(), "Excel cannot sort merged cells");
     assert_eq!(rows[0][0], Data::String("Date".into()));
     let records = data["Sales"]["rows"].as_array().unwrap();
     let dated = rows.iter().filter(|r| matches!(r[0], Data::DateTime(_))).count();
