@@ -266,6 +266,11 @@ fn misspelled_functions_are_found_without_running() {
         assert_eq!(problem(source), None, "{source}");
     }
     assert!(f.scripts.check_transform("rows.map(|r| net(r.qty))").is_ok());
+    let method = f.scripts.compile("\"a\".to_uper()", false).unwrap_err();
+    assert!(method.message.contains("\"to_uper\""), "{method}");
+    assert!(f.scripts.check_transform("rows.filterr(|r| r.qty > 1)").is_err());
+    let own = "let tool = #{ twice: |x| x * 2 }; [#{ a: tool.twice(2) }]";
+    assert!(f.scripts.check_transform(own).is_ok());
     let transform = f.scripts.check_transform("let x = 1;\nrows.map(|r| nett(r.qty))");
     assert_eq!(transform.unwrap_err().line, 2);
 }

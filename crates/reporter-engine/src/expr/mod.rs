@@ -246,11 +246,20 @@ fn check_calls(
         names.extend(language.map(String::from));
         names
     });
+    // Only an object made by the script can bring methods of its own.
+    let mut own_methods = false;
+    ast.walk(&mut |path| {
+        own_methods |= matches!(path.last(), Some(ASTNode::Expr(rhai::Expr::Map(..))));
+        !own_methods
+    });
     let mut unknown = None;
     ast.walk(&mut |path| {
         let (call, position) = match path.last() {
             Some(ASTNode::Expr(rhai::Expr::FnCall(call, position))) => (call, *position),
             Some(ASTNode::Stmt(Stmt::FnCall(call, position))) => (call, *position),
+            Some(ASTNode::Expr(rhai::Expr::MethodCall(call, position))) if !own_methods => {
+                (call, *position)
+            }
             _ => return true,
         };
         let name = call.name.as_str();
