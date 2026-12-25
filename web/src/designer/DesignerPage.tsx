@@ -23,6 +23,7 @@ import { Fragment, type KeyboardEvent, useEffect, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
+import { useKeepOpen } from "../session";
 import type { Opened, Problem, Prompt } from "../types";
 import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, useTitle } from "../ui";
 import { announce, notify } from "../ui/announce";
@@ -104,6 +105,7 @@ function Designer() {
   const state = useDesigner();
   const { report, id, folderId, baseVersion, publishedVersion, selection, zoom, snap } = state;
   const dirty = isDirty(state);
+  useKeepOpen(dirty);
   const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();

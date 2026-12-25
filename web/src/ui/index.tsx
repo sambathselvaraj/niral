@@ -20,6 +20,7 @@ import {
 import { Link } from "react-router";
 import { errorText } from "../api";
 import { BRAND } from "../brand";
+import { useKeepOpen } from "../session";
 import { dismiss, notify, useAnnouncer } from "./announce";
 
 interface ButtonProps {
@@ -28,6 +29,8 @@ interface ButtonProps {
   /** Makes it a link that looks like a button. */
   href?: string;
   download?: string;
+  /** Opens the link in a new tab. */
+  target?: "_blank";
   /** Read out instead of the text, where the text alone is not clear enough. */
   label?: string;
   /** Shown on hover. */
@@ -316,6 +319,7 @@ export function Dialog({ title, onClose, children, footer, size, dirty, onSubmit
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [asking, setAsking] = useState(false);
+  useKeepOpen(dirty ?? false);
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();

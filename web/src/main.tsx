@@ -8,12 +8,13 @@ import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from
 import { ApiError, errorText, setSignedOutHandler } from "./api";
 import { Connections } from "./pages/Connections";
 import { Layout } from "./pages/Layout";
+import { SessionEnded } from "./pages/SessionEnded";
 import { Library } from "./pages/Library";
 import { People } from "./pages/People";
 import { Runs } from "./pages/Runs";
 import { Schedules } from "./pages/Schedules";
 import { SignIn } from "./pages/SignIn";
-import { setMe, useMe } from "./session";
+import { endSession, useMe, useUnsaved } from "./session";
 import { reporterTheme } from "./theme/built/reporter";
 import { Announcements, AppLink, Empty, ErrorNote } from "./ui";
 
@@ -30,11 +31,12 @@ const queries = new QueryClient({
     },
   },
 });
-setSignedOutHandler(() => setMe(queries, null));
+setSignedOutHandler(() => endSession(queries));
 
 /** Shows the sign-in page in place of whatever was asked for, which then appears after it. */
 function Gate() {
   const me = useMe();
+  const ended = useUnsaved((s) => s.sessionEnded);
   if (me.isPending) return null;
   if (me.error) {
     return (
@@ -47,6 +49,7 @@ function Gate() {
   return (
     <Suspense fallback={<main className="page">Loading…</main>}>
       <Outlet />
+      {ended && <SessionEnded />}
     </Suspense>
   );
 }

@@ -1,4 +1,6 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { create } from "zustand";
 import { api, ApiError } from "./api";
 import type { Folder, User } from "./types";
 
@@ -24,6 +26,24 @@ export function setMe(queries: QueryClient, user: User | null) {
   // The page follows this one entry, so it is changed in place and not dropped.
   queries.setQueryData(["me"], user);
   queries.removeQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+}
+
+/** How much on the page is not saved, and whether the session ended in the meantime. */
+export const useUnsaved = create(() => ({ count: 0, sessionEnded: false }));
+
+/** Keeps the page open when the session ends, for as long as `unsaved` is true. */
+export function useKeepOpen(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return;
+    useUnsaved.setState((s) => ({ count: s.count + 1 }));
+    return () => useUnsaved.setState((s) => ({ count: s.count - 1 }));
+  }, [unsaved]);
+}
+
+/** The server no longer knows this session. */
+export function endSession(queries: QueryClient) {
+  if (useUnsaved.getState().count > 0) useUnsaved.setState({ sessionEnded: true });
+  else setMe(queries, null);
 }
 
 /** For pages that are only shown while signed in. */
