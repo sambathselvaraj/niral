@@ -145,7 +145,7 @@ impl Scripts {
         }
     }
 
-    fn eval_many(&self, expr: &Expr, context: &Context) -> Result<ParamValue, EvalError> {
+    pub fn eval_many(&self, expr: &Expr, context: &Context) -> Result<ParamValue, EvalError> {
         let mut scope = Scope::new();
         let fields = context.current().map_or(Dynamic::UNIT, Dynamic::from);
         scope.push_dynamic("fields", fields);
@@ -355,17 +355,9 @@ fn table_from_maps(source: &[Column], rows: Vec<Map>) -> Result<DataTable, ExprE
         .enumerate()
         .map(|(i, name)| {
             let first = values.iter().map(|r| &r[i]).find(|v| !v.is_null());
-            let data_type = match first {
-                Some(Value::Bool(_)) => DataType::Boolean,
-                Some(Value::Int(_)) => DataType::Integer,
-                Some(Value::Decimal(_)) => DataType::Decimal,
-                Some(Value::Date(_)) => DataType::Date,
-                Some(Value::DateTime(_)) => DataType::DateTime,
-                Some(Value::Text(_)) => DataType::Text,
-                Some(Value::Null) | None => {
-                    source.iter().find(|c| c.name == name).map_or(DataType::Text, |c| c.data_type)
-                }
-            };
+            let data_type = first.and_then(Value::data_type).unwrap_or_else(|| {
+                source.iter().find(|c| c.name == name).map_or(DataType::Text, |c| c.data_type)
+            });
             Column { name, data_type }
         })
         .collect();

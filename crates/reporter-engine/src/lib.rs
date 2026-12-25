@@ -9,6 +9,7 @@ pub mod format;
 pub mod image;
 mod layout;
 pub mod model;
+mod params;
 pub mod pdf;
 pub mod text;
 pub mod units;
@@ -18,6 +19,7 @@ pub use compile::Problem;
 pub use control::{Control, Stop};
 pub use expr::ParamValue;
 pub use layout::{MAX_PAGES, Warning};
+pub use params::resolve as resolve_params;
 
 use chrono::{DateTime, Utc};
 use display::DisplayList;

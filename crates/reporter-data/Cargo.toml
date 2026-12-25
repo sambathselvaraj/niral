@@ -1,0 +1,25 @@
+[package]
+name = "reporter-data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+calamine = { version = "0.40", features = ["chrono"] }
+chrono.workspace = true
+chrono-tz.workspace = true
+csv = "1"
+futures-util = { version = "0.3", default-features = false }
+reporter-engine.workspace = true
+rusqlite = { version = "0.43", features = ["bundled", "hooks", "limits", "column_decltype"] }
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zip = { version = "9", default-features = false }
+
+[lints]
+workspace = true

@@ -104,20 +104,74 @@ pub struct Parameter {
     pub multi: bool,
     #[serde(default)]
     pub required: bool,
+    /// A value, a list if `multi`, or an `=expression` such as `=today()`.
     #[serde(default)]
     pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub options: Option<Options>,
+}
+
+/// The pick list of a parameter. Only listed values are accepted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum Options {
+    List {
+        items: Vec<OptionItem>,
+    },
+    /// Read from a dataset that does not itself use parameters.
+    Dataset {
+        dataset: String,
+        value: String,
+        label: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OptionItem {
+    pub value: serde_json::Value,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dataset {
     pub name: String,
+    /// `None` when the caller supplies the data, as the command line does.
+    #[serde(default)]
+    pub source: Option<Source>,
     /// Column types that replace whatever the source reports.
     #[serde(default)]
     pub column_types: Vec<ColumnType>,
     /// Script that receives `rows` and returns the rows to report on.
     #[serde(default)]
     pub transform: Option<String>,
+}
+
+/// Where a dataset comes from. Connections, files and shared datasets are named by id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Source {
+    Shared {
+        id: String,
+    },
+    Query {
+        connection: String,
+        /// Refers to report parameters as `:name`.
+        sql: String,
+    },
+    File {
+        id: String,
+        /// Worksheet name. The first sheet if absent.
+        #[serde(default)]
+        sheet: Option<String>,
+        /// For JSON, the dotted path to the list of rows.
+        #[serde(default)]
+        path: Option<String>,
+    },
+    Manual {
+        columns: Vec<ColumnType>,
+        rows: Vec<Vec<serde_json::Value>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

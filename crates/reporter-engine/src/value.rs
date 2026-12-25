@@ -55,6 +55,18 @@ impl Value {
         }
     }
 
+    pub fn data_type(&self) -> Option<DataType> {
+        Some(match self {
+            Value::Null => return None,
+            Value::Bool(_) => DataType::Boolean,
+            Value::Int(_) => DataType::Integer,
+            Value::Decimal(_) => DataType::Decimal,
+            Value::Date(_) => DataType::Date,
+            Value::DateTime(_) => DataType::DateTime,
+            Value::Text(_) => DataType::Text,
+        })
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Null => "null",
@@ -226,12 +238,54 @@ impl DataTable {
             .iter()
             .map(|r| r.iter().map(Value::from_json).collect::<Result<_, _>>())
             .collect::<Result<_, _>>()?;
-        let columns = raw
-            .columns
+        Self::typed(&raw.columns, rows)
+    }
+
+    /// Builds a table, converting every value to its column's type.
+    pub fn typed(
+        columns: &[crate::model::ColumnType],
+        rows: Vec<Vec<Value>>,
+    ) -> Result<Self, String> {
+        let named = columns
             .iter()
             .map(|c| Column { name: c.name.clone(), data_type: c.data_type })
             .collect();
-        DataTable::new(columns, rows)?.with_types(&raw.columns)
+        DataTable::new(named, rows)?.with_types(columns)
+    }
+
+    /// Builds a table from values whose column types are not declared, or only hinted at.
+    /// A hint applies if every value fits it. Mixed columns become text.
+    pub fn inferred(
+        columns: Vec<(String, Option<DataType>)>,
+        mut rows: Vec<Vec<Value>>,
+    ) -> Result<Self, String> {
+        let mut named = Vec::with_capacity(columns.len());
+        for (i, (name, hint)) in columns.into_iter().enumerate() {
+            let values = || rows.iter().filter_map(|r| r.get(i)).filter(|v| !v.is_null());
+            let hinted = hint.filter(|h| values().all(|v| v.convert(*h).is_some()));
+            let data_type = hinted.unwrap_or_else(|| {
+                let mut types = values().map(Value::data_type);
+                let first = types.next().flatten().unwrap_or(DataType::Text);
+                types.flatten().fold(first, |a, b| match (a, b) {
+                    (a, b) if a == b => a,
+                    (DataType::Integer, DataType::Decimal)
+                    | (DataType::Decimal, DataType::Integer) => DataType::Decimal,
+                    (DataType::Date, DataType::DateTime) | (DataType::DateTime, DataType::Date) => {
+                        DataType::DateTime
+                    }
+                    _ => DataType::Text,
+                })
+            });
+            for row in &mut rows {
+                if let Some(value) = row.get_mut(i)
+                    && let Some(converted) = value.convert(data_type)
+                {
+                    *value = converted;
+                }
+            }
+            named.push(Column { name, data_type });
+        }
+        DataTable::new(named, rows)
     }
 
     /// Replaces column types, converting the values.

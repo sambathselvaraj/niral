@@ -1,0 +1,20 @@
+# PostgreSQL for development and tests. Production should use its own password.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: reporter
+      POSTGRES_PASSWORD: ${REPORTER_DB_PASSWORD:-reporter-dev}
+      POSTGRES_DB: reporter
+    ports:
+      - "127.0.0.1:${REPORTER_DB_PORT:-5460}:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reporter"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db:
