@@ -1,0 +1,36 @@
+[package]
+name = "reporter-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = "0.6.0"
+axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.22"
+chacha20poly1305 = "0.11.0"
+chrono.workspace = true
+chrono-tz.workspace = true
+getrandom = "0.4.4"
+reporter-data.workspace = true
+reporter-engine.workspace = true
+rpassword = "8.0.0"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "net", "signal"] }
+tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.30.0", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }

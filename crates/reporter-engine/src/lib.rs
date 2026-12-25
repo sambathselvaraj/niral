@@ -90,13 +90,7 @@ pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning
     for dataset in &report.datasets {
         let fail = |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
         let table = data.remove(&dataset.name).ok_or_else(|| fail("no data was loaded".into()))?;
-        let mut table = table.with_types(&dataset.column_types).map_err(fail)?;
-        if let Some(transform) = &dataset.transform {
-            table = scripts.transform(transform, &table).map_err(|e| match e {
-                EvalError::Stop(stop) => stop.into(),
-                EvalError::Expr(e) => fail(format!("transform: {e}")),
-            })?;
-        }
+        let table = shape(dataset, table, &scripts)?;
         tables.push((dataset.name.clone(), Arc::new(table)));
     }
 
@@ -108,6 +102,37 @@ pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning
         layout::LayoutError::Stop(stop) => stop.into(),
         layout::LayoutError::TooLong => RenderError::TooLong,
     })
+}
+
+/// Applies a dataset's column types and transform, as a render would.
+pub fn prepare_dataset(
+    report: &Report,
+    dataset: &model::Dataset,
+    table: DataTable,
+    params: BTreeMap<String, ParamValue>,
+    user: String,
+    run_at: DateTime<Utc>,
+    control: Arc<Control>,
+) -> Result<DataTable, RenderError> {
+    let (scripts, _) =
+        start(report, params, user, run_at, control).map_err(RenderError::Invalid)?;
+    shape(dataset, table, &scripts)
+}
+
+fn shape(
+    dataset: &model::Dataset,
+    table: DataTable,
+    scripts: &Scripts,
+) -> Result<DataTable, RenderError> {
+    let fail = |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
+    let table = table.with_types(&dataset.column_types).map_err(fail)?;
+    match dataset.transform.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(transform) => scripts.transform(transform, &table).map_err(|e| match e {
+            EvalError::Stop(stop) => stop.into(),
+            EvalError::Expr(e) => fail(format!("transform: {e}")),
+        }),
+        None => Ok(table),
+    }
 }
 
 fn start(

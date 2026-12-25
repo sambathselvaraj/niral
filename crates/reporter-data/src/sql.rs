@@ -21,9 +21,23 @@ pub(crate) fn bind<'p>(
     params: &'p Params,
     dialect: Dialect,
 ) -> Result<Bound<'p>, DataError> {
+    let (sql, names) = rewrite(sql, dialect);
+    let find = |name: &&str| {
+        params.get(*name).ok_or_else(|| {
+            DataError::Invalid(format!("the query uses :{name}, which is not a parameter"))
+        })
+    };
+    let values = names.iter().map(find).collect::<Result<_, _>>()?;
+    Ok(Bound { sql, values })
+}
+
+pub(crate) fn names(sql: &str, dialect: Dialect) -> Vec<String> {
+    rewrite(sql, dialect).1.into_iter().map(str::to_owned).collect()
+}
+
+fn rewrite(sql: &str, dialect: Dialect) -> (String, Vec<&str>) {
     let mut out = String::with_capacity(sql.len());
     let mut names: Vec<&str> = Vec::new();
-    let mut values = Vec::new();
     let mut at = 0;
     while at < sql.len() {
         let rest = &sql[at..];
@@ -40,22 +54,15 @@ pub(crate) fn bind<'p>(
             at += len;
             continue;
         }
-        let number = match names.iter().position(|n| *n == name) {
-            Some(i) => i + 1,
-            None => {
-                let value = params.get(name).ok_or_else(|| {
-                    DataError::Invalid(format!("the query uses :{name}, which is not a parameter"))
-                })?;
-                names.push(name);
-                values.push(value);
-                names.len()
-            }
-        };
+        let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name);
+            names.len() - 1
+        });
         out.push(if dialect == Dialect::Postgres { '$' } else { '?' });
-        out.push_str(&number.to_string());
+        out.push_str(&(index + 1).to_string());
         at += name.len() + 1;
     }
-    Ok(Bound { sql: out, values })
+    (out, names)
 }
 
 fn identifier(text: &str) -> &str {

@@ -43,6 +43,39 @@ pub struct Report {
     pub page_footer: Section,
 }
 
+impl Report {
+    /// The source of every image, fixed or an expression.
+    pub fn image_sources(&self) -> Vec<&str> {
+        let mut found = Vec::new();
+        for section in [&self.page_header, &self.body, &self.page_footer] {
+            section.items.iter().for_each(|i| i.kind.image_sources(&mut found));
+        }
+        found
+    }
+}
+
+impl ItemKind {
+    fn image_sources<'a>(&'a self, found: &mut Vec<&'a str>) {
+        fn member<'a>(m: &'a Member, found: &mut Vec<&'a str>) {
+            m.header.iter().for_each(|c| cell(c, found));
+            m.children.iter().for_each(|c| member(c, found));
+        }
+        fn cell<'a>(c: &'a Cell, found: &mut Vec<&'a str>) {
+            c.content.iter().for_each(|k| k.image_sources(found));
+        }
+        match self {
+            ItemKind::Image(image) => found.push(&image.source),
+            ItemKind::Rectangle(r) => r.items.iter().for_each(|i| i.kind.image_sources(found)),
+            ItemKind::Tablix(t) => {
+                cell(&t.corner, found);
+                t.rows.iter().flat_map(|r| &r.cells).for_each(|c| cell(c, found));
+                t.row_groups.iter().chain(&t.column_groups).for_each(|m| member(m, found));
+            }
+            ItemKind::Text(_) | ItemKind::Line(_) | ItemKind::Barcode(_) => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PageSetup {

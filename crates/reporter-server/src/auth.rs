@@ -1,0 +1,350 @@
+//! Signing in, sessions, and user accounts.
+
+use crate::error::{ApiError, ApiResult};
+use crate::{App, crypto};
+use axum::Json;
+use axum::extract::{FromRequestParts, Path, Request, State};
+use axum::http::header::{COOKIE, ORIGIN, SET_COOKIE};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{AppendHeaders, IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use sqlx::types::Uuid;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+const COOKIE_NAME: &str = "reporter_session";
+const SESSION_HOURS: i32 = 12;
+const MAX_FAILURES: usize = 10;
+const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Role {
+    Admin,
+    Designer,
+    Viewer,
+}
+
+#[derive(Clone, Debug, Serialize, sqlx::FromRow)]
+pub struct User {
+    pub id: Uuid,
+    pub username: String,
+    pub display_name: String,
+    pub role: Role,
+    pub can_write_code: bool,
+    pub disabled: bool,
+}
+
+const USER_COLUMNS: &str = "id, username, display_name, role, can_write_code, disabled";
+
+impl User {
+    pub fn is_admin(&self) -> bool {
+        self.role == Role::Admin
+    }
+
+    /// Whether SQL and scripts may be written or changed.
+    pub fn writes_code(&self) -> bool {
+        self.is_admin() || (self.role == Role::Designer && self.can_write_code)
+    }
+
+    pub fn need_admin(&self) -> ApiResult<()> {
+        if self.is_admin() {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden("only an admin can do this".into()))
+        }
+    }
+}
+
+/// Taking a `User` as a handler argument is what requires a session.
+impl FromRequestParts<Arc<App>> for User {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> ApiResult<Self> {
+        let token = cookie(&parts.headers).ok_or(ApiError::SignedOut)?;
+        // Being active keeps a session alive.
+        let sql = "WITH s AS (
+                UPDATE sessions SET expires_at = now() + make_interval(hours => $2)
+                WHERE token_hash = $1 AND expires_at > now() RETURNING user_id
+            )
+            SELECT u.id, username, display_name, role, can_write_code, disabled
+            FROM users u JOIN s ON s.user_id = u.id WHERE NOT disabled";
+        sqlx::query_as(sql)
+            .bind(crypto::hash_token(token))
+            .bind(SESSION_HOURS)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(ApiError::SignedOut)
+    }
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|pair| {
+            let (name, value) = pair.trim().split_once('=')?;
+            (name == COOKIE_NAME).then_some(value)
+        })
+}
+
+fn set_cookie(
+    app: &App,
+    value: &str,
+    seconds: i32,
+) -> AppendHeaders<[(axum::http::HeaderName, String); 1]> {
+    let secure = if app.config.secure_cookies() { "; Secure" } else { "" };
+    AppendHeaders([(
+        SET_COOKIE,
+        format!("{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"),
+    )])
+}
+
+/// Refuses changes requested by pages on other sites. Browsers always send `Origin` with
+/// such requests, so one without it did not come from our own page either.
+pub async fn check_origin(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    if !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
+        if origin != Some(app.config.public_url.as_str()) {
+            return ApiError::Forbidden("the request came from another site".into())
+                .into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// Counts recent failures per username. In memory: a restart forgives.
+#[derive(Default)]
+pub struct Failures(Mutex<HashMap<String, Vec<Instant>>>);
+
+impl Failures {
+    fn check(&self, username: &str) -> ApiResult<()> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, times| {
+            times.retain(|t| t.elapsed() < FAILURE_WINDOW);
+            !times.is_empty()
+        });
+        if all.get(username).is_some_and(|times| times.len() >= MAX_FAILURES) {
+            return Err(ApiError::TooMany("too many failed attempts; wait 15 minutes".into()));
+        }
+        Ok(())
+    }
+
+    fn add(&self, username: &str) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(username.to_owned()).or_default().push(Instant::now());
+    }
+
+    fn clear(&self, username: &str) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(username);
+    }
+}
+
+async fn verify(app: &App, password: String, hash: Option<String>) -> ApiResult<bool> {
+    // Each check uses 19 MB, so only a few may run at once.
+    let _permit = app.hashing.acquire().await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    tokio::task::spawn_blocking(move || crypto::verify_password(&password, hash.as_deref()))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+async fn hash(app: &App, password: String) -> ApiResult<String> {
+    if password.chars().count() < 10 {
+        return Err(ApiError::Invalid("the password needs at least 10 characters".into()));
+    }
+    if password.len() > 1000 {
+        return Err(ApiError::Invalid("the password is too long".into()));
+    }
+    let _permit = app.hashing.acquire().await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    tokio::task::spawn_blocking(move || crypto::hash_password(&password))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(ApiError::Internal)
+}
+
+#[derive(Deserialize)]
+pub struct SignIn {
+    username: String,
+    password: String,
+}
+
+pub async fn sign_in(State(app): State<Arc<App>>, Json(form): Json<SignIn>) -> ApiResult<Response> {
+    let wrong = || ApiError::Invalid("the username or password is wrong".into());
+    if form.username.len() > 200 || form.password.len() > 1000 {
+        return Err(wrong());
+    }
+    let key = form.username.trim().to_lowercase();
+    app.failures.check(&key)?;
+    let sql = "SELECT id, password_hash FROM users WHERE lower(username) = $1 AND NOT disabled";
+    let found: Option<(Uuid, String)> =
+        sqlx::query_as(sql).bind(&key).fetch_optional(&app.db).await?;
+    let (id, hash) = found.unzip();
+    let matches = verify(&app, form.password, hash).await?;
+    let (Some(id), true) = (id, matches) else {
+        app.failures.add(&key);
+        return Err(wrong());
+    };
+    app.failures.clear(&key);
+
+    let (token, token_hash) = crypto::new_token().map_err(ApiError::Internal)?;
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at)
+         VALUES ($1, $2, now() + make_interval(hours => $3))",
+    )
+    .bind(token_hash)
+    .bind(id)
+    .bind(SESSION_HOURS)
+    .execute(&app.db)
+    .await?;
+    Ok((StatusCode::NO_CONTENT, set_cookie(&app, &token, SESSION_HOURS * 3600)).into_response())
+}
+
+pub async fn sign_out(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Response> {
+    if let Some(token) = cookie(&headers) {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(crypto::hash_token(token))
+            .execute(&app.db)
+            .await?;
+    }
+    Ok((StatusCode::NO_CONTENT, set_cookie(&app, "", 0)).into_response())
+}
+
+pub async fn me(user: User) -> Json<User> {
+    Json(user)
+}
+
+#[derive(Deserialize)]
+pub struct ChangePassword {
+    current: String,
+    new: String,
+}
+
+pub async fn change_password(
+    State(app): State<Arc<App>>,
+    user: User,
+    headers: HeaderMap,
+    Json(form): Json<ChangePassword>,
+) -> ApiResult<StatusCode> {
+    let key = user.username.to_lowercase();
+    app.failures.check(&key)?;
+    let current: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if form.current.len() > 1000 || !verify(&app, form.current, Some(current)).await? {
+        app.failures.add(&key);
+        return Err(ApiError::Invalid("the current password is wrong".into()));
+    }
+    app.failures.clear(&key);
+    let hash = hash(&app, form.new).await?;
+    let keep = cookie(&headers).map(crypto::hash_token);
+    set_password(&app, user.id, &hash, keep).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Also signs the user out everywhere, except for the session in `keep`.
+async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) -> ApiResult<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2")
+        .bind(id)
+        .bind(keep)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx.commit().await?)
+}
+
+/// For admins, and for designers choosing whom to share a folder with.
+pub async fn list_users(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<User>>> {
+    user.need_admin()?;
+    let sql = format!("SELECT {USER_COLUMNS} FROM users ORDER BY lower(username)");
+    Ok(Json(sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_all(&app.db).await?))
+}
+
+#[derive(Deserialize)]
+pub struct NewUser {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    pub role: Role,
+    #[serde(default)]
+    pub can_write_code: bool,
+}
+
+pub async fn insert_user(app: &App, new: NewUser) -> ApiResult<Uuid> {
+    let username = crate::access::name(&new.username)?;
+    let hash = hash(app, new.password).await?;
+    let sql = "INSERT INTO users (username, display_name, password_hash, role, can_write_code)
+               VALUES ($1, $2, $3, $4, $5) RETURNING id";
+    let id = sqlx::query_scalar(sql)
+        .bind(&username)
+        .bind(if new.display_name.trim().is_empty() { &username } else { new.display_name.trim() })
+        .bind(hash)
+        .bind(new.role)
+        .bind(new.can_write_code)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(id)
+}
+
+pub async fn create_user(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(new): Json<NewUser>,
+) -> ApiResult<Json<Uuid>> {
+    user.need_admin()?;
+    Ok(Json(insert_user(&app, new).await?))
+}
+
+#[derive(Deserialize)]
+pub struct UserUpdate {
+    display_name: String,
+    role: Role,
+    can_write_code: bool,
+    disabled: bool,
+    /// Sets a new password when present.
+    password: Option<String>,
+}
+
+pub async fn update_user(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(update): Json<UserUpdate>,
+) -> ApiResult<StatusCode> {
+    user.need_admin()?;
+    if id == user.id && (update.disabled || update.role != Role::Admin) {
+        return Err(ApiError::Invalid("you cannot remove your own admin access".into()));
+    }
+    let hash = match update.password {
+        Some(password) => Some(hash(&app, password).await?),
+        None => None,
+    };
+    let sql = "UPDATE users SET display_name = $2, role = $3, can_write_code = $4, disabled = $5
+               WHERE id = $1 RETURNING id";
+    let _: Uuid = sqlx::query_scalar(sql)
+        .bind(id)
+        .bind(update.display_name)
+        .bind(update.role)
+        .bind(update.can_write_code)
+        .bind(update.disabled)
+        .fetch_one(&app.db)
+        .await?;
+    if update.disabled {
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&app.db).await?;
+    }
+    if let Some(hash) = hash {
+        set_password(&app, id, &hash, None).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

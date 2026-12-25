@@ -1,5 +1,5 @@
 use crate::sql::{Dialect, bind};
-use crate::{DataError, Limits, MAX_TEXT, Params};
+use crate::{DataError, Limits, MAX_TEXT, Params, count_text};
 use reporter_engine::model::DataType;
 use reporter_engine::value::{DataTable, Value, parse_decimal};
 use reporter_engine::{Control, ParamValue};
@@ -84,6 +84,7 @@ pub fn query(
     }
     let values = bound.values.iter().map(|p| argument(&p.value));
     let mut cursor = statement.query(rusqlite::params_from_iter(values)).map_err(fail)?;
+    let mut text_size = 0;
     let mut rows = Vec::new();
     while let Some(row) = cursor.next().map_err(fail)? {
         if rows.len() == limits.rows {
@@ -94,7 +95,9 @@ pub fn query(
                 DataError::Invalid(format!("row {}, column \"{name}\": {message}", rows.len() + 1))
             })
         });
-        rows.push(values.collect::<Result<Vec<_>, _>>()?);
+        let values = values.collect::<Result<Vec<_>, _>>()?;
+        count_text(&mut text_size, &values, limits)?;
+        rows.push(values);
     }
     DataTable::inferred(columns, rows).map_err(DataError::Invalid)
 }

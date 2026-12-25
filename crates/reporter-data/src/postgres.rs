@@ -1,5 +1,5 @@
 use crate::sql::{Dialect, bind};
-use crate::{DataError, Limits, MAX_TEXT, Param, Params};
+use crate::{DataError, Limits, MAX_TEXT, Param, Params, count_text};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
 use futures_util::TryStreamExt;
@@ -147,6 +147,7 @@ async fn run(
     if columns.is_empty() {
         return Err(DataError::Invalid("the query does not return any columns".into()));
     }
+    let mut text_size = 0;
     let mut rows = Vec::new();
     {
         let mut stream = statement.query_with(arguments).fetch(&mut *connection);
@@ -163,7 +164,9 @@ async fn run(
                     ))
                 })
             });
-            rows.push(values.collect::<Result<Vec<_>, _>>()?);
+            let values = values.collect::<Result<Vec<_>, _>>()?;
+            count_text(&mut text_size, &values, limits)?;
+            rows.push(values);
         }
     }
     DataTable::new(columns, rows).map_err(DataError::Invalid)

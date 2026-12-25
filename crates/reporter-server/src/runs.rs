@@ -1,0 +1,422 @@
+//! Running reports: the queue, its results, and previews from the designer.
+
+use crate::App;
+use crate::access::{Access, check_report};
+use crate::auth::User;
+use crate::content::{attachment, need_report, stored_report};
+use crate::error::{ApiError, ApiResult};
+use crate::load::{Loader, Prompt, Supplied};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use chrono::{DateTime, Utc};
+use reporter_engine::model::{DataType, Report};
+use reporter_engine::{Control, Input, Problem, Rendered};
+use serde::{Deserialize, Serialize};
+use sqlx::types::{Json as Db, Uuid};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+use tokio::sync::Notify;
+
+const MAX_PER_USER: usize = 5;
+
+/// Runs that are waiting or working, so that they can be cancelled.
+#[derive(Default)]
+pub struct Active(Mutex<HashMap<Uuid, (Uuid, Arc<Notify>)>>);
+
+impl Active {
+    fn add(&self, run: Uuid, user: Uuid) -> Arc<Notify> {
+        let notify = Arc::new(Notify::new());
+        let mut runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        runs.insert(run, (user, notify.clone()));
+        notify
+    }
+
+    fn remove(&self, run: Uuid) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
+    }
+
+    fn cancel(&self, run: Uuid) {
+        if let Some((_, notify)) = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&run) {
+            // Remembered if the run is not listening yet.
+            notify.notify_one();
+        }
+    }
+
+    fn count(&self, user: Uuid) -> usize {
+        let runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        runs.values().filter(|(u, _)| *u == user).count()
+    }
+}
+
+pub fn output_path(app: &App, run: Uuid) -> PathBuf {
+    app.config.data_dir.join("output").join(format!("{run}.pdf"))
+}
+
+/// Records a run and starts it in the background.
+async fn start(
+    app: Arc<App>,
+    user: &User,
+    report_id: Option<Uuid>,
+    report: Report,
+    params: Supplied,
+) -> ApiResult<Uuid> {
+    if app.active.count(user.id) >= MAX_PER_USER {
+        return Err(ApiError::TooMany("wait for your other reports to finish".into()));
+    }
+    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at)
+        VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id";
+    let id: Uuid = sqlx::query_scalar(sql)
+        .bind(user.id)
+        .bind(report_id)
+        .bind(&report.name)
+        .bind(app.config.keep_output.as_secs_f64())
+        .fetch_one(&app.db)
+        .await?;
+    let cancelled = app.active.add(id, user.id);
+    let user = user.display_name.clone();
+    tokio::spawn(async move {
+        // A task of its own, so that even a panic ends with the run marked as failed.
+        let work = tokio::spawn(work(app.clone(), id, Arc::new(report), params, user, cancelled));
+        let result = work
+            .await
+            .unwrap_or_else(|e| Err(ApiError::Internal(format!("run {id} stopped: {e}"))));
+        if let Err(e) = finish(&app, id, result).await {
+            tracing::error!("the result of run {id} was not recorded: {e}");
+        }
+        app.active.remove(id);
+    });
+    Ok(id)
+}
+
+/// `None` means the run was cancelled.
+async fn work(
+    app: Arc<App>,
+    id: Uuid,
+    report: Arc<Report>,
+    params: Supplied,
+    user: String,
+    cancelled: Arc<Notify>,
+) -> ApiResult<Option<Rendered>> {
+    let permit = tokio::select! {
+        () = cancelled.notified() => return Ok(None),
+        permit = app.workers.clone().acquire_owned() => {
+            Arc::new(permit.map_err(|e| ApiError::Internal(e.to_string()))?)
+        }
+    };
+    sqlx::query("UPDATE runs SET status = 'running' WHERE id = $1")
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    let timeout = app.config.run_timeout;
+    let control = Arc::new(Control::with_deadline(Instant::now() + timeout));
+    let loader = Loader { app, report, user, run_at: Utc::now(), control: control.clone(), permit };
+    tokio::select! {
+        () = cancelled.notified() => {
+            control.cancel();
+            Ok(None)
+        }
+        result = tokio::time::timeout(timeout, render(loader, params)) => {
+            // Blocking work notices the same deadline by itself.
+            result.map_err(|_| ApiError::Invalid("the report took too long".into()))?.map(Some)
+        }
+    }
+}
+
+async fn render(loader: Loader, params: Supplied) -> ApiResult<Rendered> {
+    let params = loader.resolve(params).await?;
+    let data = loader.load_all(&params).await?;
+    let assets = loader.images().await?;
+    let (app, report) = (loader.app.clone(), loader.report.clone());
+    let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+    let rendered = loader
+        .blocking(move || {
+            let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+            reporter_engine::render(&report, input)
+        })
+        .await??;
+    Ok(rendered)
+}
+
+async fn finish(app: &App, id: Uuid, result: ApiResult<Option<Rendered>>) -> ApiResult<()> {
+    let result = match result {
+        Ok(Some(rendered)) => match tokio::fs::write(output_path(app, id), &rendered.pdf).await {
+            Ok(()) => Ok(Some(rendered)),
+            Err(e) => Err(e.into()),
+        },
+        other => other,
+    };
+    let (status, error, problems, warnings, pages) = match result {
+        Ok(Some(r)) => ("done", None, Vec::new(), r.warnings, Some(r.pages as i32)),
+        Ok(None) => ("cancelled", None, Vec::new(), Vec::new(), None),
+        Err(ApiError::Problems(problems)) => {
+            ("failed", Some("the report has problems".to_owned()), problems, Vec::new(), None)
+        }
+        Err(ApiError::Internal(message)) => {
+            tracing::error!("run {id}: {message}");
+            let shown = "something went wrong on the server".to_owned();
+            ("failed", Some(shown), Vec::new(), Vec::new(), None)
+        }
+        Err(e) => ("failed", Some(e.to_string()), Vec::new(), Vec::new(), None),
+    };
+    let sql = "UPDATE runs SET status = $2, error = $3, problems = $4, warnings = $5, pages = $6,
+               finished_at = now() WHERE id = $1";
+    sqlx::query(sql)
+        .bind(id)
+        .bind(status)
+        .bind(error)
+        .bind(Db(problems))
+        .bind(Db(warnings))
+        .bind(pages)
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct RunForm {
+    #[serde(default)]
+    params: Supplied,
+}
+
+async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
+    need_report(app, user, id, Access::View).await?;
+    let version: Option<i32> =
+        sqlx::query_scalar("SELECT published_version FROM reports WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+    stored_report(app, id, version.ok_or(ApiError::NotFound)?).await
+}
+
+/// Runs the published version.
+pub async fn run_report(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(form): Json<RunForm>,
+) -> ApiResult<Json<Uuid>> {
+    let report = published(&app, &user, id).await?;
+    start(app, &user, Some(id), report, form.params).await.map(Json)
+}
+
+/// Loads something small while the caller waits.
+async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loader> {
+    let timeout = app.config.run_timeout;
+    let permit = tokio::time::timeout(timeout, app.workers.clone().acquire_owned())
+        .await
+        .map_err(|_| ApiError::TooMany("the server is busy; try again shortly".into()))?
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(Loader {
+        app,
+        report: Arc::new(report),
+        user: user.display_name.clone(),
+        run_at: Utc::now(),
+        control: Arc::new(Control::with_deadline(Instant::now() + timeout)),
+        permit: Arc::new(permit),
+    })
+}
+
+pub async fn report_prompts(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<Prompt>>> {
+    let report = published(&app, &user, id).await?;
+    loader(app, &user, report).await?.prompts().await.map(Json)
+}
+
+/// An unsaved definition from the designer.
+#[derive(Deserialize)]
+pub struct Draft {
+    /// The saved report being edited, if any.
+    report_id: Option<Uuid>,
+    definition: Report,
+    #[serde(default)]
+    params: Supplied,
+}
+
+/// A draft is held to the same rules as a save. Otherwise previewing would be a way to run
+/// SQL that could not be saved.
+async fn check_draft(app: &App, user: &User, draft: &Draft) -> ApiResult<()> {
+    if user.role == crate::auth::Role::Viewer {
+        return Err(ApiError::Forbidden("viewers cannot design reports".into()));
+    }
+    let before = match draft.report_id {
+        Some(id) => {
+            need_report(app, user, id, Access::Edit).await?;
+            let latest = sqlx::query_scalar("SELECT latest_version FROM reports WHERE id = $1");
+            let latest = latest.bind(id).fetch_one(&app.db).await?;
+            Some(stored_report(app, id, latest).await?)
+        }
+        None => None,
+    };
+    check_report(app, user, &draft.definition, before.as_ref()).await
+}
+
+pub async fn preview(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(draft): Json<Draft>,
+) -> ApiResult<Json<Uuid>> {
+    check_draft(&app, &user, &draft).await?;
+    start(app, &user, draft.report_id, draft.definition, draft.params).await.map(Json)
+}
+
+pub async fn preview_prompts(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(draft): Json<Draft>,
+) -> ApiResult<Json<Vec<Prompt>>> {
+    check_draft(&app, &user, &draft).await?;
+    loader(app, &user, draft.definition).await?.prompts().await.map(Json)
+}
+
+/// Finds mistakes in expressions and layout. Runs nothing, so it needs no code permission.
+pub async fn check(
+    State(app): State<Arc<App>>,
+    _: User,
+    Json(report): Json<Report>,
+) -> ApiResult<Json<Vec<Problem>>> {
+    tokio::task::spawn_blocking(move || reporter_engine::check(&report, &app.fonts))
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+#[derive(Deserialize)]
+pub struct DataDraft {
+    dataset: String,
+    #[serde(flatten)]
+    draft: Draft,
+}
+
+#[derive(Serialize)]
+pub struct Sample {
+    columns: Vec<SampleColumn>,
+    rows: Vec<Vec<serde_json::Value>>,
+    row_count: usize,
+}
+
+#[derive(Serialize)]
+struct SampleColumn {
+    name: String,
+    #[serde(rename = "type")]
+    data_type: DataType,
+}
+
+const SAMPLE_ROWS: usize = 50;
+
+/// The columns and first rows of one dataset.
+pub async fn sample_data(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(form): Json<DataDraft>,
+) -> ApiResult<Json<Sample>> {
+    let DataDraft { dataset, draft } = form;
+    check_draft(&app, &user, &draft).await?;
+    let timeout = app.config.run_timeout;
+    let loader = loader(app, &user, draft.definition).await?;
+    let table = tokio::time::timeout(timeout, async {
+        let params = loader.resolve(draft.params).await?;
+        loader.prepared(&dataset, &params).await
+    })
+    .await
+    .map_err(|_| ApiError::Invalid("loading the data took too long".into()))??;
+    let columns = table.columns().iter();
+    let rows = table.rows().iter().take(SAMPLE_ROWS);
+    Ok(Json(Sample {
+        columns: columns
+            .map(|c| SampleColumn { name: c.name.clone(), data_type: c.data_type })
+            .collect(),
+        rows: rows.map(|r| r.iter().map(|v| v.to_json()).collect()).collect(),
+        row_count: table.rows().len(),
+    }))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Run {
+    id: Uuid,
+    report_id: Option<Uuid>,
+    name: String,
+    status: String,
+    error: Option<String>,
+    problems: Db<serde_json::Value>,
+    warnings: Db<serde_json::Value>,
+    pages: Option<i32>,
+    created_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+}
+
+/// People see only their own runs.
+pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Run>>> {
+    let sql = "SELECT * FROM runs WHERE user_id = $1 AND expires_at > now()
+               ORDER BY created_at DESC LIMIT 50";
+    Ok(Json(sqlx::query_as(sql).bind(user.id).fetch_all(&app.db).await?))
+}
+
+async fn own(app: &App, user: &User, id: Uuid) -> ApiResult<Run> {
+    let sql = "SELECT * FROM runs WHERE id = $1 AND user_id = $2 AND expires_at > now()";
+    Ok(sqlx::query_as(sql).bind(id).bind(user.id).fetch_one(&app.db).await?)
+}
+
+pub async fn status(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Run>> {
+    own(&app, &user, id).await.map(Json)
+}
+
+pub async fn cancel(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    own(&app, &user, id).await?;
+    app.active.cancel(id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn pdf(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let run = own(&app, &user, id).await?;
+    if run.status != "done" {
+        return Err(ApiError::Conflict("the report is not ready".into()));
+    }
+    let bytes = tokio::fs::read(output_path(&app, id)).await?;
+    Ok(attachment(bytes, "application/pdf", &format!("{}.pdf", run.name), true))
+}
+
+/// Deletes expired sessions and runs, and output files that no run refers to.
+pub async fn clean_up(app: &App) -> ApiResult<()> {
+    sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&app.db).await?;
+    sqlx::query(
+        "DELETE FROM runs WHERE expires_at < now() AND status NOT IN ('queued', 'running')",
+    )
+    .execute(&app.db)
+    .await?;
+    let mut entries = tokio::fs::read_dir(app.config.data_dir.join("output")).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        // Leave anything this app did not name itself.
+        let id = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<Uuid>().ok());
+        let (Some(id), Some("pdf")) = (id, path.extension().and_then(|e| e.to_str())) else {
+            continue;
+        };
+        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM runs WHERE id = $1)")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+        if !known {
+            tokio::fs::remove_file(&path).await?;
+        }
+    }
+    Ok(())
+}

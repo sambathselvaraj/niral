@@ -35,6 +35,16 @@ impl Value {
         })
     }
 
+    /// Decimals become text, because many JSON readers would round them.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Value::Null => serde_json::Value::Null,
+            Value::Bool(b) => (*b).into(),
+            Value::Int(i) => (*i).into(),
+            other => other.to_plain_text().into(),
+        }
+    }
+
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }

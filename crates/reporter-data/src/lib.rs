@@ -24,6 +24,8 @@ pub enum DataError {
     TimedOut(Duration),
     #[error("the data has more than {0} rows; add a filter")]
     TooManyRows(usize),
+    #[error("the data is too large; select fewer rows or columns")]
+    TooLarge,
     #[error("the query was cancelled")]
     Cancelled,
 }
@@ -31,12 +33,14 @@ pub enum DataError {
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub rows: usize,
+    /// Total size of all text values in one dataset.
+    pub text: usize,
     pub timeout: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { rows: 100_000, timeout: Duration::from_secs(60) }
+        Limits { rows: 100_000, text: 200_000_000, timeout: Duration::from_secs(60) }
     }
 }
 
@@ -62,6 +66,22 @@ pub fn params(report: &Report, values: &BTreeMap<String, ParamValue>) -> Params 
 
 /// The largest single text value accepted from any source.
 pub(crate) const MAX_TEXT: usize = 1_000_000;
+
+/// Adds the text of one row to `total`.
+pub(crate) fn count_text(
+    total: &mut usize,
+    row: &[Value],
+    limits: Limits,
+) -> Result<(), DataError> {
+    *total += row.iter().map(|v| if let Value::Text(t) = v { t.len() } else { 0 }).sum::<usize>();
+    if *total > limits.text { Err(DataError::TooLarge) } else { Ok(()) }
+}
+
+/// The parameters a PostgreSQL or SQLite query refers to, in order of appearance.
+pub fn query_parameters(sql: &str, sqlite: bool) -> Vec<String> {
+    let dialect = if sqlite { sql::Dialect::Sqlite } else { sql::Dialect::Postgres };
+    sql::names(sql, dialect)
+}
 
 pub fn manual(
     columns: &[ColumnType],

@@ -1,0 +1,174 @@
+//! Who may do what: folders, and the parts of a report definition that need more trust.
+
+use crate::App;
+use crate::auth::User;
+use crate::error::{ApiError, ApiResult};
+use reporter_engine::model::{Dataset, Report, Source};
+use sqlx::types::Uuid;
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    None,
+    View,
+    Edit,
+}
+
+pub async fn folder_access(app: &App, user: &User, folder: Uuid) -> ApiResult<Access> {
+    let level: Option<i32> = sqlx::query_scalar("SELECT folder_access($1, $2)")
+        .bind(user.id)
+        .bind(folder)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(match level {
+        Some(2) => Access::Edit,
+        Some(1) => Access::View,
+        _ => Access::None,
+    })
+}
+
+/// A folder the user cannot see is reported as missing.
+pub async fn need_folder(app: &App, user: &User, folder: Uuid, needed: Access) -> ApiResult<()> {
+    match folder_access(app, user, folder).await? {
+        Access::None => Err(ApiError::NotFound),
+        found if found < needed => {
+            Err(ApiError::Forbidden("you can look at this folder but not change it".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Tidies and checks a name typed by a person.
+pub fn name(text: &str) -> ApiResult<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 200 || text.chars().any(char::is_control) {
+        return Err(ApiError::Invalid("a name needs 1 to 200 ordinary characters".into()));
+    }
+    Ok(text.to_owned())
+}
+
+pub fn parse_id(text: &str) -> ApiResult<Uuid> {
+    text.parse().map_err(|_| ApiError::Invalid(format!("\"{text}\" is not a valid id")))
+}
+
+/// The uploaded images an image source refers to. An expression may choose between several,
+/// so every id written anywhere in it counts.
+pub fn image_ids(source: &str) -> Vec<&str> {
+    if source.starts_with("data:") {
+        return Vec::new();
+    }
+    let parts = source.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+    parts.filter(|p| p.len() == 36 && p.parse::<Uuid>().is_ok()).collect()
+}
+
+/// What a definition contains that ordinary designers may not add.
+#[derive(Default)]
+struct Sensitive<'a> {
+    code: HashSet<&'a str>,
+    queries: HashSet<(&'a str, &'a str)>,
+    files: HashSet<&'a str>,
+    shared: HashSet<&'a str>,
+    images: HashSet<&'a str>,
+}
+
+impl<'a> Sensitive<'a> {
+    fn dataset(&mut self, dataset: &'a Dataset) {
+        if let Some(code) = dataset.transform.as_deref().filter(|t| !t.trim().is_empty()) {
+            self.code.insert(code);
+        }
+        match &dataset.source {
+            Some(Source::Query { connection, sql }) => {
+                self.queries.insert((connection, sql));
+            }
+            Some(Source::File { id, .. }) => {
+                self.files.insert(id);
+            }
+            Some(Source::Shared { id }) => {
+                self.shared.insert(id);
+            }
+            Some(Source::Manual { .. }) | None => {}
+        }
+    }
+
+    fn report(report: &'a Report) -> Self {
+        let mut found = Sensitive::default();
+        if !report.script.trim().is_empty() {
+            found.code.insert(&report.script);
+        }
+        for dataset in &report.datasets {
+            found.dataset(dataset);
+        }
+        found.images.extend(report.image_sources().into_iter().flat_map(image_ids));
+        found
+    }
+}
+
+/// Checks a definition before it is saved or previewed. Anything already in `before`, the
+/// stored version, was approved when it was saved, so an ordinary designer can still edit
+/// the layout of a report whose SQL someone else wrote.
+pub async fn check_report(
+    app: &App,
+    user: &User,
+    report: &Report,
+    before: Option<&Report>,
+) -> ApiResult<()> {
+    let before = before.map(Sensitive::report).unwrap_or_default();
+    check(app, user, Sensitive::report(report), before).await
+}
+
+pub async fn check_dataset(
+    app: &App,
+    user: &User,
+    dataset: &Dataset,
+    before: Option<&Dataset>,
+) -> ApiResult<()> {
+    let collect = |dataset| {
+        let mut found = Sensitive::default();
+        found.dataset(dataset);
+        found
+    };
+    check(app, user, collect(dataset), before.map(collect).unwrap_or_default()).await
+}
+
+async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>) -> ApiResult<()> {
+    let new_code = now.code.difference(&before.code).next().is_some();
+    let new_query = now.queries.difference(&before.queries).next().is_some();
+    if (new_code || new_query) && !user.writes_code() {
+        return Err(ApiError::Forbidden(
+            "you may not add or change SQL or scripts; use a shared dataset instead".into(),
+        ));
+    }
+    if user.is_admin() {
+        return Ok(());
+    }
+    // Rewriting the SQL of an old connection needs access to that connection too.
+    let connections: HashSet<&str> = now.queries.difference(&before.queries).map(|q| q.0).collect();
+    for id in connections {
+        let granted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM connection_grants WHERE connection_id = $1 AND user_id = $2)",
+        )
+        .bind(parse_id(id)?)
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+        if !granted {
+            return Err(ApiError::Forbidden("you may not use one of the connections".into()));
+        }
+    }
+    let files = now.files.difference(&before.files).chain(now.images.difference(&before.images));
+    for id in files {
+        need_item(app, user, "SELECT folder_id FROM files WHERE id = $1", parse_id(id)?).await?;
+    }
+    for id in now.shared.difference(&before.shared) {
+        let sql = "SELECT folder_id FROM shared_datasets WHERE id = $1";
+        need_item(app, user, sql, parse_id(id)?).await?;
+    }
+    Ok(())
+}
+
+async fn need_item(app: &App, user: &User, sql: &'static str, id: Uuid) -> ApiResult<()> {
+    let folder: Option<Uuid> = sqlx::query_scalar(sql).bind(id).fetch_optional(&app.db).await?;
+    let missing = || ApiError::Invalid("the report uses a file or dataset you cannot see".into());
+    let access = folder_access(app, user, folder.ok_or_else(missing)?).await?;
+    if access == Access::None { Err(missing()) } else { Ok(()) }
+}
