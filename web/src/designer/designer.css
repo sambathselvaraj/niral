@@ -137,8 +137,13 @@
 .problems { background: var(--panel); border-block-start: 1px solid var(--line); padding: 6px 12px; max-block-size: 40%; overflow: auto; flex: none; }
 .problems summary { color: var(--danger); font-weight: 600; cursor: pointer; }
 .problems ul { list-style: none; margin: 4px 0 0; padding: 0; }
-.problems button { inline-size: 100%; text-align: start; border: 0; background: transparent; padding: 4px 8px; border-radius: var(--radius-element); cursor: pointer; }
-.problems button:hover { background: var(--hover); }
+.problems li > button { inline-size: 100%; text-align: start; border: 0; background: transparent; padding: 4px 8px; border-radius: var(--radius-element); cursor: pointer; }
+.problems li > button:hover { background: var(--hover); }
+.problems.notes summary { color: var(--text); }
+.notes .link { border: 0; padding: 0; background: transparent; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.notes p { margin: 4px 0; }
+.notes li { display: flex; flex-direction: column; gap: 2px; align-items: start; padding: 6px 8px; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.notes code { font-size: 0.8125rem; white-space: pre-wrap; }
 .preview { flex: 1; min-block-size: 0; }
 .preview .runner, .report-page .runner { block-size: 100%; }
 .report-page { block-size: 100%; }

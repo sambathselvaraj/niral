@@ -19,14 +19,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
 import type { Opened, Problem, Prompt } from "../types";
 import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, useTitle } from "../ui";
 import { announce, notify } from "../ui/announce";
-import { selectAll, selectProblem } from "./actions";
+import { noted, selectAll, selectProblem } from "./actions";
 import { Canvas } from "./Canvas";
 import { useDialog } from "./dialogs";
 import { type Alignment, alignItems, newReport, reorder } from "./model";
@@ -53,8 +53,10 @@ export function DesignerPage() {
   const id = params["id"] === "new" ? undefined : params["id"];
   const [search] = useSearchParams();
   const folder = search.get("folder") ?? "";
-  const address = useDesigner((s) => s.address);
-  const wanted = id ?? `new in ${folder}`;
+  const imported = search.has("imported");
+  const wanted = id ?? `${imported ? "imported" : "new"} in ${folder}`;
+  // After its first save a new report moves to its own address and stays open, with its history.
+  const isOpen = useDesigner((s) => s.address === wanted || (s.address !== null && id !== undefined && s.id === id));
   const stored = useQuery({
     queryKey: ["design", id],
     enabled: id !== undefined,
@@ -65,15 +67,20 @@ export function DesignerPage() {
   });
 
   useEffect(() => {
-    // After its first save a new report moves to its own address and stays open.
-    if (address === wanted) return;
-    if (!id) open(wanted, newReport("New report"), { folderId: folder });
-    else if (stored.data) {
+    if (isOpen) {
+      useDesigner.setState({ address: wanted });
+      return;
+    }
+    if (!id) {
+      // Gone after the page was loaded again, because it was never saved.
+      const from = imported ? useDesigner.getState().imported : null;
+      open(wanted, from?.report ?? newReport("New report"), { folderId: folder, notes: from?.notes ?? [] });
+    } else if (stored.data) {
       const { definition, folder_id, version, published_version } = stored.data;
       const from = { id, folderId: folder_id, baseVersion: version, publishedVersion: published_version };
       open(wanted, definition, from);
     }
-  }, [address, wanted, id, folder, stored.data]);
+  }, [isOpen, wanted, id, folder, imported, stored.data]);
   // Coming back later starts from what is stored.
   useEffect(() => () => useDesigner.setState({ address: null }), []);
 
@@ -87,7 +94,7 @@ export function DesignerPage() {
       </main>
     );
   }
-  if (address !== wanted) return <main className="page">Loading the report…</main>;
+  if (!isOpen) return <main className="page">Loading the report…</main>;
   return <Designer />;
 }
 
@@ -139,7 +146,7 @@ function Designer() {
       } else {
         reportId = await api.post<string>("/reports", { folder_id: folderId, definition: report });
       }
-      useDesigner.setState({ address: reportId, id: reportId, baseVersion: version, saved: report });
+      useDesigner.setState({ id: reportId, baseVersion: version, saved: report });
       void queries.invalidateQueries({ queryKey: ["folder"] });
       if (!id) await navigate(`/design/${reportId}`, { replace: true });
       return { id: reportId, version };
@@ -321,6 +328,7 @@ function Designer() {
             <main aria-label="Page">
               <Canvas />
               <Problems problems={state.problems} />
+              <Notes />
             </main>
             <aside className="property-panel" aria-label="Properties">
               <Properties />
@@ -404,6 +412,72 @@ function Problems({ problems }: { problems: Problem[] }) {
             <button type="button" onClick={() => selectProblem(p.component)}>
               {problemText(p)}
             </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** What an import from SSRS left to do. Kept until the designer is closed. */
+function Notes() {
+  const { notes, report } = useDesigner();
+  if (notes.length === 0) return null;
+  const tasks = notes.filter((n) => n.must_fix).length;
+  const checks = notes.length - tasks;
+  const counts = [tasks && `${tasks} to do`, checks && `${checks} to check`].filter(Boolean).join(", ");
+  const list = notes.map((n) => {
+    const parts = [
+      n.must_fix ? "To do" : "To check",
+      n.items.join(", "),
+      n.message,
+      n.original && `In SSRS: ${n.original}`,
+    ];
+    return parts.filter(Boolean).join("\n");
+  });
+  const saveList = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([list.join("\n\n")], { type: "text/plain" }));
+    link.download = `${report.name} - import notes.txt`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+  return (
+    <details className="problems notes" open>
+      <summary>Imported from SSRS: {counts}</summary>
+      <p className="muted">
+        This list is gone once you leave the designer.{" "}
+        <button type="button" className="link" onClick={saveList}>
+          Save it as a file
+        </button>
+      </p>
+      <ul>
+        {notes.map((n, i) => (
+          <li key={i}>
+            <span>
+              <strong>{n.must_fix ? "To do" : "To check"}:</strong> {n.message}
+            </span>
+            {n.original && <code>{n.original}</code>}
+            {n.items.length > 0 && (
+              <span className="muted">
+                {n.items.slice(0, 12).map((name, at) => {
+                  const go = noted(report, name);
+                  return (
+                    <Fragment key={at}>
+                      {at > 0 && ", "}
+                      {go ? (
+                        <button type="button" className="link" onClick={go}>
+                          {name}
+                        </button>
+                      ) : (
+                        name
+                      )}
+                    </Fragment>
+                  );
+                })}
+                {n.items.length > 12 && ` and ${n.items.length - 12} more`}
+              </span>
+            )}
           </li>
         ))}
       </ul>

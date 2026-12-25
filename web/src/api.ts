@@ -1,4 +1,4 @@
-import type { Problem } from "./types";
+import type { Imported, Problem } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -46,9 +46,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   const response = await send(path, {
     method,
     signal: signal ?? null,
-    ...(body === undefined
-      ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -56,8 +54,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 
 export const api = {
   get: <T>(path: string, signal?: AbortSignal) => call<T>("GET", path, undefined, signal),
-  post: <T = void>(path: string, body: unknown = {}, signal?: AbortSignal) =>
-    call<T>("POST", path, body, signal),
+  post: <T = void>(path: string, body: unknown = {}, signal?: AbortSignal) => call<T>("POST", path, body, signal),
   put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
   delete: (path: string) => call<undefined>("DELETE", path),
   async upload(folderId: string, file: File) {
@@ -66,6 +63,13 @@ export const api = {
     form.append("file", file);
     const response = await send("/files", { method: "POST", body: form });
     return (await response.json()) as string;
+  },
+  /** Converts a report from SSRS. Nothing is kept on the server. */
+  async convert(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await send("/draft/import", { method: "POST", body: form });
+    return (await response.json()) as Imported;
   },
   async bytes(path: string, signal: AbortSignal) {
     return (await send(path, { signal })).arrayBuffer();

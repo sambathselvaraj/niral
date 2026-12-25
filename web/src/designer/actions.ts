@@ -1,5 +1,6 @@
 import { notify } from "../ui/announce";
-import type { DataType, SampleColumn } from "../types";
+import type { DataType, Report, SampleColumn } from "../types";
+import { openDialog } from "./dialogs";
 import { type Payload, targetAt, type Target } from "./drag";
 import { PX_PER_UM } from "./ItemView";
 import { addChart, type ChartKind, type ChartPlace, isBlank } from "./chart";
@@ -181,6 +182,19 @@ export function selectProblem(component: string) {
   if (cell) {
     select({ cell: { table: name, part: "body", row: Number(cell[1]) - 1, column: Number(cell[2]) - 1 } });
   } else select({ items: [name] });
+}
+
+/**
+ * Where a note about an imported report leads: to a component, a dataset or a parameter.
+ * Null if it is about something that is not there any more.
+ */
+export function noted(report: Report, name: string): (() => void) | null {
+  // Text in a cell has no name of its own, so it leads to the table.
+  const item = / \(in (.+)\)$/.exec(name)?.[1] ?? name;
+  if (findItem(report, item)) return () => select({ items: [item] });
+  if (report.datasets.some((d) => d.name === name)) return () => openDialog({ open: "dataset", name });
+  if (report.parameters.some((p) => p.name === name)) return () => openDialog({ open: "parameter", name });
+  return null;
 }
 
 export const TYPE_NAMES: Record<DataType, string> = {

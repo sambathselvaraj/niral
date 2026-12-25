@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
+import { CalendarClock, FileInput, FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, errorText } from "../api";
-import { shortDate, useFolders, useUser } from "../session";
-import type { Contents, Folder, Grant, User } from "../types";
+import { canWriteCode, shortDate, useFolders, useUser } from "../session";
+import type { Contents, Folder, Grant, Imported, User } from "../types";
 import {
   Button,
   ConfirmDialog,
@@ -27,12 +27,16 @@ const SharedDatasetDialog = lazy(() =>
   import("./SharedDatasetDialog").then((m) => ({ default: m.SharedDatasetDialog })),
 );
 
+// Knows the designer, which is large.
+const ImportDialog = lazy(() => import("./ImportDialog").then((m) => ({ default: m.ImportDialog })));
+
 type Asking =
   | { what: "new-folder"; parent: string | null }
   | { what: "rename-folder" }
   | { what: "share" }
   | { what: "dataset"; id: string | null }
   | { what: "schedule"; report: { id: string; name: string } }
+  | { what: "import"; imported: Imported }
   | { what: "delete"; path: string; name: string; leave?: boolean };
 
 export function Library() {
@@ -44,6 +48,7 @@ export function Library() {
   const [asking, setAsking] = useState<Asking | null>(null);
   const mail = useMail();
   const upload = useRef<HTMLInputElement>(null);
+  const rdl = useRef<HTMLInputElement>(null);
   const list = folders.data ?? [];
   const folder = id ? list.find((f) => f.id === id) : list[0];
   const contents = useQuery({
@@ -66,6 +71,13 @@ export function Library() {
       await api.upload(folder?.id ?? "", file);
       refresh();
       notify(`${file.name} was uploaded.`);
+    } catch (e) {
+      notify(errorText(e), true);
+    }
+  };
+  const convert = async (file: File) => {
+    try {
+      setAsking({ what: "import", imported: await api.convert(file) });
     } catch (e) {
       notify(errorText(e), true);
     }
@@ -100,6 +112,11 @@ export function Library() {
                   <Button onClick={() => upload.current?.click()} icon={<Upload size={14} aria-hidden />}>
                     Upload a file
                   </Button>
+                  {canWriteCode(user) && (
+                    <Button onClick={() => rdl.current?.click()} icon={<FileInput size={14} aria-hidden />}>
+                      Import from SSRS
+                    </Button>
+                  )}
                   <IconButton
                     label={`New folder inside ${folder.name}`}
                     onClick={() => setAsking({ what: "new-folder", parent: folder.id })}
@@ -214,6 +231,23 @@ export function Library() {
           if (file) void sendFile(file);
         }}
       />
+      <input
+        ref={rdl}
+        type="file"
+        hidden
+        accept=".rdl"
+        aria-label="Report from SSRS"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void convert(file);
+        }}
+      />
+      {asking?.what === "import" && folder && (
+        <Suspense>
+          <ImportDialog imported={asking.imported} folderId={folder.id} onClose={close} />
+        </Suspense>
+      )}
       {asking?.what === "new-folder" && (
         <NameDialog
           title={asking.parent && folder ? `New folder inside ${folder.name}` : "New folder"}

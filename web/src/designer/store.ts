@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { create } from "zustand";
 import { api, errorText } from "../api";
-import type { Item, JsonValue, Problem, Report, Sample, SampleColumn } from "../types";
+import type { Item, JsonValue, Note, Problem, Report, Sample, SampleColumn } from "../types";
 import {
   type CellRef,
   type ContainerId,
@@ -45,6 +45,10 @@ interface DesignerState {
   /** Values used for trying out datasets and previews. */
   values: Record<string, JsonValue>;
   problems: Problem[];
+  /** What is different from the report this one was imported from. */
+  notes: Note[];
+  /** An imported report on its way to the designer. */
+  imported: { report: Report; notes: Note[] } | null;
   clipboard: Item[];
 }
 
@@ -65,6 +69,8 @@ export const useDesigner = create<DesignerState>(() => ({
   fieldErrors: {},
   values: {},
   problems: [],
+  notes: [],
+  imported: null,
   clipboard: [],
 }));
 
@@ -78,7 +84,7 @@ let last = { key: "", at: 0 };
 export function open(
   address: string,
   report: Report,
-  from: Partial<Pick<DesignerState, "id" | "folderId" | "baseVersion" | "publishedVersion">>,
+  from: Partial<Pick<DesignerState, "id" | "folderId" | "baseVersion" | "publishedVersion" | "notes">>,
 ) {
   last = { key: "", at: 0 };
   set({
@@ -87,6 +93,7 @@ export function open(
     id: null,
     baseVersion: 0,
     publishedVersion: null,
+    notes: [],
     ...from,
     saved: from.id ? report : null,
     past: [],
@@ -160,12 +167,15 @@ export function toggleItem(name: string) {
 }
 
 export function editItem(name: string, change: (item: Item) => void, mergeKey = "") {
-  edit((draft) => {
-    const item = findItem(draft, name)?.item;
-    if (!item) return;
-    change(item);
-    fitTable(item);
-  }, mergeKey && `${name}:${mergeKey}`);
+  edit(
+    (draft) => {
+      const item = findItem(draft, name)?.item;
+      if (!item) return;
+      change(item);
+      fitTable(item);
+    },
+    mergeKey && `${name}:${mergeKey}`,
+  );
 }
 
 export function deleteSelection() {

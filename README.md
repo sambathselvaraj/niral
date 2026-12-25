@@ -201,6 +201,32 @@ People who run a report can also save its tables as Excel or CSV, from the bar a
   is written as that text.
 - Names of row groups are repeated on every row, so the rows can be sorted and filtered.
 
+## Reports from SSRS
+
+**Import from SSRS** in a folder opens an `.rdl` file from SQL Server Reporting Services 2008 or later as
+a new report. It needs the permission to write code. Nothing is saved until you save it.
+
+- **Connections:** you choose a Niral connection for each data source. Passwords and server names in the file
+  are not read.
+- **What is converted:** text, lines, rectangles, embedded PNG and JPEG images, tables, matrices, simple charts,
+  parameters, queries, filters, sorting, page breaks, and most expressions.
+- **What is not:** the designer lists it under **To do** and **To check**, with the original next to it. Where the
+  report would otherwise show wrong data, it does not run until you replace the part named `not_converted`.
+
+These have no counterpart in Niral. You get a marked box, or a note:
+
+- subreports, tables inside other tables, gauges, maps, and images from a database or an address
+- the report's own Visual Basic code, which is kept as a remark in the report script
+- filters of a group, `Like` and `Top N` filters, and choices that depend on another parameter
+- hidden parameters: **everybody who runs the report sees them and can change them**
+- shared datasets, because they are not in the file
+- several looks within one text, showing or hiding with a click, and starting page numbers again
+
+Stored procedures become `EXEC name @a = :a`. A query for PostgreSQL that takes several values needs
+`= ANY(:ids)` in place of `IN (:ids)`.
+
+Compare an imported report with the original before others rely on it.
+
 ## Schedules
 
 People who can design in a folder can have its published reports sent by email: every day, on some weekdays
@@ -255,7 +281,7 @@ the variable and a volume to the `app` service.
 
 ## Limits
 
-- No `.rdl` import or single sign-on.
+- No single sign-on.
 - A table cannot contain another table. Many invoices can be printed in one run by grouping one table
   by invoice with a page break, but not when each invoice needs two separate tables.
 - Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.
@@ -291,8 +317,9 @@ MySQL, MariaDB and SQL Server are ignored unless asked for. `crates/reporter-dat
 | --- | --- |
 | `crates/reporter-engine` | report format, expressions, layout, PDF and spreadsheets. No input or output |
 | `crates/reporter-data` | reading databases, files and typed-in rows |
+| `crates/reporter-rdl` | turning SSRS reports into Niral reports. No input or output |
 | `crates/reporter-server` | API, accounts, permissions, versions and runs |
-| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv` |
+| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv`. Also `import report.rdl report.json` |
 | `web` | designer, viewer and admin screens |
 
 The web app uses [Astryx](https://github.com/meta/astryx) components. Its colors, fonts and corners are set in
