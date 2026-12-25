@@ -1,13 +1,7 @@
 //! Finds `:name` parameters in SQL and replaces them with numbered placeholders. Values
 //! never become part of the SQL text.
 
-use crate::{DataError, Param, Params};
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Dialect {
-    Postgres,
-    Sqlite,
-}
+use crate::{DataError, Dialect, Param, Params};
 
 /// Rewritten SQL, and the value for each placeholder in order.
 #[derive(Debug, PartialEq)]
@@ -31,7 +25,8 @@ pub(crate) fn bind<'p>(
     Ok(Bound { sql, values })
 }
 
-pub(crate) fn names(sql: &str, dialect: Dialect) -> Vec<String> {
+/// The parameters a query refers to, in order of appearance.
+pub fn query_parameters(sql: &str, dialect: Dialect) -> Vec<String> {
     rewrite(sql, dialect).1.into_iter().map(str::to_owned).collect()
 }
 

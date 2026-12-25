@@ -3,7 +3,7 @@ import { Pencil, Plug, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { api, errorText } from "../api";
 import { ContentPicker } from "../designer/ContentPicker";
-import type { ConnectionEntry, ConnectionSettings, PostgresSettings, User } from "../types";
+import type { ConnectionEntry, ConnectionSettings, ServerSettings, User } from "../types";
 import {
   Button,
   Checkbox,
@@ -125,8 +125,9 @@ export function Connections() {
 }
 
 function where(settings: ConnectionSettings | null) {
-  if (settings?.type === "postgres") return `${settings.host}:${settings.port}/${settings.database}`;
-  return settings?.type === "sqlite" ? settings.path : "";
+  if (!settings) return "";
+  if ("host" in settings) return `${settings.host}:${settings.port}/${settings.database}`;
+  return "path" in settings ? settings.path : "";
 }
 
 function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; onClose: () => void }) {
@@ -138,7 +139,7 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
   const save = async () => {
     setBusy(true);
     setError(null);
-    const withPassword = settings.type === "postgres" && (password !== "" || !entry);
+    const withPassword = "host" in settings && (password !== "" || !entry);
     const body = { name: name.trim(), settings, ...(withPassword ? { password } : {}) };
     try {
       const id = entry?.id ?? (await api.post<string>("/connections", body));
@@ -155,8 +156,8 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
       setBusy(false);
     }
   };
-  const pg = settings.type === "postgres" ? settings : null;
-  const set = (changes: Partial<PostgresSettings>) => pg && setSettings({ ...pg, ...changes });
+  const server = "host" in settings ? settings : null;
+  const set = (changes: Partial<ServerSettings>) => server && setSettings({ ...server, ...changes });
   return (
     <Dialog
       title={entry ? `Connection ${entry.name}` : "Add a connection"}
@@ -182,23 +183,29 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
           />
         )}
       </Field>
-      {pg && (
+      {server && (
         <>
           <div className="columns">
-            <TextField label="Server" value={pg.host} onChange={(host) => set({ host })} required spellCheck={false} />
+            <TextField
+              label="Server"
+              value={server.host}
+              onChange={(host) => set({ host })}
+              required
+              spellCheck={false}
+            />
             <TextField
               label="Port"
               type="number"
               min={1}
               max={65535}
-              value={String(pg.port)}
+              value={String(server.port)}
               onChange={(port) => set({ port: Number(port) })}
               required
             />
           </div>
           <TextField
             label="Database"
-            value={pg.database}
+            value={server.database}
             onChange={(database) => set({ database })}
             required
             spellCheck={false}
@@ -206,7 +213,7 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
           <div className="columns">
             <TextField
               label="Database user"
-              value={pg.user}
+              value={server.user}
               onChange={(user) => set({ user })}
               required
               autoComplete="off"
@@ -225,7 +232,7 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
             {(ids) => (
               <Select
                 {...ids}
-                value={pg.tls}
+                value={server.tls}
                 options={[
                   ["prefer", "Use it if the server can"],
                   ["require", "Always"],

@@ -1,5 +1,5 @@
 import { autocompletion, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
-import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
+import { PostgreSQL, SQLDialect, SQLite, sql } from "@codemirror/lang-sql";
 import { rustLanguage } from "@codemirror/lang-rust";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
@@ -8,7 +8,9 @@ import { EditorView, placeholder as placeholderText } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
-import type { Problem } from "../types";
+import type { Dialect, Problem } from "../types";
+
+const DIALECTS: Record<Dialect, SQLDialect> = { postgres: PostgreSQL, sqlite: SQLite };
 
 export interface Suggestion {
   label: string;
@@ -20,7 +22,7 @@ export interface Suggestion {
 interface Props {
   value: string;
   onChange: (value: string) => void;
-  language: "script" | "postgres" | "sqlite";
+  language: "script" | Dialect;
   label: string;
   suggestions?: Suggestion[];
   problems?: Problem[];
@@ -102,9 +104,7 @@ export function CodeEditor(props: Props) {
           theme,
           syntaxHighlighting(colors),
           // Rhai looks enough like Rust for highlighting.
-          language === "script"
-            ? rustLanguage
-            : sql({ dialect: language === "postgres" ? PostgreSQL : SQLite }),
+          language === "script" ? rustLanguage : sql({ dialect: DIALECTS[language] }),
           completion.current.of([]),
           placeholderText(placeholder ?? ""),
           EditorView.contentAttributes.of({ "aria-label": label }),

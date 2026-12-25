@@ -3,6 +3,7 @@
 use crate::App;
 use crate::access::{Access, check_dataset, check_report, folder_access, name, need_folder};
 use crate::auth::{Role, User};
+use crate::connections::Settings;
 use crate::error::{ApiError, ApiResult};
 use crate::load::file_path;
 use axum::Json;
@@ -10,6 +11,7 @@ use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use reporter_data::Dialect;
 use reporter_data::files::FileKind;
 use reporter_engine::image::{ImageData, ImageFormat};
 use reporter_engine::model::{Dataset, Report, SCHEMA_VERSION, Source};
@@ -464,14 +466,15 @@ pub async fn dataset_parameters(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<String>>> {
     need_in(&app, &user, DATASET_FOLDER, id, Access::View).await?;
-    let sql = "SELECT d.definition, c.settings->>'type' <> 'postgres' FROM shared_datasets d
+    let sql = "SELECT d.definition, c.settings FROM shared_datasets d
         LEFT JOIN connections c ON c.id::text = d.definition->'source'->>'connection'
         WHERE d.id = $1";
-    let (Db(dataset), sqlite): (Db<Dataset>, Option<bool>) =
+    let (Db(dataset), settings): (Db<Dataset>, Option<Db<Settings>>) =
         sqlx::query_as(sql).bind(id).fetch_one(&app.db).await?;
     Ok(Json(match &dataset.source {
         Some(Source::Query { sql, .. }) => {
-            reporter_data::query_parameters(sql, sqlite.unwrap_or(false))
+            let dialect = settings.map_or(Dialect::Postgres, |Db(s)| s.dialect());
+            reporter_data::query_parameters(sql, dialect)
         }
         _ => Vec::new(),
     }))

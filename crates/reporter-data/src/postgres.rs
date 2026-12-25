@@ -1,5 +1,7 @@
-use crate::sql::{Dialect, bind};
-use crate::{DataError, Limits, MAX_TEXT, Param, Params, count_text};
+use crate::sql::bind;
+use crate::{
+    CONNECT_TIMEOUT, DataError, Dialect, Limits, MAX_TEXT, Param, Params, Server, Tls, count_text,
+};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
 use futures_util::TryStreamExt;
@@ -7,7 +9,6 @@ use reporter_engine::ParamValue;
 use reporter_engine::model::DataType;
 use reporter_engine::value::{Column, DataTable, Value, parse_decimal};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use sqlx::postgres::{
     PgArguments, PgConnectOptions, PgConnection, PgHasArrayType, PgRow, PgSslMode, PgTypeInfo,
     PgTypeKind, PgValueFormat,
@@ -17,44 +18,10 @@ use sqlx::{
     SqlSafeStr, Statement, Type, TypeInfo, ValueRef,
 };
 use std::sync::Arc;
-use std::time::Duration;
-
-#[cfg_attr(feature = "types", derive(ts_rs::TS))]
-#[cfg_attr(feature = "types", ts(rename = "PostgresSettings"))]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Settings {
-    pub host: String,
-    #[serde(default = "default_port")]
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    #[serde(default)]
-    pub tls: Tls,
-}
-
-fn default_port() -> u16 {
-    5432
-}
-
-#[cfg_attr(feature = "types", derive(ts_rs::TS))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tls {
-    /// Encrypts when the server supports it.
-    #[default]
-    Prefer,
-    /// Encrypts, without checking who the server is.
-    Require,
-    /// Encrypts and checks the server's certificate and name.
-    Verify,
-    Disable,
-}
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Each query gets its own connection, so nothing a query does to its session can affect
 /// anyone else's.
-async fn connect(settings: &Settings, password: &str) -> Result<PgConnection, DataError> {
+async fn connect(settings: &Server, password: &str) -> Result<PgConnection, DataError> {
     let options = PgConnectOptions::new_without_pgpass()
         .host(&settings.host)
         .port(settings.port)
@@ -77,7 +44,7 @@ async fn connect(settings: &Settings, password: &str) -> Result<PgConnection, Da
 }
 
 /// Checks that a connection works.
-pub async fn test(settings: &Settings, password: &str) -> Result<(), DataError> {
+pub async fn test(settings: &Server, password: &str) -> Result<(), DataError> {
     let mut connection = connect(settings, password).await?;
     connection.ping().await.map_err(|e| DataError::Connection(describe(&e)))?;
     // The check is done; a failure to say goodbye does not matter.
@@ -88,7 +55,7 @@ pub async fn test(settings: &Settings, password: &str) -> Result<(), DataError> 
 /// Runs one read-only statement. Dropping the future abandons it, and the server ends it
 /// at the timeout at the latest.
 pub async fn query(
-    settings: &Settings,
+    settings: &Server,
     password: &str,
     sql: &str,
     params: &Params,

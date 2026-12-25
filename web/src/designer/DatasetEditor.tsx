@@ -117,10 +117,8 @@ export function DatasetEditor(props: Props) {
   }, [wanted, addedNames]);
 
   const kinds = shared ? KINDS.filter(([k]) => k !== "shared") : KINDS;
-  const dialect =
-    source?.type === "query" && connections.data?.find((c) => c.id === source.connection)?.kind !== "postgres"
-      ? "sqlite"
-      : "postgres";
+  const connection = source?.type === "query" ? source.connection : "";
+  const dialect = connections.data?.find((c) => c.id === connection)?.kind ?? "postgres";
   return (
     <>
       <div className="columns">

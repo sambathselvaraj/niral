@@ -5,11 +5,52 @@ pub mod postgres;
 mod sql;
 pub mod sqlite;
 
+pub use sql::query_parameters;
+
 use reporter_engine::ParamValue;
 use reporter_engine::model::{ColumnType, DataType, Report};
 use reporter_engine::value::{DataTable, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+/// The kinds of database, each with its own SQL.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dialect {
+    Postgres,
+    Sqlite,
+}
+
+/// Where a database server is and who signs in.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(rename = "ServerSettings"))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub tls: Tls,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tls {
+    /// Encrypts when the server supports it.
+    #[default]
+    Prefer,
+    /// Encrypts, without checking who the server is.
+    Require,
+    /// Encrypts and checks the server's certificate and name.
+    Verify,
+    Disable,
+}
+
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Messages are shown to report authors, so they never contain connection details.
 #[derive(Debug, thiserror::Error)]
@@ -75,12 +116,6 @@ pub(crate) fn count_text(
 ) -> Result<(), DataError> {
     *total += row.iter().map(|v| if let Value::Text(t) = v { t.len() } else { 0 }).sum::<usize>();
     if *total > limits.text { Err(DataError::TooLarge) } else { Ok(()) }
-}
-
-/// The parameters a PostgreSQL or SQLite query refers to, in order of appearance.
-pub fn query_parameters(sql: &str, sqlite: bool) -> Vec<String> {
-    let dialect = if sqlite { sql::Dialect::Sqlite } else { sql::Dialect::Postgres };
-    sql::names(sql, dialect)
 }
 
 pub fn manual(

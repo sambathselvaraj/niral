@@ -2,8 +2,7 @@
 //! REPORTER_TEST_DB_PORT and REPORTER_DB_PASSWORD.
 
 use chrono::NaiveDate;
-use reporter_data::postgres::{Settings, Tls};
-use reporter_data::{DataError, Limits, Param, Params, files, postgres, sqlite};
+use reporter_data::{DataError, Limits, Param, Params, Server, Tls, files, postgres, sqlite};
 use reporter_engine::model::DataType;
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Control, ParamValue};
@@ -50,9 +49,9 @@ fn rows(table: DataTable) -> Vec<Vec<Value>> {
 mod pg {
     use super::*;
 
-    fn settings() -> Settings {
+    fn settings() -> Server {
         let port = std::env::var("REPORTER_TEST_DB_PORT").map_or(5460, |p| p.parse().unwrap());
-        Settings {
+        Server {
             host: "127.0.0.1".into(),
             port,
             database: "reporter".into(),
@@ -196,7 +195,7 @@ mod pg {
         let wrong = postgres::test(&settings(), "wrong-password").await.unwrap_err().to_string();
         assert!(!wrong.contains("wrong-password"), "{wrong}");
         assert!(postgres::test(&settings(), &password()).await.is_ok());
-        let closed = Settings { port: 1, ..settings() };
+        let closed = Server { port: 1, ..settings() };
         assert!(matches!(postgres::test(&closed, "x").await, Err(DataError::Connection(_))));
     }
 }

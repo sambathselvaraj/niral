@@ -1,5 +1,5 @@
-use crate::sql::{Dialect, bind};
-use crate::{DataError, Limits, MAX_TEXT, Params, count_text};
+use crate::sql::bind;
+use crate::{DataError, Dialect, Limits, MAX_TEXT, Params, count_text};
 use reporter_engine::model::DataType;
 use reporter_engine::value::{DataTable, Value, parse_decimal};
 use reporter_engine::{Control, ParamValue};

@@ -9,7 +9,7 @@ use crate::{crypto, load};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use reporter_data::{postgres, sqlite};
+use reporter_data::{Dialect, Server, postgres, sqlite};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Settings {
-    Postgres(postgres::Settings),
+    Postgres(Server),
     /// A file on the server, inside one of the folders in `REPORTER_SQLITE_DIRS`.
     Sqlite {
         path: PathBuf,
@@ -31,9 +31,18 @@ pub enum Settings {
     },
 }
 
+impl Settings {
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Settings::Postgres(_) => Dialect::Postgres,
+            Settings::Sqlite { .. } | Settings::SqliteFile { .. } => Dialect::Sqlite,
+        }
+    }
+}
+
 /// A connection that is ready to use.
 pub enum Target {
-    Postgres { settings: postgres::Settings, password: String },
+    Postgres { settings: Server, password: String },
     Sqlite(PathBuf),
 }
 
@@ -90,7 +99,7 @@ async fn try_out(target: Target) -> ApiResult<()> {
 pub struct Listed {
     id: Uuid,
     name: String,
-    kind: &'static str,
+    kind: Dialect,
     /// Only for admins. Never includes the password.
     settings: Option<Settings>,
 }
@@ -105,7 +114,7 @@ pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec
     let listed = rows.into_iter().map(|(id, name, Db(settings))| Listed {
         id,
         name,
-        kind: if matches!(settings, Settings::Postgres(_)) { "postgres" } else { "sqlite" },
+        kind: settings.dialect(),
         settings: user.is_admin().then_some(settings),
     });
     Ok(Json(listed.collect()))
