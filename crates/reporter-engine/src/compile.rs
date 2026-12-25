@@ -134,7 +134,7 @@ pub(crate) struct CMember {
     pub page_break: PageBreak,
     /// For a leaf, its body row or column.
     pub leaf: Option<usize>,
-    /// A static row with a group after it: it must not be stranded at the end of a page.
+    /// Static rows with a group after them: they must not be stranded at the end of a page.
     pub leads: bool,
     /// Header levels below this member.
     pub header_levels_below: usize,
@@ -566,7 +566,7 @@ impl Compiler<'_> {
         groups: &mut HashSet<String>,
     ) -> Vec<CMember> {
         let mut next_leaf = 0;
-        let compiled = self.member_level(tablix, axis, members, groups, &mut next_leaf);
+        let compiled = self.member_level(tablix, axis, members, groups, &mut next_leaf, false);
         if compiled
             .iter()
             .any(|m| m.header_levels_below + usize::from(m.header.is_some()) > header_levels)
@@ -586,22 +586,25 @@ impl Compiler<'_> {
         members: &[Member],
         groups: &mut HashSet<String>,
         next_leaf: &mut usize,
+        // Rows inside a repeated member repeat with it.
+        repeat: bool,
     ) -> Vec<CMember> {
         let mut out = Vec::with_capacity(members.len());
         for (i, m) in members.iter().enumerate() {
+            let repeat = m.repeat || repeat;
             let label = match &m.group {
                 Some(g) => format!("{tablix}, group {}", g.name),
                 None => format!("{tablix}, {axis} {}", *next_leaf + 1),
             };
             let group = m.group.as_ref().map(|g| self.group(&label, g, groups));
-            if m.repeat && (group.is_some() || axis == "column" || !m.children.is_empty()) {
-                self.problem(&label, "only an ordinary row can repeat on each page");
+            if m.repeat && (axis == "column" || contains_group(m)) {
+                self.problem(&label, "only ordinary rows can repeat on each page");
             }
             let leaf = m.children.is_empty().then(|| {
                 *next_leaf += 1;
                 *next_leaf - 1
             });
-            let children = self.member_level(tablix, axis, &m.children, groups, next_leaf);
+            let children = self.member_level(tablix, axis, &m.children, groups, next_leaf, repeat);
             let below = children
                 .iter()
                 .map(|c| c.header_levels_below + usize::from(c.header.is_some()))
@@ -612,11 +615,11 @@ impl Compiler<'_> {
                 header: m.header.as_ref().map(|h| self.cell(format!("{label}, header"), h)),
                 children,
                 visible: m.visible.as_ref().map(|v| self.prop(&label, "visible", v, true)),
-                repeat: m.repeat,
+                repeat,
                 keep_together: m.keep_together,
                 page_break: m.page_break,
                 leaf,
-                leads: m.group.is_none() && members[i + 1..].iter().any(contains_group),
+                leads: !contains_group(m) && members[i + 1..].iter().any(contains_group),
                 header_levels_below: below,
                 name: label.into(),
             });

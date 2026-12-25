@@ -590,7 +590,7 @@ pub struct Member {
     pub header: Option<Cell>,
     pub children: Vec<Member>,
     pub visible: Option<Prop<bool>>,
-    /// Static row members only: print again at the top of each page the parent continues on.
+    /// Only for rows without a group in them: print again at the top of each page the parent continues on.
     pub repeat: bool,
     /// Row groups only: start on a new page rather than split, if the group fits on one.
     pub keep_together: bool,

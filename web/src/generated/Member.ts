@@ -10,7 +10,7 @@ export type Member = {
  */
 group: Group | null, header: Cell | null, children: Array<Member>, visible: Prop<boolean> | null, 
 /**
- * Static row members only: print again at the top of each page the parent continues on.
+ * Only for rows without a group in them: print again at the top of each page the parent continues on.
  */
 repeat: boolean, 
 /**

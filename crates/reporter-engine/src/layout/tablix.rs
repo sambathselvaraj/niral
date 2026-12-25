@@ -73,11 +73,23 @@ enum Node {
     Group(GroupNode),
 }
 
+impl Node {
+    fn repeats(&self) -> bool {
+        match self {
+            Node::Row { repeat, .. } => *repeat,
+            Node::Group(group) => group.repeat,
+        }
+    }
+}
+
 struct GroupNode {
     header: Option<GroupHeader>,
     children: Vec<Node>,
     height: Um,
     keep_together: bool,
+    /// Ordinary rows with a header of their own, to print again on each page.
+    repeat: bool,
+    leads: bool,
     break_before: bool,
     break_after: bool,
 }
@@ -463,6 +475,8 @@ impl<'a> Renderer<'a> {
                 children,
                 height: data[start..].iter().map(|r| r.height).sum(),
                 keep_together: member.keep_together,
+                repeat: member.repeat,
+                leads: member.leads,
                 break_before: match member.page_break {
                     PageBreak::Before => true,
                     PageBreak::Between => !instance.first,
@@ -574,8 +588,8 @@ struct Open<'n> {
     header: Option<&'n GroupHeader>,
     /// Where its header starts on the current page.
     top: Um,
-    /// Rows to print again on each new page.
-    repeated: Vec<usize>,
+    /// What to print again on each new page.
+    repeated: Vec<&'n Node>,
 }
 
 struct Placer<'p, 'n, 'r, 'a> {
@@ -606,7 +620,14 @@ impl<'n> Placer<'_, 'n, '_, '_> {
     /// Room for rows on a new page, after the repeated headers.
     fn capacity(&self) -> Um {
         let repeated = self.open.iter().flat_map(|o| &o.repeated);
-        self.pager.height - self.band_height() - repeated.map(|r| self.data[*r].height).sum()
+        self.pager.height - self.band_height() - repeated.map(|n| self.node_height(n)).sum()
+    }
+
+    fn node_height(&self, node: &Node) -> Um {
+        match node {
+            Node::Row { index, .. } => self.data[*index].height,
+            Node::Group(group) => group.children.iter().map(|n| self.node_height(n)).sum(),
+        }
     }
 
     fn start(&mut self, nodes: &'n [Node]) -> Result<()> {
@@ -638,6 +659,7 @@ impl<'n> Placer<'_, 'n, '_, '_> {
                         break;
                     }
                 }
+                Node::Group(g) if g.leads => height += self.node_height(node),
                 Node::Group(g) => {
                     height += self.lead(&g.children);
                     break;
@@ -654,25 +676,33 @@ impl<'n> Placer<'_, 'n, '_, '_> {
                     let needed =
                         if *leads { self.lead(&nodes[i..]) } else { self.data[*index].height };
                     self.row(*index, needed)?;
-                    if *repeat && let Some(open) = self.open.last_mut() {
-                        open.repeated.push(*index);
-                    } else {
+                    if !repeat {
                         // Not needed again, and long tables have many of these.
                         self.data[*index].cells = Vec::new();
                     }
                 }
-                Node::Group(group) => self.group(group)?,
+                Node::Group(group) => {
+                    let ahead = if group.leads { self.lead(&nodes[i..]) } else { Um::ZERO };
+                    self.group(group, ahead)?;
+                }
+            }
+            if node.repeats()
+                && let Some(open) = self.open.last_mut()
+            {
+                open.repeated.push(node);
             }
         }
         Ok(())
     }
 
-    fn group(&mut self, group: &'n GroupNode) -> Result<()> {
+    /// `ahead` is the height to keep on one page, if what follows belongs to it.
+    fn group(&mut self, group: &'n GroupNode, ahead: Um) -> Result<()> {
         if (group.break_before || self.break_pending) && !self.fresh {
             self.new_page()?;
         }
         let whole = group.keep_together && group.height <= self.capacity();
         let needed = if whole { group.height } else { self.lead(&group.children) };
+        let needed = if ahead <= self.capacity() { needed.max(ahead) } else { needed };
         if !self.fresh && needed > self.room() {
             self.new_page()?;
         }
@@ -723,13 +753,26 @@ impl<'n> Placer<'_, 'n, '_, '_> {
         for i in 0..self.open.len() {
             self.open[i].top = self.at.y;
             if repeat {
-                for index in self.open[i].repeated.clone() {
-                    self.draw_row(index);
+                for node in self.open[i].repeated.clone() {
+                    self.draw_again(node);
                 }
             }
         }
         self.fresh = true;
         Ok(())
+    }
+
+    fn draw_again(&mut self, node: &Node) {
+        match node {
+            Node::Row { index, .. } => self.draw_row(*index),
+            Node::Group(group) => {
+                let top = self.at.y;
+                group.children.iter().for_each(|n| self.draw_again(n));
+                if let Some(header) = &group.header {
+                    self.group_header(header, top);
+                }
+            }
+        }
     }
 
     fn draw_row(&mut self, index: usize) {

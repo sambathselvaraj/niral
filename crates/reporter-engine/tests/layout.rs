@@ -211,6 +211,45 @@ fn row_group_headers_repeat_beside_their_rows() {
 }
 
 #[test]
+fn rows_with_a_header_of_their_own_repeat() {
+    let inner =
+        json!({"group": {"name": "N", "by": ["fields.n"]}, "header": cell("=`N ${fields.n}`")});
+    let mut item = table(
+        0,
+        &["Value", "=fields.n * 10"],
+        json!([
+            // A title for each column of group headers.
+            {"header": cell("Key"), "repeat": true, "children": [{"header": cell("Number")}]},
+            {"group": {"name": "K", "by": ["fields.k"]}, "header": cell("=`K ${fields.k}`"),
+             "children": [inner]}
+        ]),
+    );
+    item["row_header_widths"] = json!([20000, 20000]);
+    let out = layout(&report(json!([item])), &numbered(12));
+    let texts = out.texts();
+    let page = |n: usize| &texts[n];
+    for n in [0, 1] {
+        assert_eq!(page(n)[..3], ["Value", "Number", "Key"], "page {n}");
+    }
+    assert_eq!(page(1)[3..], ["100", "N 10", "110", "N 11", "120", "N 12", "K a"]);
+    assert_eq!(out.list.pages.len(), 2);
+}
+
+#[test]
+fn a_heading_with_a_header_is_not_stranded() {
+    let mut item = table(
+        0,
+        &["Value", "=fields.n"],
+        json!([{"header": cell("Key"), "children": [{}]}, {"group": {"name": "Each"}, "header": cell("k")}]),
+    );
+    item["row_header_widths"] = json!([20000]);
+    item["y"] = json!(85000);
+    // The heading would fit under what is above, but its first row would not.
+    let out = layout(&report(json!([text("Top", 0, 80000, "top"), item])), &numbered(2));
+    assert_eq!(out.find("Key").0, 1);
+}
+
+#[test]
 fn spans_filters_sorting_and_visibility() {
     let mut item = table(
         0,
