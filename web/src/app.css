@@ -125,6 +125,10 @@ legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 .top-bar nav a { padding: 6px 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
 .top-bar nav a:hover { background: var(--hover); }
 .top-bar nav a[aria-current="page"] { background: var(--selected); font-weight: 600; }
+@media (max-width: 720px) {
+  .top-bar nav { order: 1; flex-basis: 100%; }
+  .top-bar .brand { flex: 1; }
+}
 .page { max-inline-size: 1100px; margin-inline: auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 24px; }
 .page-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .sign-in { max-inline-size: 360px; margin: 12vh auto 0; padding: 0 16px; display: flex; flex-direction: column; gap: 24px; }

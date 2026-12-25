@@ -165,7 +165,8 @@ textarea { resize: vertical; }
 .text-layer .markedContent { display: contents; }
 
 @media (max-width: 1000px) {
-  .workspace { grid-template-columns: 200px minmax(0, 1fr) 260px; }
+  .workspace { grid-template-columns: 212px minmax(0, 1fr) 256px; }
+  .palette button { padding-inline: 4px; gap: 4px; }
   .expression { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
