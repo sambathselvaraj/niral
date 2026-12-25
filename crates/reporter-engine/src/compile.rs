@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Something wrong with a report definition.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Problem {
     /// The component or dataset at fault. Empty for the report as a whole.
@@ -137,6 +138,17 @@ pub(crate) fn compile(
         in_page_section: false,
     };
     c.report_settings();
+    for d in &report.datasets {
+        let transform = d.transform.as_deref().filter(|t| !t.trim().is_empty());
+        if let Some(Err(e)) = transform.map(|t| c.scripts.check_transform(t)) {
+            c.problems.push(Problem {
+                component: format!("{}, transform", d.name),
+                message: e.message,
+                line: e.line,
+                column: e.column,
+            });
+        }
+    }
     let body = c.items(&report.body.items, Place::Body);
     c.in_page_section = true;
     let header = c.items(&report.page_header.items, Place::Fixed);

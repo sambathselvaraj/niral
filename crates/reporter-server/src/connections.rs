@@ -15,6 +15,8 @@ use sqlx::types::{Json as Db, Uuid};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(rename = "ConnectionSettings"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Settings {
@@ -82,6 +84,8 @@ async fn try_out(target: Target) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(rename = "ConnectionEntry"))]
 #[derive(Serialize)]
 pub struct Listed {
     id: Uuid,

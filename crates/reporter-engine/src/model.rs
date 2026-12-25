@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// A property that is either a fixed value or an `=expression` evaluated per instance.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Prop<T> {
@@ -20,6 +21,7 @@ impl<T> From<T> for Prop<T> {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
@@ -76,6 +78,7 @@ impl ItemKind {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PageSetup {
@@ -100,6 +103,7 @@ impl Default for PageSetup {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LocaleSettings {
@@ -114,6 +118,7 @@ impl Default for LocaleSettings {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataType {
@@ -125,6 +130,7 @@ pub enum DataType {
     DateTime,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
@@ -145,6 +151,7 @@ pub struct Parameter {
 }
 
 /// The pick list of a parameter. Only listed values are accepted.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum Options {
@@ -159,12 +166,14 @@ pub enum Options {
     },
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OptionItem {
     pub value: serde_json::Value,
     pub label: String,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dataset {
@@ -181,6 +190,7 @@ pub struct Dataset {
 }
 
 /// Where a dataset comes from. Connections, files and shared datasets are named by id.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Source {
@@ -207,6 +217,7 @@ pub enum Source {
     },
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnType {
@@ -217,6 +228,7 @@ pub struct ColumnType {
 
 /// A page header, page footer or the body. The height is fixed for headers and footers
 /// and a minimum for the body.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Section {
@@ -224,6 +236,7 @@ pub struct Section {
     pub items: Vec<Item>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub name: String,
@@ -243,6 +256,7 @@ fn visible_by_default() -> Prop<bool> {
     Prop::Literal(true)
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemKind {
@@ -254,6 +268,7 @@ pub enum ItemKind {
     Tablix(Box<Tablix>),
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextBox {
@@ -264,6 +279,7 @@ pub struct TextBox {
     pub style: Style,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
@@ -297,6 +313,7 @@ impl Default for Style {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FontFamily {
@@ -309,6 +326,7 @@ pub enum FontFamily {
 }
 
 /// `Auto` puts numbers on the right and everything else on the left.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Align {
@@ -320,6 +338,7 @@ pub enum Align {
     Justify,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VAlign {
@@ -329,6 +348,7 @@ pub enum VAlign {
     Bottom,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Borders {
@@ -349,6 +369,7 @@ impl Borders {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Border {
@@ -362,6 +383,7 @@ fn black() -> String {
 }
 
 /// Runs from the top-left corner of the item to its bottom-right corner.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LineItem {
     pub thickness: Um,
@@ -369,6 +391,7 @@ pub struct LineItem {
     pub color: String,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rectangle {
@@ -377,6 +400,7 @@ pub struct Rectangle {
     pub items: Vec<Item>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImageItem {
     /// An asset name or a `data:` URI, or an expression producing either.
@@ -385,6 +409,7 @@ pub struct ImageItem {
     pub fit: Fit,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
@@ -393,12 +418,14 @@ pub enum Fit {
     Stretch,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Barcode {
     pub value: String,
     pub symbology: Symbology,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Symbology {
@@ -412,6 +439,7 @@ pub enum Symbology {
 /// The leaves of `row_groups` map to body rows in order, and the leaves of
 /// `column_groups` map to body columns in order. A plain table has only static column
 /// members.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tablix {
@@ -438,6 +466,7 @@ pub struct Tablix {
     pub no_rows_text: Option<String>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TablixRow {
@@ -446,6 +475,7 @@ pub struct TablixRow {
     pub cells: Vec<Cell>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Cell {
@@ -461,6 +491,7 @@ impl Default for Cell {
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Member {
@@ -477,6 +508,7 @@ pub struct Member {
     pub page_break: PageBreak,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
@@ -490,6 +522,7 @@ pub struct Group {
     pub sort: Vec<Sort>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sort {
@@ -498,6 +531,7 @@ pub struct Sort {
     pub descending: bool,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageBreak {

@@ -35,6 +35,7 @@ pub async fn need_unused(app: &App, id: Uuid) -> ApiResult<()> {
 
 // Folders
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Folder {
     id: Uuid,
@@ -105,10 +106,11 @@ pub async fn delete_folder(
     }
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub struct Grant {
     user_id: Uuid,
-    /// `view` or `edit`.
+    #[cfg_attr(feature = "types", ts(type = "\"view\" | \"edit\""))]
     access: String,
 }
 
@@ -149,6 +151,7 @@ pub async fn set_folder_grants(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct Contents {
     reports: Vec<ReportEntry>,
@@ -156,6 +159,7 @@ pub struct Contents {
     datasets: Vec<DatasetEntry>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 struct ReportEntry {
     id: Uuid,
@@ -165,6 +169,7 @@ struct ReportEntry {
     updated_at: DateTime<Utc>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 struct FileEntry {
     id: Uuid,
@@ -174,6 +179,7 @@ struct FileEntry {
     created_at: DateTime<Utc>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 struct DatasetEntry {
     id: Uuid,
@@ -277,6 +283,7 @@ async fn add_version(
     Ok(())
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct Opened {
     id: Uuid,
@@ -344,6 +351,7 @@ pub async fn save_report(
     Ok(Json(version))
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Version {
     version: i32,

@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Generates TypeScript types for the web app.
+types = ["dep:ts-rs", "reporter-engine/types", "reporter-data/types"]
+
 [dependencies]
 argon2 = "0.6.0"
 axum = { version = "0.8", features = ["multipart"] }
@@ -21,6 +25,7 @@ serde_json.workspace = true
 sha2 = "0.11.3"
 sqlx.workspace = true
 thiserror.workspace = true
+ts-rs = { version = "12", features = ["chrono-impl", "serde-json-impl", "uuid-impl"], optional = true }
 tokio = { workspace = true, features = ["fs", "net", "signal"] }
 tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace", "limit"] }
 tracing = "0.1"
@@ -34,3 +39,7 @@ workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+
+[[example]]
+name = "export-types"
+required-features = ["types"]

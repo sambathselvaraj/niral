@@ -181,3 +181,22 @@ pub fn router(app: Arc<App>) -> Router {
 async fn not_found() -> ApiError {
     ApiError::NotFound
 }
+
+/// Writes TypeScript types for the report definition and the API.
+#[cfg(feature = "types")]
+pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
+    use ts_rs::TS;
+    let config = ts_rs::Config::new().with_out_dir(dir).with_large_int("number");
+    reporter_engine::model::Report::export_all(&config)?;
+    reporter_engine::Problem::export_all(&config)?;
+    auth::User::export_all(&config)?;
+    connections::Listed::export_all(&config)?;
+    content::Folder::export_all(&config)?;
+    content::Grant::export_all(&config)?;
+    content::Contents::export_all(&config)?;
+    content::Opened::export_all(&config)?;
+    content::Version::export_all(&config)?;
+    load::Prompt::export_all(&config)?;
+    runs::Sample::export_all(&config)?;
+    runs::Run::export_all(&config)
+}

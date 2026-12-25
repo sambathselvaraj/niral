@@ -42,6 +42,7 @@ impl From<RenderError> for ApiError {
 }
 
 /// A parameter as the person running the report sees it.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct Prompt {
     name: String,
@@ -54,6 +55,7 @@ pub struct Prompt {
     options: Option<Vec<PromptOption>>,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 struct PromptOption {
     value: serde_json::Value,

@@ -326,3 +326,18 @@ fn runaway_scripts_and_cancellation_stop_the_render() {
     let result = reporter_engine::layout(&report(json!([text("A", 0, 5000, "x")])), input);
     assert!(matches!(result, Err(RenderError::Stopped(Stop::Cancelled))));
 }
+
+#[test]
+fn mistakes_in_a_transform_are_found_without_data() {
+    let report: reporter_engine::model::Report = serde_json::from_value(serde_json::json!({
+        "schema_version": 1, "name": "R", "body": {},
+        "datasets": [
+            {"name": "D", "transform": "let kept = rows;\nkept.filter(|r| r.qty > )"},
+            {"name": "Good", "transform": "rows.filter(|r| r.qty > params.least)"}
+        ]
+    }))
+    .unwrap();
+    let problems = reporter_engine::check(&report, &reporter_engine::text::Fonts::bundled());
+    assert_eq!(problems.len(), 1);
+    assert_eq!((problems[0].component.as_str(), problems[0].line), ("D, transform", 2));
+}

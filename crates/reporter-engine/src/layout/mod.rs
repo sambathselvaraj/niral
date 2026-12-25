@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Something the reader of a report should know about, without stopping it.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Warning {
     pub component: String,

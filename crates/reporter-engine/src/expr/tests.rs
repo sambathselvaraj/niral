@@ -236,3 +236,36 @@ fn transforms() {
     assert_eq!(out.columns()[1].data_type, DataType::Integer);
     assert!(f.scripts.transform("5", &table()).unwrap_err().to_string().contains("list of rows"));
 }
+
+#[test]
+fn misspelled_functions_are_found_without_running() {
+    let mut f =
+        Fixture::new("fn net(a) { if a > 0 { today() } else { round(a, 2) } }", Control::default());
+    let mut problem = |source: &str| f.scripts.compile(source, false).err().map(|e| e.to_string());
+    for (source, column) in [
+        ("coun()", 1),
+        ("\"a\" + coun()", 7),
+        ("sum(coun(fields.qty))", 5),
+        ("if fields.qty > 9 { coun() } else { 1 }", 21),
+        ("params.ids.map(|i| coun(i))", 20),
+    ] {
+        let expected = format!("there is no function \"coun\" (line 1, column {column})");
+        assert_eq!(problem(source), Some(expected), "{source}");
+    }
+    for source in [
+        "net(fields.qty)",
+        "params.ids.filter(|i| i > 1).len()",
+        "min(1, 2) + max(1, 2) + int_div(7, 2)",
+        "`${count()} of ${format(sum(fields.qty), \"N0\")}`",
+        "\"abc\".to_upper().sub_string(0, 1)",
+        "type_of(fields.qty) == \"i64\" && -1 < 2 && !false",
+        "[1, 2].contains(1) || 1 in [1]",
+        "lookup(fields.region, \"Sales\", \"region\", \"qty\")",
+        "today().weekday + now().quarter + days_between(today(), add_months(today(), 1))",
+    ] {
+        assert_eq!(problem(source), None, "{source}");
+    }
+    assert!(f.scripts.check_transform("rows.map(|r| net(r.qty))").is_ok());
+    let transform = f.scripts.check_transform("let x = 1;\nrows.map(|r| nett(r.qty))");
+    assert_eq!(transform.unwrap_err().line, 2);
+}

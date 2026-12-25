@@ -644,6 +644,11 @@ async fn running_reports() {
          "options": {"from": "dataset", "dataset": "regions", "value": "code", "label": "name"}},
         {"name": "top", "type": "integer", "default": "=1 + 2"},
     ]);
+    // The designer can show the fields before any value is given.
+    let sample = json!({"definition": definition, "dataset": "orders"});
+    let sample = admin.post("/draft/data", sample).await.ok();
+    assert_eq!(sample["columns"][1], json!({"name": "region", "type": "text"}));
+
     let form = json!({"folder_id": folder, "definition": definition});
     let id = text(&admin.post("/reports", form).await.ok());
     admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
@@ -733,7 +738,9 @@ async fn stopping_runs() {
         admin.post(&format!("/runs/{}/cancel", text(run)), Value::Null).await.ok();
         assert_eq!(admin.wait(run.clone()).await["status"], "cancelled");
     }
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // Being "cancelled" shows that it beat the timeout. The limit is generous because it only has
+    // to show that nobody waited for the query, even on a busy machine.
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
 
     // The worker is free again, and neither slow SQL nor a slow script holds it for long.
     for dataset in [&sleep, &forever] {

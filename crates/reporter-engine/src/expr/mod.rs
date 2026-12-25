@@ -13,12 +13,12 @@ use crate::value::{Column, DataTable, Value};
 use chrono::{NaiveDate, NaiveDateTime};
 use context::RowRef;
 use rhai::{
-    AST, Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, OptimizationLevel, Position,
-    Scope,
+    AST, ASTNode, Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, OptimizationLevel,
+    Position, Scope, Stmt,
 };
 use rust_decimal::Decimal;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 const MAX_OPERATIONS: u64 = 100_000_000;
 const MAX_STRING: usize = 1_000_000;
@@ -111,8 +111,9 @@ impl Scripts {
         let plain = engine(&info, &locale, &control);
         let mut expressions = engine(&info, &locale, &control);
         aggregate::register(&mut expressions);
-        let functions =
-            plain.compile(script).map_err(|e| parse_error(&e, None))?.clone_functions_only();
+        let script = plain.compile(script).map_err(|e| parse_error(&e, None))?;
+        let functions = script.clone_functions_only();
+        check_calls(&plain, &functions, &functions, None)?;
         Ok(Scripts { expressions, plain, functions, info, control, next_unit: 0 })
     }
 
@@ -132,6 +133,7 @@ impl Scripts {
             .expressions
             .compile_with_scope(&scope, &scanned.source)
             .map_err(|e| parse_error(&e, Some(&scanned)))?;
+        check_calls(&self.plain, &ast, &self.functions, Some(&scanned))?;
         self.next_unit += 1;
         Ok(Expr { ast: self.functions.merge(&ast), unit: self.next_unit, scanned })
     }
@@ -163,6 +165,22 @@ impl Scripts {
         Ok(ParamValue::One(to_value(result)?))
     }
 
+    /// Finds mistakes in a transform without having any rows.
+    pub fn check_transform(&self, source: &str) -> Result<(), ExprError> {
+        let mut scope = Scope::new();
+        for name in ["rows", "params", "globals"] {
+            scope.push(name, ());
+        }
+        self.parse_transform(&scope, source).map(|_| ())
+    }
+
+    fn parse_transform(&self, scope: &Scope, source: &str) -> Result<rhai::AST, ExprError> {
+        let ast =
+            self.plain.compile_with_scope(scope, source).map_err(|e| parse_error(&e, None))?;
+        check_calls(&self.plain, &ast, &self.functions, None)?;
+        Ok(ast)
+    }
+
     /// Runs a dataset transform: a script that sees `rows` and `params` and returns rows.
     pub fn transform(&self, source: &str, table: &DataTable) -> Result<DataTable, EvalError> {
         let mut scope = Scope::new();
@@ -177,8 +195,7 @@ impl Scripts {
         scope.push("rows", rows);
         scope.push("params", Params(self.info.clone()));
         scope.push("globals", Globals { info: self.info.clone(), page: None });
-        let ast =
-            self.plain.compile_with_scope(&scope, source).map_err(|e| parse_error(&e, None))?;
+        let ast = self.parse_transform(&scope, source)?;
         let result = self
             .plain
             .eval_ast_with_scope::<Dynamic>(&mut scope, &self.functions.merge(&ast))
@@ -208,6 +225,44 @@ impl Scripts {
         };
         locate(message, position, scanned).into()
     }
+}
+
+/// Rhai looks functions up only when it calls them. A misspelled one should not wait for that.
+fn check_calls(
+    engine: &Engine,
+    ast: &AST,
+    functions: &AST,
+    scanned: Option<&scan::Scanned>,
+) -> Result<(), ExprError> {
+    // Every engine has the same functions built in.
+    static BUILT_IN: OnceLock<HashSet<String>> = OnceLock::new();
+    let built_in = BUILT_IN.get_or_init(|| {
+        let mut names: HashSet<String> = engine
+            .collect_fn_metadata(None, |f| Some(f.metadata.name.to_string()), true)
+            .into_iter()
+            .collect();
+        // Part of the language rather than functions.
+        let language = ["Fn", "call", "curry", "type_of", "is_def_fn", "is_def_var", "is_shared"];
+        names.extend(language.map(String::from));
+        names
+    });
+    let mut unknown = None;
+    ast.walk(&mut |path| {
+        let (call, position) = match path.last() {
+            Some(ASTNode::Expr(rhai::Expr::FnCall(call, position))) => (call, *position),
+            Some(ASTNode::Stmt(Stmt::FnCall(call, position))) => (call, *position),
+            _ => return true,
+        };
+        let name = call.name.as_str();
+        let known = call.is_operator_call()
+            || built_in.contains(name)
+            || functions.iter_functions().any(|f| f.name == name);
+        if !known {
+            unknown = Some(locate(format!("there is no function \"{name}\""), position, scanned));
+        }
+        known
+    });
+    unknown.map_or(Ok(()), Err)
 }
 
 fn parse_error(error: &rhai::ParseError, scanned: Option<&scan::Scanned>) -> ExprError {

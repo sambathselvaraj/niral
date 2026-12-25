@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Generates TypeScript types for the web app.
+types = ["dep:ts-rs"]
+
 [dependencies]
 barcoders = "2"
 base64 = "0.22"
@@ -13,11 +17,12 @@ chrono-tz.workspace = true
 krilla = { version = "0.8.2", features = ["raster-images"] }
 parley = "0.14"
 qrcode = { version = "0.15", default-features = false }
-rhai = { version = "1.27", features = ["sync", "decimal", "no_float", "no_module", "no_time", "serde"] }
+rhai = { version = "1.27", features = ["sync", "decimal", "no_float", "no_module", "no_time", "serde", "internals"] }
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+ts-rs = { version = "12", features = ["chrono-impl", "serde-json-impl", "uuid-impl"], optional = true }
 
 
 [dev-dependencies]

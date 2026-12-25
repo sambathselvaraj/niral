@@ -294,6 +294,7 @@ pub struct DataDraft {
     draft: Draft,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct Sample {
     columns: Vec<SampleColumn>,
@@ -301,6 +302,7 @@ pub struct Sample {
     row_count: usize,
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize)]
 struct SampleColumn {
     name: String,
@@ -316,8 +318,12 @@ pub async fn sample_data(
     user: User,
     Json(form): Json<DataDraft>,
 ) -> ApiResult<Json<Sample>> {
-    let DataDraft { dataset, draft } = form;
+    let DataDraft { dataset, mut draft } = form;
     check_draft(&app, &user, &draft).await?;
+    // The columns are worth showing even before anyone has thought of values to try.
+    for parameter in &mut draft.definition.parameters {
+        parameter.required = false;
+    }
     let timeout = app.config.run_timeout;
     let loader = loader(app, &user, draft.definition).await?;
     let table = tokio::time::timeout(timeout, async {
@@ -337,6 +343,7 @@ pub async fn sample_data(
     }))
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Run {
     id: Uuid,
@@ -344,7 +351,9 @@ pub struct Run {
     name: String,
     status: String,
     error: Option<String>,
+    #[cfg_attr(feature = "types", ts(as = "Vec<Problem>"))]
     problems: Db<serde_json::Value>,
+    #[cfg_attr(feature = "types", ts(as = "Vec<reporter_engine::Warning>"))]
     warnings: Db<serde_json::Value>,
     pages: Option<i32>,
     created_at: DateTime<Utc>,

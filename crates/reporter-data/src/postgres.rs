@@ -19,6 +19,8 @@ use sqlx::{
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(rename = "PostgresSettings"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub host: String,
@@ -34,6 +36,7 @@ fn default_port() -> u16 {
     5432
 }
 
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tls {
