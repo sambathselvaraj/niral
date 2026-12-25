@@ -742,3 +742,58 @@ async fn importing_from_ssrs() {
     let csv = String::from_utf8(file.bytes).unwrap();
     assert!(csv.contains("2026-01-04") && csv.contains("9.00") && !csv.contains("East"), "{csv}");
 }
+
+/// SSRS has one type for dates with and without a time.
+#[tokio::test]
+async fn dates_from_ssrs_keep_their_time() {
+    let server = Server::new("ssrs_dates").await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let parameter = |name: &str, value: &str| {
+        format!(
+            "<ReportParameter Name=\"{name}\"><DataType>DateTime</DataType><Prompt>x</Prompt>\
+             <DefaultValue><Values><Value>{value}</Value></Values></DefaultValue></ReportParameter>"
+        )
+    };
+    let parameters = [
+        parameter("Exact", "2026-01-31T14:30:00"),
+        parameter("American", "1/31/2026 2:30:00 PM"),
+        parameter("Now", "=Now()"),
+        parameter("Earlier", "=DateAdd(\"h\", -6, Today())"),
+        parameter("Day", "=Today()"),
+        parameter("Midnight", "2026-01-31T00:00:00"),
+    ];
+    let shown = |name: &str| {
+        format!(
+            "<Textbox Name=\"T{name}\"><Paragraphs><Paragraph><TextRuns><TextRun><Value>\
+             =Parameters!{name}.Value</Value><Style><Format>yyyy-MM-dd HH:mm</Format></Style></TextRun>\
+             </TextRuns></Paragraph></Paragraphs></Textbox>"
+        )
+    };
+    let rdl = format!(
+        "<Report xmlns=\"http://schemas.microsoft.com/sqlserver/reporting/2008/01/reportdefinition\"><Body>\
+         <ReportItems>{}{}</ReportItems></Body><ReportParameters>{}</ReportParameters></Report>",
+        shown("Exact"),
+        shown("American"),
+        parameters.concat()
+    );
+    let made = coder.import("Dates.rdl", rdl.as_bytes()).await.ok();
+    let types: Vec<_> =
+        made["report"]["parameters"].as_array().unwrap().iter().map(|p| text(&p["type"])).collect();
+    assert_eq!(types, ["date_time", "date_time", "date_time", "date_time", "date", "date"]);
+    let notes = made["notes"].as_array().unwrap();
+    let about = notes.iter().find(|n| text(&n["message"]).contains("the day only")).unwrap();
+    assert_eq!(about["items"], json!(["Day", "Midnight"]));
+
+    let draft = json!({"definition": made["report"]});
+    let prompts = coder.post("/draft/prompts", draft.clone()).await.ok();
+    let defaults: Vec<_> =
+        prompts.as_array().unwrap().iter().map(|p| p["default"].to_string()).collect();
+    assert_eq!(defaults[0], "\"2026-01-31 14:30:00\"");
+    assert_eq!(defaults[1], defaults[0]);
+    // With a time, and without one.
+    assert!(defaults[2].contains(':') && defaults[3].ends_with(" 18:00:00\""), "{defaults:?}");
+    assert!(!defaults[4].contains(':') && defaults[5] == "\"2026-01-31\"", "{defaults:?}");
+    let run = coder.post("/draft/runs", draft).await.ok();
+    let ended = coder.wait(run).await;
+    assert_eq!((&ended["status"], &ended["warnings"]), (&json!("done"), &json!([])), "{ended}");
+}

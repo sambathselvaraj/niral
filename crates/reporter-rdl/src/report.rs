@@ -61,6 +61,8 @@ pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
         items: body.map(|b| i.items(b, &place, 0)).unwrap_or_default(),
     };
 
+    i.sweep(root);
+
     let mut locale = model::LocaleSettings::default();
     match text(root, "Language").map(language) {
         Some(Some((tag, currency))) => {
@@ -137,21 +139,67 @@ fn literal(text: &str, data_type: Option<&str>) -> Ast {
     typed.unwrap_or_else(|| Ast::Text(text.into()))
 }
 
-/// The day of `2026-01-31`, `2026-01-31T00:00:00` or `1/31/2026`, unless it has a time.
-fn iso_date(text: &str) -> Option<String> {
-    let (day, time) = text.split_once(['T', ' ']).unwrap_or((text, ""));
-    if time.contains(|c: char| ('1'..='9').contains(&c)) && time != "12:00:00 AM" {
-        return None;
-    }
-    let numbers =
-        |separator| -> Option<Vec<u32>> { day.split(separator).map(|p| p.parse().ok()).collect() };
-    let (y, m, d) = match (numbers('-').as_deref(), numbers('/').as_deref()) {
+/// `2026-01-31`, `2026-01-31T14:30:00` or `1/31/2026 2:30:00 PM`, as a day and a time.
+fn date_and_time(text: &str) -> Option<(String, String)> {
+    let (day, time) = text.trim().split_once(['T', ' ']).unwrap_or((text.trim(), ""));
+    let numbers = |text: &str, separator| -> Option<Vec<u32>> {
+        text.split(separator).map(|p| p.parse().ok()).collect()
+    };
+    let (y, m, d) = match (numbers(day, '-').as_deref(), numbers(day, '/').as_deref()) {
         (Some([y, m, d]), _) if *y > 31 => (*y, *m, *d),
         // Design tools write their dates the American way.
         (_, Some([m, d, y])) if *y > 31 => (*y, *m, *d),
         _ => return None,
     };
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| format!("{y:04}-{m:02}-{d:02}"))
+    let time = time.trim().to_ascii_uppercase();
+    let clock = time.trim_end_matches(['A', 'P', 'M']).trim_end();
+    let clock = clock.split_once('.').map_or(clock, |(seconds, _)| seconds);
+    let (hour, minute, second) = match numbers(clock, ':').as_deref() {
+        _ if clock.is_empty() => (0, 0, 0),
+        Some([h, m]) => (*h, *m, 0),
+        Some([h, m, s]) => (*h, *m, *s),
+        _ => return None,
+    };
+    let hour = match hour {
+        12 if time.ends_with("AM") => 0,
+        1..12 if time.ends_with("PM") => hour + 12,
+        _ => hour,
+    };
+    let valid = (1..=12).contains(&m) && (1..=31).contains(&d);
+    (valid && hour < 24 && minute < 60 && second < 60)
+        .then(|| (format!("{y:04}-{m:02}-{d:02}"), format!("{hour:02}:{minute:02}:{second:02}")))
+}
+
+/// The day, unless there is a time with it.
+fn iso_date(text: &str) -> Option<String> {
+    date_and_time(text).filter(|(_, time)| time == "00:00:00").map(|(day, _)| day)
+}
+
+/// Whether the file gives a date parameter values with a time.
+fn has_time(p: Xml) -> bool {
+    let defaults = list(p, "DefaultValue/Values", "Value").into_iter();
+    let choices = list(p, "ValidValues/ParameterValues", "ParameterValue");
+    let choices = choices.into_iter().filter_map(|v| find(v, "Value"));
+    defaults.chain(choices).filter_map(|v| v.text()).any(|v| {
+        if !v.starts_with('=') {
+            return date_and_time(v).is_some_and(|(_, time)| time != "00:00:00");
+        }
+        // Whatever starts from the clock, or moves by less than a day.
+        let v = v.to_ascii_lowercase().replace(' ', "");
+        [
+            "now",
+            "executiontime",
+            "addhours",
+            "addminutes",
+            "timeserial",
+            "\"h\"",
+            "\"n\"",
+            "interval.hour",
+            "interval.minute",
+        ]
+        .iter()
+        .any(|part| v.contains(part))
+    })
 }
 
 /// An expression, or a fixed text.
@@ -276,7 +324,8 @@ impl<'a> Importer<'a> {
                 "image/png" | "image/x-png" | "image/jpeg" | "image/jpg" => {
                     let data = text(image, "ImageData").unwrap_or_default();
                     let data: String = data.split_whitespace().collect();
-                    Ok(format!("data:{kind};base64,{data}"))
+                    let kind = if kind.ends_with("png") { "png" } else { "jpeg" };
+                    Ok(format!("data:image/{kind};base64,{data}"))
                 }
                 _ => Err(format!("Niral shows only PNG and JPEG images, and this is {kind}")),
             };
@@ -418,6 +467,22 @@ impl<'a> Importer<'a> {
         place: &Place,
         dataset: &str,
     ) -> Option<String> {
+        for f in list(node, "Filters", "Filter") {
+            let is = |operators: &[&str]| {
+                text(f, "Operator").is_some_and(|o| operators.contains(&o.trim()))
+            };
+            let value = find(f, "FilterValues/FilterValue").and_then(|v| v.text());
+            let value = value.unwrap_or_default().trim_start_matches('=').trim();
+            let nothing = ["", "0", "\"\"", "false"].iter().any(|n| n.eq_ignore_ascii_case(value));
+            if nothing && is(&["Equal", "GreaterThanOrEqual", "LessThanOrEqual"]) {
+                self.check(
+                    item,
+                    "This filter also lets rows through that have no value. Compare the number of \
+                     rows with SSRS.",
+                    text(f, "FilterExpression"),
+                );
+            }
+        }
         find(node, "Filters")?;
         let mut converter = Converter::for_dataset(&self.names, place, dataset);
         let result = filter(node, &mut converter);
@@ -473,6 +538,16 @@ impl<'a> Importer<'a> {
                 Kind::Date => model::DataType::Date,
                 _ => model::DataType::Text,
             };
+            let has_time = data_type == model::DataType::Date && has_time(p);
+            let data_type = if has_time { model::DataType::DateTime } else { data_type };
+            if data_type == model::DataType::Date {
+                self.check(
+                    &item,
+                    "SSRS lets people enter a time with this date. Niral asks for the day only. If \
+                     the time matters, change its type to date and time.",
+                    None,
+                );
+            }
             let prompt = text(p, "Prompt");
             if is_true(p, "Hidden") || prompt.is_none() {
                 self.must_fix(
@@ -519,7 +594,14 @@ impl<'a> Importer<'a> {
         let mut codes = Vec::new();
         for v in &values {
             if !v.starts_with('=') {
-                let json = json_value(v, data_type);
+                let Some(json) = json_value(v, data_type) else {
+                    self.check(
+                        item,
+                        "The value filled in at the start could not be read, and was left out.",
+                        Some(v),
+                    );
+                    return None;
+                };
                 codes.push(match &json {
                     serde_json::Value::String(s) => quote(s),
                     other => other.to_string(),
@@ -595,10 +677,15 @@ impl<'a> Importer<'a> {
                 );
                 return None;
             }
-            items.push(model::OptionItem {
-                value: json_value(value, data_type),
-                label: label.into(),
-            });
+            let Some(json) = json_value(value, data_type) else {
+                self.must_fix(
+                    item,
+                    "One of the choices could not be read, and was left out.",
+                    Some(value),
+                );
+                continue;
+            };
+            items.push(model::OptionItem { value: json, label: label.into() });
         }
         (!items.is_empty()).then_some(Options::List { items })
     }
@@ -641,11 +728,12 @@ impl<'a> Importer<'a> {
 
     pub fn items(&mut self, parent: Xml<'a>, place: &Place, depth: usize) -> Vec<Item> {
         let Some(items) = find(parent, "ReportItems") else { return Vec::new() };
-        items
-            .children()
-            .filter(|n| n.is_element())
-            .filter_map(|node| self.item(node, place, depth))
-            .collect()
+        let mut items: Vec<_> = items.children().filter(|n| n.is_element()).collect();
+        // What comes later covers what came before.
+        items.sort_by_key(|n| -> i64 {
+            text(*n, "ZIndex").and_then(|z| z.trim().parse().ok()).unwrap_or(0)
+        });
+        items.into_iter().filter_map(|node| self.item(node, place, depth)).collect()
     }
 
     /// A name no other component has. SSRS makes sure of that, but not for what is added here.
@@ -1157,18 +1245,23 @@ fn kind_of(type_name: &str) -> Kind {
     }
 }
 
-/// A value of a parameter as the report stores it.
-fn json_value(text: &str, data_type: model::DataType) -> serde_json::Value {
+/// A value of a parameter as the report stores it, unless it is not of the parameter's type.
+fn json_value(text: &str, data_type: model::DataType) -> Option<serde_json::Value> {
     let trimmed = text.trim();
-    let typed = match data_type {
+    match data_type {
         model::DataType::Integer => trimmed.parse::<i64>().ok().map(Into::into),
+        model::DataType::Decimal => {
+            trimmed.parse::<rust_decimal::Decimal>().ok().map(|_| trimmed.into())
+        }
         model::DataType::Boolean => {
             trimmed.to_ascii_lowercase().parse::<bool>().ok().map(Into::into)
         }
-        model::DataType::Date => iso_date(trimmed).map(Into::into),
-        _ => None,
-    };
-    typed.unwrap_or_else(|| text.into())
+        model::DataType::Date => date_and_time(trimmed).map(|(day, _)| day.into()),
+        model::DataType::DateTime => {
+            date_and_time(trimmed).map(|(day, time)| format!("{day}T{time}").into())
+        }
+        model::DataType::Text => Some(text.into()),
+    }
 }
 
 /// All filters of a table or dataset as one condition. An error comes with the original.

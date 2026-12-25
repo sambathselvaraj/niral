@@ -7,6 +7,7 @@ mod convert;
 mod names;
 mod report;
 mod sql;
+mod sweep;
 mod tablix;
 #[cfg(test)]
 mod tests;

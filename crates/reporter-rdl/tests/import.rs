@@ -105,8 +105,8 @@ fn grouped_table() {
     let imported = import(fixture("rdl/sales.rdl").as_bytes(), "Sales").unwrap();
     let report = &imported.report;
     assert_eq!(problems(report), "");
-    let [note] = &imported.notes[..] else { panic!("{:?}", imported.notes) };
-    assert_eq!((note.must_fix, &note.items[..]), (false, &["D4 (in Tablix1)".to_string()][..]));
+    let notes: Vec<_> = imported.notes.iter().map(|n| (n.must_fix, n.items.join(", "))).collect();
+    assert_eq!(notes, [(false, "From".into()), (false, "D4 (in Tablix1)".into())]);
 
     let Some(Source::Query { sql, .. }) = &report.datasets[0].source else { panic!() };
     assert!(sql.contains("-- not @From here"), "{sql}");
@@ -395,4 +395,130 @@ fn many_components() {
     assert_eq!(imported.report.body.items[29_999].name, "Same_30000");
     assert_eq!(imported.notes[0].items.len(), 30_000);
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// What Report Builder writes for "add a parent group": the group has a column of its own, so
+/// the row of headings has a header too, and the mark for repeating is not on its last level.
+#[test]
+fn headings_beside_a_column_of_groups_repeat() {
+    let cell = |b: String| format!("<TablixCell><CellContents>{b}</CellContents></TablixCell>");
+    let row = |cells: String| {
+        format!("<TablixRow><Height>0.3in</Height><TablixCells>{cells}</TablixCells></TablixRow>")
+    };
+    let header = |b: String| {
+        format!("<TablixHeader><Size>1in</Size><CellContents>{b}</CellContents></TablixHeader>")
+    };
+    let title = |s: &str| text_box(&s.replace(' ', ""), s, "");
+    let group = |name: &str, field: &str, inside: &str| {
+        let by = format!("=Fields!{field}.Value");
+        format!(
+            "<TablixMember><Group Name=\"{name}\"><GroupExpressions><GroupExpression>{by}\
+             </GroupExpression></GroupExpressions></Group>{}{inside}</TablixMember>",
+            header(text_box(&format!("Of{name}"), &by, ""))
+        )
+    };
+    let detail =
+        "<TablixMembers><TablixMember><Group Name=\"Details\" /></TablixMember></TablixMembers>";
+    let repeat = "<KeepWithGroup>After</KeepWithGroup><RepeatOnNewPage>true</RepeatOnNewPage>";
+    let fields = ["region", "product", "qty"]
+        .map(|f| format!("<Field Name=\"{f}\"><DataField>{f}</DataField></Field>"));
+    let data = format!(
+        "<DataSets><DataSet Name=\"Sales\"><Fields>{}</Fields><Query><DataSourceName>S</DataSourceName>\
+         <CommandText>x</CommandText></Query></DataSet></DataSets>",
+        fields.concat()
+    );
+    let one = format!(
+        "<TablixMember>{}<TablixMembers><TablixMember /></TablixMembers>{repeat}</TablixMember>",
+        header(title("Region title"))
+    );
+    let two = format!(
+        "<TablixMember>{}<TablixMembers><TablixMember>{}<TablixMembers><TablixMember /></TablixMembers>\
+         </TablixMember></TablixMembers>{repeat}</TablixMember>",
+        header(title("Region title")),
+        header(title("Product title"))
+    );
+    let inner = group("Product", "product", detail);
+    let both = group("Region", "region", &format!("<TablixMembers>{inner}</TablixMembers>"));
+    for (headings, groups, titles) in [
+        (one, group("Region", "region", detail), vec!["Region title", "Quantity title"]),
+        (two, both, vec!["Region title", "Product title", "Quantity title"]),
+    ] {
+        let table = format!(
+            "<Tablix Name=\"T\"><TablixBody><TablixColumns><TablixColumn><Width>1in</Width></TablixColumn>\
+             </TablixColumns><TablixRows>{}{}</TablixRows></TablixBody><TablixColumnHierarchy><TablixMembers>\
+             <TablixMember /></TablixMembers></TablixColumnHierarchy><TablixRowHierarchy><TablixMembers>\
+             {headings}{groups}</TablixMembers></TablixRowHierarchy></Tablix>",
+            row(cell(title("Quantity title"))),
+            row(cell(text_box("Q", "=Fields!qty.Value", "")))
+        );
+        let imported = small(&table, &data);
+        assert_eq!(problems(&imported.report), "");
+        let pages = pages(&imported.report);
+        assert!(pages.len() > 3);
+        for (n, page) in pages.iter().enumerate() {
+            for title in &titles {
+                assert_eq!(page.matches(title).count(), 1, "{title} on page {n}: {page}");
+            }
+        }
+    }
+}
+
+#[test]
+fn whatever_is_left_out_is_listed() {
+    let extras = r#"<ActionInfo><Actions><Action><Hyperlink>http://x</Hyperlink></Action></Actions></ActionInfo>
+        <UserSort><SortExpression>=1</SortExpression></UserSort><DocumentMapLabel>=1</DocumentMapLabel>
+        <CanShrink>false</CanShrink><CanGrow>false</CanGrow><ZIndex>5</ZIndex>
+        <Style><LineHeight>20pt</LineHeight><TextEffect>Default</TextEffect></Style>"#;
+    let items = format!(
+        "{}{}{}",
+        text_box("Front", "a", extras),
+        text_box("Back", "b", "<CanGrow>true</CanGrow>"),
+        table(
+            &text_box("Cell", "c", "<CanGrow>true</CanGrow><ToolTip>t</ToolTip>"),
+            "<Style><BackgroundColor>Red</BackgroundColor></Style><FutureThing>1</FutureThing>",
+            "",
+        )
+    );
+    let more = r#"<Variables><Variable Name="V"><Value>1</Value></Variable></Variables>
+        <rd:ReportUnitType>Inch</rd:ReportUnitType>"#;
+    let imported = small(&items, &format!("{DATA}{more}"));
+    let mut found: Vec<_> =
+        imported.notes.iter().map(|n| (n.items.join(", "), &*n.message)).collect();
+    found.sort();
+    let starts = [
+        ("", "Variables were left out"),
+        ("Cell (in T)", "The text shown under the mouse"),
+        ("Front", "\"LineHeight\" was left out"),
+        ("Front", "A link, or a jump"),
+        ("Front", "Its entry in the document map"),
+        ("Front", "SSRS cuts off text"),
+        ("Front", "Sorting with a click"),
+        ("T", "\"FutureThing\" was left out"),
+        ("T", "The background or border of the whole table"),
+    ];
+    assert_eq!(found.len(), starts.len(), "{found:#?}");
+    for ((item, message), (name, start)) in found.iter().zip(starts) {
+        assert!(
+            item == name && message.starts_with(start),
+            "{item}: {message}, not {name}: {start}"
+        );
+    }
+    // The box with the higher number is drawn last.
+    let names: Vec<_> = imported.report.body.items.iter().map(|i| &*i.name).collect();
+    assert_eq!(names, ["Back", "T", "Front"]);
+}
+
+#[test]
+fn filters_that_empty_values_can_pass() {
+    let filter = |operator: &str, value: &str| {
+        let filter = format!(
+            "<Filters><Filter><FilterExpression>=Fields!A.Value</FilterExpression><Operator>{operator}\
+             </Operator><FilterValues><FilterValue DataType=\"Integer\">{value}</FilterValue></FilterValues>\
+             </Filter></Filters>"
+        );
+        let imported = small(&table(&text_box("B", "x", ""), &filter, ""), DATA);
+        has(&imported.notes, false, "rows through that have no value")
+    };
+    assert!(filter("Equal", "0") && filter("GreaterThanOrEqual", "=0"));
+    assert!(!filter("Equal", "1") && !filter("GreaterThan", "0"));
 }

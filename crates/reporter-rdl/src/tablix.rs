@@ -264,11 +264,15 @@ impl<'a> Importer<'a> {
                 group = Some(model::Group { name: group_name, by, sort });
             }
             let children = self.members(m, item, &place, is_row, detail_sorts, depth + 1);
-            let repeat = is_row
-                && group.is_none()
-                && children.is_empty()
-                && is_true(m, "RepeatOnNewPage")
-                && text(m, "KeepWithGroup") == Some("After");
+            let repeat = is_row && !has_group(m) && is_true(m, "RepeatOnNewPage");
+            let repeat = repeat && text(m, "KeepWithGroup") != Some("Before");
+            if is_row && !repeat && is_true(m, "RepeatOnNewPage") && group.is_none() {
+                self.check(
+                    item,
+                    "Rows printed at the end of each page are now printed once.",
+                    None,
+                );
+            }
             out.push(Member {
                 keep_together: is_row && group.is_some() && is_true(m, "KeepTogether"),
                 group,
