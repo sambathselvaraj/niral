@@ -3,15 +3,7 @@ import { Play, Plus, Trash2 } from "lucide-react";
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ParamInput, type Values } from "../run/ParamForm";
-import type {
-  ConnectionEntry,
-  Dataset,
-  DataType,
-  JsonValue,
-  Parameter,
-  Sample,
-  Source,
-} from "../types";
+import type { ConnectionEntry, Dataset, DataType, JsonValue, Parameter, Sample, Source } from "../types";
 import { Button, ErrorNote, Field, IconButton, Select, TextField } from "../ui";
 import { CodeEditor } from "../ui/CodeEditor";
 import { TYPE_OPTIONS } from "./actions";
@@ -84,8 +76,7 @@ export function DatasetEditor(props: Props) {
     queryFn: () => api.get<ConnectionEntry[]>("/connections"),
   });
   const { source } = value;
-  const setSource = (changes: Partial<Source>) =>
-    onChange({ ...value, source: { ...source, ...changes } as Source });
+  const setSource = (changes: Partial<Source>) => onChange({ ...value, source: { ...source, ...changes } as Source });
 
   const sharedId = source?.type === "shared" ? source.id : "";
   const sharedNames = useQuery({
@@ -93,8 +84,7 @@ export function DatasetEditor(props: Props) {
     enabled: sharedId !== "",
     queryFn: () => api.get<string[]>(`/datasets/${sharedId}/parameters`),
   });
-  const names =
-    source?.type === "query" ? queryNames(source.sql) : sharedId ? (sharedNames.data ?? []) : [];
+  const names = source?.type === "query" ? queryNames(source.sql) : sharedId ? (sharedNames.data ?? []) : [];
   const parameterOf = (name: string) =>
     known.find((p) => p.name === name) ?? added.find((p) => p.name === name) ?? newParameter(name);
 
@@ -128,8 +118,7 @@ export function DatasetEditor(props: Props) {
 
   const kinds = shared ? KINDS.filter(([k]) => k !== "shared") : KINDS;
   const dialect =
-    source?.type === "query" &&
-    connections.data?.find((c) => c.id === source.connection)?.kind !== "postgres"
+    source?.type === "query" && connections.data?.find((c) => c.id === source.connection)?.kind !== "postgres"
       ? "sqlite"
       : "postgres";
   return (
@@ -157,20 +146,14 @@ export function DatasetEditor(props: Props) {
           label="Shared dataset"
           folderId={folderId}
           value={source.id}
-          onChange={(id, name) =>
-            onChange({ ...value, name: value.name || name, source: { type: "shared", id } })
-          }
+          onChange={(id, name) => onChange({ ...value, name: value.name || name, source: { type: "shared", id } })}
         />
       )}
       {source?.type === "query" && (
         <>
           <Field label="Connection">
             {(ids) => (
-              <select
-                {...ids}
-                value={source.connection}
-                onChange={(e) => setSource({ connection: e.target.value })}
-              >
+              <select {...ids} value={source.connection} onChange={(e) => setSource({ connection: e.target.value })}>
                 <option value="">Choose…</option>
                 {connections.data?.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -251,9 +234,7 @@ export function DatasetEditor(props: Props) {
                       aria-label={`Type of ${name}`}
                       value={p.type}
                       options={TYPE_OPTIONS}
-                      onChange={(type) =>
-                        onAdded([...added.filter((a) => a.name !== name), { ...p, type }])
-                      }
+                      onChange={(type) => onAdded([...added.filter((a) => a.name !== name), { ...p, type }])}
                     />
                   )}
                 </div>
@@ -286,8 +267,8 @@ export function DatasetEditor(props: Props) {
       </details>
 
       <div className="row">
-        <Button onClick={() => void trial()} disabled={busy}>
-          <Play size={14} aria-hidden /> {busy ? "Loading…" : "Show the data"}
+        <Button onClick={() => void trial()} disabled={busy} icon={<Play size={14} aria-hidden />}>
+          {busy ? "Loading…" : "Show the data"}
         </Button>
         <span role="status">
           {sample && `${sample.row_count.toLocaleString()} ${sample.row_count === 1 ? "row" : "rows"}`}
@@ -443,8 +424,8 @@ function ManualGrid({ source, onChange }: { source: Manual; onChange: (s: Partia
         </table>
       </div>
       <div className="row">
-        <Button onClick={() => onChange({ rows: [...rows, blank()] })}>
-          <Plus size={14} aria-hidden /> Row
+        <Button onClick={() => onChange({ rows: [...rows, blank()] })} icon={<Plus size={14} aria-hidden />}>
+          Row
         </Button>
         <Button
           onClick={() => {
@@ -455,8 +436,9 @@ function ManualGrid({ source, onChange }: { source: Manual; onChange: (s: Partia
               rows: rows.map((r) => [...r, null]),
             });
           }}
+          icon={<Plus size={14} aria-hidden />}
         >
-          <Plus size={14} aria-hidden /> Column
+          Column
         </Button>
         <span className="hint">You can paste cells from a spreadsheet.</span>
       </div>

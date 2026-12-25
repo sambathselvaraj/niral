@@ -1,18 +1,25 @@
+import { AppShell } from "@astryxdesign/core/AppShell";
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
-import { FileChartColumn } from "lucide-react";
-import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { FolderClosed, History, Plug, Plus, Users } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
-import { setMe, useUser } from "../session";
-import { Button, Dialog, ErrorNote, Field } from "../ui";
+import { BRAND } from "../brand";
+import { setMe, useFolders, useUser } from "../session";
+import { Button, Dialog, ErrorNote, Field, IconButton, Registration } from "../ui";
 import { notify } from "../ui/announce";
+import { NameDialog } from "./Library";
 
 /** The frame around every page except the designer. */
 export function Layout() {
   const user = useUser();
   const queries = useQueryClient();
   const navigate = useNavigate();
-  const [changing, setChanging] = useState(false);
+  const { pathname } = useLocation();
+  const [asking, setAsking] = useState<"password" | "folder" | null>(null);
+  const admin = user.role === "admin";
   const signOut = async () => {
     try {
       await api.delete("/session");
@@ -22,33 +29,91 @@ export function Layout() {
       notify(errorText(e), true);
     }
   };
-  return (
-    <>
-      <header className="top-bar">
-        <NavLink to="/" className="brand" aria-label="Reporter, all reports">
-          <FileChartColumn size={20} aria-hidden /> Reporter
-        </NavLink>
-        <nav aria-label="Main">
-          <NavLink to="/">Reports</NavLink>
-          <NavLink to="/runs">My runs</NavLink>
-          {user.role === "admin" && (
-            <>
-              <NavLink to="/admin/connections">Connections</NavLink>
-              <NavLink to="/admin/users">People</NavLink>
-            </>
-          )}
-        </nav>
-        <Button kind="quiet" onClick={() => setChanging(true)} title="Change your password">
-          {user.display_name}
-        </Button>
-        <Button kind="quiet" onClick={() => void signOut()}>
-          Sign out
-        </Button>
-      </header>
-      <Outlet />
-      {changing && <PasswordDialog onClose={() => setChanging(false)} username={user.username} />}
-    </>
+  const page = (href: string, label: string, Icon: typeof History) => (
+    <SideNavItem label={label} href={href} icon={<Icon size={16} aria-hidden />} isSelected={pathname === href} />
   );
+  const nav = (
+    <MediaTheme mode="dark">
+      <SideNav
+        header={<SideNavHeading heading={BRAND} headingHref="/" icon={<Registration size={24} />} />}
+        footer={
+          <div className="rail-footer">
+            <Button kind="quiet" onClick={() => setAsking("password")} hint="Change your password">
+              {user.display_name}
+            </Button>
+            <Button kind="quiet" onClick={() => void signOut()}>
+              Sign out
+            </Button>
+          </div>
+        }
+      >
+        <SideNavSection
+          title="Folders"
+          endContent={
+            admin && (
+              <IconButton label="New folder" small onClick={() => setAsking("folder")}>
+                <Plus size={14} aria-hidden />
+              </IconButton>
+            )
+          }
+        >
+          <Folders />
+        </SideNavSection>
+        <SideNavSection title="Activity">{page("/runs", "My runs", History)}</SideNavSection>
+        {admin && (
+          <SideNavSection title="Manage">
+            {page("/admin/connections", "Connections", Plug)}
+            {page("/admin/users", "People", Users)}
+          </SideNavSection>
+        )}
+      </SideNav>
+    </MediaTheme>
+  );
+  return (
+    <AppShell sideNav={nav} variant="section">
+      <Outlet />
+      {asking === "password" && <PasswordDialog onClose={() => setAsking(null)} username={user.username} />}
+      {asking === "folder" && (
+        <NameDialog
+          title="New folder"
+          action="Create folder"
+          onClose={() => setAsking(null)}
+          onDone={async (name) => {
+            const made = await api.post<string>("/folders", { parent_id: null, name });
+            void queries.invalidateQueries({ queryKey: ["folders"] });
+            await navigate(`/folders/${made}`);
+          }}
+        />
+      )}
+    </AppShell>
+  );
+}
+
+function Folders() {
+  const { data = [], isSuccess } = useFolders();
+  const { pathname } = useLocation();
+  // The start page shows the first folder.
+  const current = pathname === "/" ? data[0]?.id : pathname.match(/^\/folders\/([^/]+)/)?.[1];
+  // A folder whose parent the person cannot see stands on its own.
+  const known = new Set(data.map((f) => f.id));
+  const level = (parent: string | null): ReactNode =>
+    data
+      .filter((f) => (f.parent_id && known.has(f.parent_id) ? f.parent_id : null) === parent)
+      .map((f) => {
+        const inside = data.some((o) => o.parent_id === f.id);
+        return (
+          <SideNavItem
+            key={f.id}
+            label={f.name}
+            href={`/folders/${f.id}`}
+            icon={<FolderClosed size={16} aria-hidden />}
+            isSelected={f.id === current}
+            {...(inside ? { collapsible: false, children: level(f.id) } : {})}
+          />
+        );
+      });
+  if (isSuccess && data.length === 0) return <p className="rail-note">None yet</p>;
+  return level(null);
 }
 
 function PasswordDialog({ onClose, username }: { onClose: () => void; username: string }) {

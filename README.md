@@ -1,8 +1,12 @@
-# Reporter
+# Niral
+
+*Niral* (நிரல்) is Tamil for a row, a column, an order, and a computer program.
 
 A self-hosted web app for designing reports by drag and drop and producing PDFs from them.
 Data comes from PostgreSQL, SQLite, uploaded files (CSV, XLSX, JSON) or rows typed in by hand.
 Any property can be an expression, and people with permission can write scripts and SQL.
+
+The code, settings and Docker names use the plain name `reporter`.
 
 ## Start it
 
@@ -64,7 +68,7 @@ with the permission writes once.
 
 ### Connect a database safely
 
-Reporter runs queries in a read-only transaction with a time limit. The real protection is a database
+Niral runs queries in a read-only transaction with a time limit. The real protection is a database
 role that can only read what reports need:
 
 ```sql
@@ -130,7 +134,7 @@ Scripts cannot reach files, the network or other scripts, and are stopped when t
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `REPORTER_DATABASE_URL` | required | PostgreSQL database for Reporter's own data |
+| `REPORTER_DATABASE_URL` | required | PostgreSQL database for Niral's own data |
 | `REPORTER_SECRET_KEY` | required | encrypts stored connection passwords |
 | `REPORTER_PUBLIC_URL` | `http://localhost:8080` | the address people type |
 | `REPORTER_LISTEN` | `127.0.0.1:8080` | where the server listens |
@@ -186,6 +190,15 @@ The tests need the `db` service, and create and drop databases named `reporter_t
 | `crates/reporter-server` | API, accounts, permissions, versions and runs |
 | `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf` |
 | `web` | designer, viewer and admin screens |
+
+The web app uses [Astryx](https://github.com/meta/astryx) components. Its colors, fonts and corners are set in
+`web/src/theme/reporter.ts`. After changing that file, update `web/src/theme/built`:
+
+```sh
+cd web && npm run theme
+```
+
+The name people see is in `web/src/brand.ts` and the title of `web/index.html`. The icon is `web/public/icon.svg`.
 
 After changing a Rust type that the web app uses, update `web/src/generated`:
 

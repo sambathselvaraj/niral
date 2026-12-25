@@ -78,8 +78,8 @@ export function ContentPicker({ list, label, folderId, kinds, value, onChange }:
           )}
         </Field>
         {list === "files" && folders.data?.find((f) => f.id === folder)?.can_edit && (
-          <Button onClick={() => input.current?.click()}>
-            <Upload size={14} aria-hidden /> Upload a file
+          <Button onClick={() => input.current?.click()} icon={<Upload size={14} aria-hidden />}>
+            Upload a file
           </Button>
         )}
       </div>

@@ -1,10 +1,11 @@
+import "./styles.css";
+import { LinkProvider } from "@astryxdesign/core/Link";
+import { Theme } from "@astryxdesign/core/theme";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from "react-router";
 import { ApiError, errorText, setSignedOutHandler } from "./api";
-import "./app.css";
-import "./designer/designer.css";
 import { Connections } from "./pages/Connections";
 import { Layout } from "./pages/Layout";
 import { Library } from "./pages/Library";
@@ -12,7 +13,8 @@ import { People } from "./pages/People";
 import { Runs } from "./pages/Runs";
 import { SignIn } from "./pages/SignIn";
 import { setMe, useMe } from "./session";
-import { Announcements, Empty, ErrorNote } from "./ui";
+import { reporterTheme } from "./theme/built/reporter";
+import { Announcements, AppLink, Empty, ErrorNote } from "./ui";
 
 // These bring the code editor and the PDF viewer, which the other pages do without.
 const DesignerPage = lazy(() => import("./designer/DesignerPage").then((m) => ({ default: m.DesignerPage })));
@@ -62,11 +64,11 @@ function Failed() {
 
 function NotFound() {
   return (
-    <main className="page">
+    <div className="page">
       <Empty title="There is nothing at this address">
         <Link to="/">Go to the reports</Link>
       </Empty>
-    </main>
+    </div>
   );
 }
 
@@ -97,8 +99,12 @@ if (root) {
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queries}>
-        <RouterProvider router={router} />
-        <Announcements />
+        <Theme theme={reporterTheme}>
+          <LinkProvider component={AppLink}>
+            <RouterProvider router={router} />
+          </LinkProvider>
+          <Announcements />
+        </Theme>
       </QueryClientProvider>
     </StrictMode>,
   );

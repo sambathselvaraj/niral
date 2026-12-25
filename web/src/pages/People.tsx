@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useUser } from "../session";
 import type { Role, User } from "../types";
-import { Button, Checkbox, Dialog, ErrorNote, Field, Select, TextField, useTitle } from "../ui";
+import { Button, Checkbox, Dialog, ErrorNote, Field, List, ListRow, Select, Tag, TextField, useTitle } from "../ui";
 
 const ROLES = [
   ["viewer", "Viewer: runs reports"],
@@ -18,45 +18,39 @@ export function People() {
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users") });
   return (
-    <main className="page">
+    <div className="page">
       <div className="page-head">
         <h1>People</h1>
-        <Button kind="primary" onClick={() => setEditing("new")}>
-          <Plus size={14} aria-hidden /> Add a person
+        <Button kind="primary" onClick={() => setEditing("new")} icon={<Plus size={14} aria-hidden />}>
+          Add a person
         </Button>
       </div>
       <ErrorNote error={users.error} />
       {users.data && (
-        <div className="table-wrap">
-          <table className="list">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Username</th>
-                <th scope="col">Role</th>
-                <th scope="col">Code</th>
-                <td />
-              </tr>
-            </thead>
-            <tbody>
-              {users.data.map((u) => (
-                <tr key={u.id}>
-                  <th scope="row">
-                    {u.display_name} {u.disabled && <span className="tag bad">Turned off</span>}
-                  </th>
-                  <td>{u.username}</td>
-                  <td>{ROLES.find(([r]) => r === u.role)?.[1].split(":")[0]}</td>
-                  <td>{u.role === "admin" || (u.role === "designer" && u.can_write_code) ? "Can write queries and scripts" : ""}</td>
-                  <td className="actions">
-                    <Button kind="quiet" onClick={() => setEditing(u)} aria-label={`Edit ${u.display_name}`}>
-                      Edit
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <List heads={["Name", "Username", "Role", "Code"]}>
+          {users.data.map((u) => (
+            <ListRow
+              key={u.id}
+              title={
+                <>
+                  {u.display_name} {u.disabled && <Tag tone="bad">Turned off</Tag>}
+                </>
+              }
+              cells={[
+                u.username,
+                ROLES.find(([r]) => r === u.role)?.[1].split(":")[0],
+                u.role === "admin" || (u.role === "designer" && u.can_write_code)
+                  ? "Can write queries and scripts"
+                  : "",
+              ]}
+              actions={
+                <Button kind="quiet" onClick={() => setEditing(u)} label={`Edit ${u.display_name}`}>
+                  Edit
+                </Button>
+              }
+            />
+          ))}
+        </List>
       )}
       {editing && (
         <PersonDialog
@@ -67,7 +61,7 @@ export function People() {
           }}
         />
       )}
-    </main>
+    </div>
   );
 }
 
@@ -125,7 +119,11 @@ function PersonDialog({ user, onClose }: { user: User | null; onClose: () => voi
       )}
       <TextField
         label={user ? "New password" : "Password"}
-        hint={user ? "Leave empty to keep the current one. A new one signs them out everywhere." : "At least 10 characters. They can change it later."}
+        hint={
+          user
+            ? "Leave empty to keep the current one. A new one signs them out everywhere."
+            : "At least 10 characters. They can change it later."
+        }
         type="password"
         minLength={10}
         required={!user}

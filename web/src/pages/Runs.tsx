@@ -3,15 +3,15 @@ import { api, errorText, problemText, sentence } from "../api";
 import { isActive } from "../run/useRun";
 import { shortDate } from "../session";
 import type { Run } from "../types";
-import { Button, Empty, ErrorNote, useTitle } from "../ui";
+import { Button, Empty, ErrorNote, List, ListRow, Tag, useTitle } from "../ui";
 import { notify } from "../ui/announce";
 
-const STATES: Record<string, [string, string]> = {
-  queued: ["Waiting", ""],
-  running: ["Running", ""],
+const STATES: Record<string, [string, "plain" | "on" | "bad"]> = {
+  queued: ["Waiting", "plain"],
+  running: ["Running", "plain"],
   done: ["Done", "on"],
   failed: ["Failed", "bad"],
-  cancelled: ["Stopped", ""],
+  cancelled: ["Stopped", "plain"],
 };
 
 export function Runs() {
@@ -28,8 +28,10 @@ export function Runs() {
       .then(() => runs.refetch())
       .catch((e: unknown) => notify(errorText(e), true));
   return (
-    <main className="page">
-      <h1>My runs</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>My runs</h1>
+      </div>
       <ErrorNote error={runs.error} />
       {runs.data?.length === 0 && (
         <Empty title="Nothing here yet">
@@ -37,53 +39,43 @@ export function Runs() {
         </Empty>
       )}
       {runs.data && runs.data.length > 0 && (
-        <div className="table-wrap">
-          <table className="list">
-            <thead>
-              <tr>
-                <th scope="col">Report</th>
-                <th scope="col">State</th>
-                <th scope="col" className="number">
-                  Pages
-                </th>
-                <th scope="col">Started</th>
-                <td />
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data.map((r) => {
-                const [state, tone] = STATES[r.status] ?? [r.status, ""];
-                return (
-                  <tr key={r.id}>
-                    <th scope="row">
-                      {r.name}
-                      {r.error && <p className="field-error">{sentence(r.error)}</p>}
-                      {r.problems.map((p, i) => (
-                        <p key={i} className="field-error">
-                          {problemText(p)}
-                        </p>
-                      ))}
-                    </th>
-                    <td>
-                      <span className={`tag ${tone}`}>{state}</span>
-                    </td>
-                    <td className="number">{r.pages}</td>
-                    <td>{shortDate(r.created_at)}</td>
-                    <td className="actions">
-                      {r.status === "done" && (
-                        <a className="button" href={`/api/runs/${r.id}/pdf`} download={`${r.name}.pdf`}>
-                          Download PDF
-                        </a>
-                      )}
-                      {isActive(r) && <Button onClick={() => void stop(r.id)}>Stop</Button>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <List heads={["Report", "State", "Pages", "Started"]} numbers={["Pages"]}>
+          {runs.data.map((r) => {
+            const [state, tone] = STATES[r.status] ?? [r.status, "plain"];
+            return (
+              <ListRow
+                key={r.id}
+                title={
+                  <>
+                    {r.name}
+                    {r.error && <p className="field-error">{sentence(r.error)}</p>}
+                    {r.problems.map((p, i) => (
+                      <p key={i} className="field-error">
+                        {problemText(p)}
+                      </p>
+                    ))}
+                  </>
+                }
+                cells={[<Tag tone={tone}>{state}</Tag>, r.pages, shortDate(r.created_at)]}
+                actions={
+                  <>
+                    {r.status === "done" && (
+                      <Button
+                        href={`/api/runs/${r.id}/pdf`}
+                        download={`${r.name}.pdf`}
+                        label={`Download PDF of ${r.name}`}
+                      >
+                        Download PDF
+                      </Button>
+                    )}
+                    {isActive(r) && <Button onClick={() => void stop(r.id)}>Stop</Button>}
+                  </>
+                }
+              />
+            );
+          })}
+        </List>
       )}
-    </main>
+    </div>
   );
 }

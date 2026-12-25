@@ -1,0 +1,10 @@
+/* Our rules for plain elements stay below Astryx, so that its components keep their own look.
+   Everything outside a layer, such as app.css, wins over all of them. */
+@layer reset, elements, astryx-base, astryx-theme;
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "./theme/built/reporter.css";
+@import "./elements.css" layer(elements);
+@import "./app.css";
+@import "./designer/designer.css";

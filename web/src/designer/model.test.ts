@@ -94,7 +94,7 @@ describe("tables", () => {
     expect(title()?.content).toMatchObject({ text: "=fields.region" });
     // The new column looks like the one it was added to.
     m.insertColumn(table, 1, true);
-    expect(table.rows[0]?.cells[2]?.content).toMatchObject({ text: "", style: { background: "#0b4f45" } });
+    expect(table.rows[0]?.cells[2]?.content).toMatchObject({ text: "", style: { background: "#26307f" } });
     m.deleteColumn(table, 2);
     m.setSpan(table, 1, 0, 99);
     expect(title()?.col_span).toBe(3);
@@ -164,7 +164,7 @@ describe("tables", () => {
       '=fields["unit price"]',
       "=sum(fields.qty)",
     ]);
-    expect(table.rows[0]?.cells[1]?.content).toMatchObject({ style: { background: "#0b4f45" } });
+    expect(table.rows[0]?.cells[1]?.content).toMatchObject({ style: { background: "#26307f" } });
     // A field of another dataset has no current record here.
     m.putField(report, { table: "Table", part: "body", row: 1, column: 0 }, "Other", field("rate"));
     expect(texts(table)[1]?.[0]).toBe('=first(fields.rate, "Other")');

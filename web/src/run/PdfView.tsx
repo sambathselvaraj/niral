@@ -3,7 +3,7 @@ import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { ErrorNote, IconButton } from "../ui";
+import { Button, ErrorNote, IconButton } from "../ui";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -62,9 +62,9 @@ export function PdfView({ runId, name, children }: { runId: string; name: string
         <IconButton label="Larger" onClick={() => step(1)} disabled={zoom === ZOOMS.at(-1)}>
           <ZoomIn size={18} aria-hidden />
         </IconButton>
-        <a className="button" href={`/api/runs/${runId}/pdf`} download={`${name}.pdf`}>
-          <Download size={16} aria-hidden /> Download PDF
-        </a>
+        <Button href={`/api/runs/${runId}/pdf`} download={`${name}.pdf`} icon={<Download size={16} aria-hidden />}>
+          Download PDF
+        </Button>
       </div>
       <ErrorNote error={error} />
       <div
@@ -79,9 +79,7 @@ export function PdfView({ runId, name, children }: { runId: string; name: string
         }}
       >
         {doc &&
-          Array.from({ length: count }, (_, i) => (
-            <Page key={i} doc={doc} number={i + 1} zoom={zoom} size={size} />
-          ))}
+          Array.from({ length: count }, (_, i) => <Page key={i} doc={doc} number={i + 1} zoom={zoom} size={size} />)}
       </div>
     </div>
   );

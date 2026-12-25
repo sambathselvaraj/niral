@@ -1,39 +1,172 @@
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { IconButton as AstryxIconButton } from "@astryxdesign/core/IconButton";
+import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@astryxdesign/core/Table";
 import { X } from "lucide-react";
 import {
-  type ButtonHTMLAttributes,
+  type AnchorHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
   type SelectHTMLAttributes,
   useEffect,
   useId,
   useRef,
   useState,
 } from "react";
+import { Link } from "react-router";
 import { errorText } from "../api";
+import { BRAND } from "../brand";
 import { dismiss, notify, useAnnouncer } from "./announce";
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps {
   kind?: "primary" | "danger" | "quiet";
+  type?: "button" | "submit";
+  /** Makes it a link that looks like a button. */
+  href?: string;
+  download?: string;
+  /** Read out instead of the text, where the text alone is not clear enough. */
+  label?: string;
+  /** Shown on hover. */
+  hint?: string;
+  icon?: ReactNode;
+  disabled?: boolean | undefined;
+  autoFocus?: boolean;
+  describedBy?: string;
+  onClick?: () => void;
+  children: string;
 }
 
-export function Button({ kind, className = "", ...rest }: ButtonProps) {
-  return <button type="button" className={`button ${kind ?? ""} ${className}`} {...rest} />;
+const VARIANTS = { primary: "primary", danger: "destructive", quiet: "ghost" } as const;
+
+export function Button({ kind, label, hint, disabled, describedBy, children, ...rest }: ButtonProps) {
+  return (
+    <AstryxButton
+      label={label ?? children}
+      variant={kind ? VARIANTS[kind] : "secondary"}
+      isDisabled={disabled ?? false}
+      {...(hint ? { tooltip: hint } : {})}
+      {...(describedBy ? { "aria-describedby": describedBy } : {})}
+      {...rest}
+    >
+      {children}
+    </AstryxButton>
+  );
 }
 
-interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface IconButtonProps {
   label: string;
+  children: ReactNode;
+  href?: string;
+  small?: boolean;
+  disabled?: boolean | undefined;
+  /** For a button that stays on or off. */
+  pressed?: boolean;
+  onClick?: () => void;
 }
 
 /** A button showing only an icon. The label is read out, and shown on hover. */
-export function IconButton({ label, className = "", ...rest }: IconButtonProps) {
+export function IconButton({ label, children, small, disabled, pressed, ...rest }: IconButtonProps) {
   return (
-    <button
-      type="button"
-      className={`icon-button ${className}`}
-      aria-label={label}
-      title={label}
+    <AstryxIconButton
+      label={label}
+      icon={children}
+      tooltip={label}
+      variant="ghost"
+      size={small ? "sm" : "md"}
+      isDisabled={disabled ?? false}
+      {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...rest}
     />
+  );
+}
+
+/** Follows links inside the app without loading the page again. Files come from the server. */
+export function AppLink({
+  href = "",
+  ...rest
+}: AnchorHTMLAttributes<HTMLAnchorElement> & { ref?: Ref<HTMLAnchorElement> }) {
+  if (href.startsWith("/") && !href.startsWith("/api/")) return <Link to={href} {...rest} />;
+  return <a href={href} {...rest} />;
+}
+
+const TONES = { on: "success", changed: "info", bad: "error", plain: "neutral" } as const;
+
+/** The state something is in. */
+export function Tag({ tone = "plain", children }: { tone?: keyof typeof TONES; children: string }) {
+  return <Badge variant={TONES[tone]} label={children} />;
+}
+
+interface ListProps {
+  title?: string;
+  heads: readonly string[];
+  /** Titles of the columns with numbers. */
+  numbers?: readonly string[];
+  children: ReactNode;
+}
+
+/** A table whose last column holds buttons. Fill it with `ListRow`. */
+export function List({ title, heads, numbers = [], children }: ListProps) {
+  const id = useId();
+  return (
+    <section className="list" {...(title ? { "aria-labelledby": id } : {})}>
+      {title && <h2 id={id}>{title}</h2>}
+      <Table hasHover density="balanced">
+        <TableHeader>
+          <TableRow isHeaderRow>
+            {heads.map((h) => (
+              <TableHeaderCell key={h} scope="col" className={numbers.includes(h) ? "number" : ""}>
+                {h}
+              </TableHeaderCell>
+            ))}
+            <TableHeaderCell scope="col">
+              <span className="visually-hidden">Actions</span>
+            </TableHeaderCell>
+          </TableRow>
+        </TableHeader>
+        <TableBody>{children}</TableBody>
+      </Table>
+    </section>
+  );
+}
+
+/** One row: what it is about, the other cells, and what can be done with it. */
+export function ListRow({ title, cells, actions }: { title: ReactNode; cells: ReactNode[]; actions: ReactNode }) {
+  return (
+    <TableRow>
+      <TableCell scope="row">
+        <div className="title">{title}</div>
+      </TableCell>
+      {cells.map((cell, i) => (
+        <TableCell key={i} className={typeof cell === "number" ? "number" : ""}>
+          {cell}
+        </TableCell>
+      ))}
+      <TableCell>
+        <div className="actions">{actions}</div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The mark printers line their plates up with. */
+export function Registration({ size = 20 }: { size?: number }) {
+  return (
+    <svg
+      className="registration"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="6.5" />
+      <path d="M12 0v24M0 12h24" />
+      <path d="M12 8.5a3.5 3.5 0 0 1 3.5 3.5H12zM12 15.5A3.5 3.5 0 0 1 8.5 12H12z" fill="currentColor" stroke="none" />
+    </svg>
   );
 }
 
@@ -114,8 +247,7 @@ export function DraftInput({
   );
 }
 
-interface SelectProps<T extends string>
-  extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> {
+interface SelectProps<T extends string> extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> {
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (value: T) => void;
@@ -135,27 +267,25 @@ export function Select<T extends string>({ value, options, onChange, ...rest }: 
 
 export function Checkbox({
   label,
+  detail,
   checked,
-  onChange,
   disabled,
+  onChange,
 }: {
-  label: ReactNode;
+  label: string;
+  detail?: string;
   checked: boolean;
-  onChange: (checked: boolean) => void;
   disabled?: boolean;
+  onChange: (checked: boolean) => void;
 }) {
-  const id = useId();
   return (
-    <div className="checkbox">
-      <input
-        type="checkbox"
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <label htmlFor={id}>{label}</label>
-    </div>
+    <CheckboxInput
+      label={label}
+      value={checked}
+      isDisabled={disabled ?? false}
+      onChange={onChange}
+      {...(detail ? { description: detail } : {})}
+    />
   );
 }
 
@@ -200,7 +330,9 @@ export function Dialog({ title, onClose, children, footer, size, dirty, onSubmit
         onSubmit={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          onSubmit?.();
+          // Enter also gets here while the button is turned off, because it stays focusable.
+          const { submitter } = e.nativeEvent as SubmitEvent;
+          if (submitter?.getAttribute("aria-disabled") !== "true") onSubmit?.();
         }}
       >
         <header>
@@ -211,15 +343,11 @@ export function Dialog({ title, onClose, children, footer, size, dirty, onSubmit
         </header>
         <div className="dialog-body">{children}</div>
         <footer>
-          <span
-            className="unsaved"
-            id={`${id}-unsaved`}
-            style={{ visibility: asking ? "visible" : "hidden" }}
-          >
+          <span className="unsaved" id={`${id}-unsaved`} style={{ visibility: asking ? "visible" : "hidden" }}>
             Your changes are not saved.
           </span>
           {asking && (
-            <Button kind="danger" onClick={onClose} aria-describedby={`${id}-unsaved`} autoFocus>
+            <Button kind="danger" onClick={onClose} describedBy={`${id}-unsaved`} autoFocus>
               Discard changes
             </Button>
           )}
@@ -287,7 +415,7 @@ export function ErrorNote({ error }: { error: unknown }) {
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="empty">
+    <div className="empty crop">
       <h2>{title}</h2>
       {children}
     </div>
@@ -318,6 +446,6 @@ export function Announcements() {
 
 export function useTitle(title: string) {
   useEffect(() => {
-    document.title = title ? `${title} | Reporter` : "Reporter";
+    document.title = title ? `${title} | ${BRAND}` : BRAND;
   }, [title]);
 }

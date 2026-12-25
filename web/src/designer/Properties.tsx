@@ -133,7 +133,9 @@ function ReportProperties() {
       ))}
       <h3>Numbers and dates</h3>
       <Prop label="Language">
-        {(id) => <Select id={id} value={locale.language as "en-US"} options={LANGUAGES} onChange={setLocale("language")} />}
+        {(id) => (
+          <Select id={id} value={locale.language as "en-US"} options={LANGUAGES} onChange={setLocale("language")} />
+        )}
       </Prop>
       <Prop label="Currency">
         {(id) => (
@@ -159,7 +161,9 @@ function ReportProperties() {
       </Prop>
       <h3>Script</h3>
       <p className="muted">
-        {script.trim() ? "Expressions can call the functions in this report's script." : "Write functions to use in any expression."}
+        {script.trim()
+          ? "Expressions can call the functions in this report's script."
+          : "Write functions to use in any expression."}
       </p>
       <Button onClick={() => openDialog({ open: "script" })}>{script.trim() ? "Edit script" : "Write a script"}</Button>
     </div>
@@ -257,11 +261,7 @@ function SharedProperties({ names, report }: { names: string[]; report: Report }
         onChange={(v) => edit((draft) => setVisible(draft, v))}
       />
       {same && first.type !== "tablix" && (
-        <KindProperties
-          kind={first}
-          dataset={dataset}
-          change={(draft, fn) => all(draft, (i) => fn(i))}
-        />
+        <KindProperties kind={first} dataset={dataset} change={(draft, fn) => all(draft, (i) => fn(i))} />
       )}
     </>
   );
@@ -588,7 +588,9 @@ function TableProperties({ item }: { item: Item & TableKind }) {
             id={id}
             value={item.dataset}
             options={[
-              ...(report.datasets.some((d) => d.name === item.dataset) ? [] : [[item.dataset, item.dataset || "Choose…"] as const]),
+              ...(report.datasets.some((d) => d.name === item.dataset)
+                ? []
+                : [[item.dataset, item.dataset || "Choose…"] as const]),
               ...report.datasets.map((d) => [d.name, d.name] as const),
             ]}
             onChange={(name) => edit(change((t) => (t.dataset = name)))}
@@ -661,9 +663,11 @@ function CellProperties({ at }: { at: CellRef }) {
   return (
     <div className="properties">
       <h2>{title}</h2>
-      <Button kind="quiet" className="back" onClick={() => select({ items: [at.table] })}>
-        <ArrowUp size={14} aria-hidden /> Select {at.table}
-      </Button>
+      <div>
+        <Button kind="quiet" onClick={() => select({ items: [at.table] })} icon={<ArrowUp size={14} aria-hidden />}>
+          {`Select ${at.table}`}
+        </Button>
+      </div>
       <Prop label="Content">
         {(id) => (
           <Select
@@ -771,15 +775,17 @@ function Lines({ axis, index, table, name, size, resize, insert, remove }: Lines
       <h3>{rows ? `Row ${index + 1}` : `Column ${index + 1}`}</h3>
       <Length label={rows ? "Height" : "Width"} value={size} min={mm(1)} onChange={resize} />
       <div className="row wrap">
-        <Button onClick={() => insert(false)}>
-          <Plus size={14} aria-hidden /> {rows ? "Above" : "Left"}
+        <Button onClick={() => insert(false)} icon={<Plus size={14} aria-hidden />}>
+          {rows ? "Above" : "Left"}
         </Button>
-        <Button onClick={() => insert(true)}>
-          <Plus size={14} aria-hidden /> {rows ? "Below" : "Right"}
+        <Button onClick={() => insert(true)} icon={<Plus size={14} aria-hidden />}>
+          {rows ? "Below" : "Right"}
         </Button>
-        <Button onClick={remove} disabled={count === 1}>
-          <Trash2 size={14} aria-hidden /> Delete {what}
-        </Button>
+        <Button
+          onClick={remove}
+          disabled={count === 1}
+          icon={<Trash2 size={14} aria-hidden />}
+        >{`Delete ${what}`}</Button>
       </div>
       {rows && member && !member.group && (
         <Checkbox
@@ -804,13 +810,22 @@ function Lines({ axis, index, table, name, size, resize, insert, remove }: Lines
       {around.map((at) => {
         const m = memberAt(groupsOf(table, axis), at);
         return m?.group ? (
-          <GroupProperties key={at.join()} axis={axis} path={at} member={m} table={table} name={name} setMember={setMember} />
+          <GroupProperties
+            key={at.join()}
+            axis={axis}
+            path={at}
+            member={m}
+            table={table}
+            name={name}
+            setMember={setMember}
+          />
         ) : null;
       })}
       <Button
         onClick={() => openDialog({ open: "group", table: name, axis, path: groupTarget(table, axis, path) })}
+        icon={<Plus size={14} aria-hidden />}
       >
-        <Plus size={14} aria-hidden /> Group {rows ? "rows" : "columns"} by…
+        {rows ? "Group rows by…" : "Group columns by…"}
       </Button>
     </>
   );
@@ -911,9 +926,7 @@ function GroupProperties({ axis, path, member, table, name, setMember }: GroupPr
         </Prop>
       ))}
       <div className="row wrap">
-        {!each && (
-          <Button onClick={() => add("Group by", (v) => setBy(group.by.length, v))}>Add field</Button>
-        )}
+        {!each && <Button onClick={() => add("Group by", (v) => setBy(group.by.length, v))}>Add field</Button>}
         <Button onClick={() => add("Sort by", (v) => setSort(group.sort.length, v))}>Add sorting</Button>
       </div>
       {axis === "rows" && !each && (
@@ -950,8 +963,9 @@ function GroupProperties({ axis, path, member, table, name, setMember }: GroupPr
               fitTable(item);
             })
           }
+          icon={<Trash2 size={14} aria-hidden />}
         >
-          <Trash2 size={14} aria-hidden /> Remove group
+          Remove group
         </Button>
       )}
     </fieldset>

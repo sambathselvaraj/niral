@@ -26,7 +26,7 @@ export function ReportPage() {
   const title = name.data ?? "Report";
   useTitle(title);
   return (
-    <main className="report-page">
+    <div className="report-page">
       <h1 className="visually-hidden">{title}</h1>
       <Runner
         key={id}
@@ -35,6 +35,6 @@ export function ReportPage() {
         loadPrompts={() => api.get<Prompt[]>(`/reports/${id}/prompts`)}
         begin={(params) => api.post<string>(`/reports/${id}/runs`, { params })}
       />
-    </main>
+    </div>
   );
 }

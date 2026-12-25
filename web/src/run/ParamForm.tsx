@@ -4,8 +4,7 @@ import { Button, Checkbox, Field } from "../ui";
 
 export type Values = Record<string, JsonValue>;
 
-const plain = (value: JsonValue | undefined) =>
-  value === null || value === undefined ? "" : String(value);
+const plain = (value: JsonValue | undefined) => (value === null || value === undefined ? "" : String(value));
 
 const INPUT_TYPES = {
   text: "text",
@@ -36,9 +35,7 @@ export function ParamInput({ prompt: p, value, onChange }: InputProps) {
               key={plain(o.value)}
               label={o.label}
               checked={chosen.includes(o.value)}
-              onChange={(on) =>
-                onChange(on ? [...chosen, o.value] : chosen.filter((v) => v !== o.value))
-              }
+              onChange={(on) => onChange(on ? [...chosen, o.value] : chosen.filter((v) => v !== o.value))}
             />
           ))}
         </div>

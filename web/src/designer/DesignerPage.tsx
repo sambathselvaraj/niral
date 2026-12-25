@@ -1,3 +1,5 @@
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlignCenterHorizontal,
@@ -238,39 +240,51 @@ function Designer() {
   };
   return (
     <div className="designer" onKeyDown={onKeyDown}>
-      <header className="designer-bar">
-        <Link className="icon-button" to={folderId ? `/folders/${folderId}` : "/"} aria-label="Back to the reports" title="Back to the reports">
-          <ArrowLeft size={18} aria-hidden />
-        </Link>
-        <DraftInput
-          className="report-name"
-          aria-label="Name of the report"
-          value={report.name}
-          onCommit={(name) =>
-            name.trim() &&
-            edit((draft) => {
-              draft.name = name.trim();
-            })
-          }
-        />
-        <span className="muted status">
-          {dirty ? "Not saved" : publishedVersion === baseVersion ? "Published" : publishedVersion ? "Saved, not yet published" : "Saved"}
-        </span>
-        <div className="mode" role="group" aria-label="View">
-          <button type="button" aria-pressed={!previewing} onClick={() => setPreviewing(false)}>
-            Design
-          </button>
-          <button type="button" aria-pressed={previewing} onClick={() => setPreviewing(true)}>
-            Preview
-          </button>
-        </div>
-        <Button onClick={() => void saveAndSay()} disabled={busy || !dirty}>
-          Save
-        </Button>
-        <Button kind="primary" onClick={() => void publish()} disabled={busy || (!dirty && publishedVersion === baseVersion)}>
-          Publish
-        </Button>
-      </header>
+      <MediaTheme mode="dark">
+        <header className="designer-bar">
+          <IconButton label="Back to the reports" href={folderId ? `/folders/${folderId}` : "/"}>
+            <ArrowLeft size={18} aria-hidden />
+          </IconButton>
+          <DraftInput
+            className="report-name"
+            aria-label="Name of the report"
+            value={report.name}
+            onCommit={(name) =>
+              name.trim() &&
+              edit((draft) => {
+                draft.name = name.trim();
+              })
+            }
+          />
+          <span className="muted status">
+            {dirty
+              ? "Not saved"
+              : publishedVersion === baseVersion
+                ? "Published"
+                : publishedVersion
+                  ? "Saved, not yet published"
+                  : "Saved"}
+          </span>
+          <SegmentedControl
+            label="View"
+            value={previewing ? "preview" : "design"}
+            onChange={(v) => setPreviewing(v === "preview")}
+          >
+            <SegmentedControlItem value="design" label="Design" />
+            <SegmentedControlItem value="preview" label="Preview" />
+          </SegmentedControl>
+          <Button onClick={() => void saveAndSay()} disabled={busy || !dirty}>
+            Save
+          </Button>
+          <Button
+            kind="primary"
+            onClick={() => void publish()}
+            disabled={busy || (!dirty && publishedVersion === baseVersion)}
+          >
+            Publish
+          </Button>
+        </header>
+      </MediaTheme>
       {previewing ? (
         <Preview />
       ) : (
@@ -287,7 +301,7 @@ function Designer() {
             <span className="push" />
             <IconButton
               label="Snap to the grid and to other components"
-              aria-pressed={snap}
+              pressed={snap}
               onClick={() => useDesigner.setState({ snap: !snap })}
             >
               <Magnet size={18} aria-hidden />

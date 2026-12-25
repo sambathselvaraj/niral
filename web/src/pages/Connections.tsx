@@ -4,7 +4,21 @@ import { useState } from "react";
 import { api, errorText } from "../api";
 import { ContentPicker } from "../designer/ContentPicker";
 import type { ConnectionEntry, ConnectionSettings, PostgresSettings, User } from "../types";
-import { Button, Checkbox, ConfirmDialog, Dialog, Empty, ErrorNote, Field, IconButton, Select, TextField, useTitle } from "../ui";
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Dialog,
+  Empty,
+  ErrorNote,
+  Field,
+  IconButton,
+  List,
+  ListRow,
+  Select,
+  TextField,
+  useTitle,
+} from "../ui";
 import { notify } from "../ui/announce";
 
 type Kind = ConnectionSettings["type"];
@@ -48,11 +62,11 @@ export function Connections() {
     }
   };
   return (
-    <main className="page">
+    <div className="page">
       <div className="page-head">
         <h1>Connections</h1>
-        <Button kind="primary" onClick={() => setAsking({ what: "new" })}>
-          <Plus size={14} aria-hidden /> Add a connection
+        <Button kind="primary" onClick={() => setAsking({ what: "new" })} icon={<Plus size={14} aria-hidden />}>
+          Add a connection
         </Button>
       </div>
       <p className="muted">
@@ -62,41 +76,36 @@ export function Connections() {
       <ErrorNote error={list.error} />
       {list.data?.length === 0 && <Empty title="No connections yet" />}
       {list.data && list.data.length > 0 && (
-        <div className="table-wrap">
-          <table className="list">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Where</th>
-                <td />
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.map((c) => (
-                <tr key={c.id}>
-                  <th scope="row">{c.name}</th>
-                  <td>{KINDS.find(([k]) => k === c.kind)?.[1]}</td>
-                  <td>{where(c.settings)}</td>
-                  <td className="actions">
-                    <Button kind="quiet" disabled={testing === c.id} onClick={() => void test(c)}>
-                      <Plug size={14} aria-hidden /> {testing === c.id ? "Testing…" : "Test"}
-                    </Button>
-                    <IconButton label={`Who can use ${c.name}`} onClick={() => setAsking({ what: "grants", entry: c })}>
-                      <Users size={16} aria-hidden />
-                    </IconButton>
-                    <IconButton label={`Edit ${c.name}`} onClick={() => setAsking({ what: "edit", entry: c })}>
-                      <Pencil size={16} aria-hidden />
-                    </IconButton>
-                    <IconButton label={`Delete ${c.name}`} onClick={() => setAsking({ what: "delete", entry: c })}>
-                      <Trash2 size={16} aria-hidden />
-                    </IconButton>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <List heads={["Name", "Kind", "Where"]}>
+          {list.data.map((c) => (
+            <ListRow
+              key={c.id}
+              title={c.name}
+              cells={[KINDS.find(([k]) => k === c.kind)?.[1], where(c.settings)]}
+              actions={
+                <>
+                  <Button
+                    kind="quiet"
+                    disabled={testing === c.id}
+                    onClick={() => void test(c)}
+                    icon={<Plug size={14} aria-hidden />}
+                  >
+                    {testing === c.id ? "Testing…" : "Test"}
+                  </Button>
+                  <IconButton label={`Who can use ${c.name}`} onClick={() => setAsking({ what: "grants", entry: c })}>
+                    <Users size={16} aria-hidden />
+                  </IconButton>
+                  <IconButton label={`Edit ${c.name}`} onClick={() => setAsking({ what: "edit", entry: c })}>
+                    <Pencil size={16} aria-hidden />
+                  </IconButton>
+                  <IconButton label={`Delete ${c.name}`} onClick={() => setAsking({ what: "delete", entry: c })}>
+                    <Trash2 size={16} aria-hidden />
+                  </IconButton>
+                </>
+              }
+            />
+          ))}
+        </List>
       )}
       {asking?.what === "new" && <ConnectionDialog entry={null} onClose={close} />}
       {asking?.what === "edit" && <ConnectionDialog entry={asking.entry} onClose={close} />}
@@ -111,7 +120,7 @@ export function Connections() {
           <p>Its password is deleted too. This cannot be undone.</p>
         </ConfirmDialog>
       )}
-    </main>
+    </div>
   );
 }
 
@@ -187,7 +196,13 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
               required
             />
           </div>
-          <TextField label="Database" value={pg.database} onChange={(database) => set({ database })} required spellCheck={false} />
+          <TextField
+            label="Database"
+            value={pg.database}
+            onChange={(database) => set({ database })}
+            required
+            spellCheck={false}
+          />
           <div className="columns">
             <TextField
               label="Database user"

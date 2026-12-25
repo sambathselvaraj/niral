@@ -1,11 +1,24 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderClosed, FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useMemo, useRef, useState } from "react";
+import { FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
+import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, errorText } from "../api";
 import { shortDate, useFolders, useUser } from "../session";
 import type { Contents, Folder, Grant, User } from "../types";
-import { Button, ConfirmDialog, Dialog, Empty, ErrorNote, IconButton, Select, TextField, useTitle } from "../ui";
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  Empty,
+  ErrorNote,
+  IconButton,
+  List,
+  ListRow,
+  Select,
+  Tag,
+  TextField,
+  useTitle,
+} from "../ui";
 import { notify } from "../ui/announce";
 
 // Brings the code editor, which the rest of the page does without.
@@ -61,140 +74,124 @@ export function Library() {
   );
 
   return (
-    <main className="page library">
-      <nav aria-label="Folders" className="stack tight">
-        <h2>Folders</h2>
-        <FolderTree folders={list} current={folder?.id} />
-        {admin && (
-          <Button onClick={() => setAsking({ what: "new-folder", parent: null })}>
-            <Plus size={14} aria-hidden /> New folder
-          </Button>
-        )}
-      </nav>
-      <div className="stack">
-        <ErrorNote error={folders.error ?? contents.error} />
-        {folders.isSuccess && !folder && (
-          <Empty title={id ? "This folder does not exist" : "No reports yet"}>
-            <p>
-              {admin ? "Create a folder to keep reports in." : "Ask an administrator for access to a folder."}
-            </p>
-          </Empty>
-        )}
-        {folder && (
-          <>
-            <div className="page-head">
-              <h1>{folder.name}</h1>
-              <div className="row wrap">
-                {edit && (
-                  <Link className="button primary" to={`/design/new?folder=${folder.id}`}>
-                    <Plus size={14} aria-hidden /> New report
-                  </Link>
-                )}
-                {edit && (
-                  <>
-                    <Button onClick={() => setAsking({ what: "dataset", id: null })}>New shared dataset</Button>
-                    <Button onClick={() => upload.current?.click()}>
-                      <Upload size={14} aria-hidden /> Upload a file
-                    </Button>
-                    <IconButton
-                      label={`New folder inside ${folder.name}`}
-                      onClick={() => setAsking({ what: "new-folder", parent: folder.id })}
-                    >
-                      <FolderPlus size={16} aria-hidden />
-                    </IconButton>
-                  </>
-                )}
-                {admin && (
-                  <>
-                    <IconButton label="Who can see this folder" onClick={() => setAsking({ what: "share" })}>
-                      <Share2 size={16} aria-hidden />
-                    </IconButton>
-                    <IconButton label="Rename the folder" onClick={() => setAsking({ what: "rename-folder" })}>
-                      <Pencil size={16} aria-hidden />
-                    </IconButton>
-                    <IconButton
-                      label="Delete the folder"
-                      onClick={() =>
-                        setAsking({ what: "delete", path: `/folders/${folder.id}`, name: folder.name, leave: true })
-                      }
-                    >
-                      <Trash2 size={16} aria-hidden />
-                    </IconButton>
-                  </>
-                )}
-              </div>
+    <div className="page">
+      <ErrorNote error={folders.error ?? contents.error} />
+      {folders.isSuccess && !folder && (
+        <Empty title={id ? "This folder does not exist" : "No reports yet"}>
+          <p>{admin ? "Create a folder to keep reports in." : "Ask an administrator for access to a folder."}</p>
+        </Empty>
+      )}
+      {folder && (
+        <>
+          <div className="page-head">
+            <h1>{folder.name}</h1>
+            <div className="row wrap">
+              {edit && (
+                <Button kind="primary" href={`/design/new?folder=${folder.id}`} icon={<Plus size={14} aria-hidden />}>
+                  New report
+                </Button>
+              )}
+              {edit && (
+                <>
+                  <Button onClick={() => setAsking({ what: "dataset", id: null })}>New shared dataset</Button>
+                  <Button onClick={() => upload.current?.click()} icon={<Upload size={14} aria-hidden />}>
+                    Upload a file
+                  </Button>
+                  <IconButton
+                    label={`New folder inside ${folder.name}`}
+                    onClick={() => setAsking({ what: "new-folder", parent: folder.id })}
+                  >
+                    <FolderPlus size={16} aria-hidden />
+                  </IconButton>
+                </>
+              )}
+              {admin && (
+                <>
+                  <IconButton label="Who can see this folder" onClick={() => setAsking({ what: "share" })}>
+                    <Share2 size={16} aria-hidden />
+                  </IconButton>
+                  <IconButton label="Rename the folder" onClick={() => setAsking({ what: "rename-folder" })}>
+                    <Pencil size={16} aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    label="Delete the folder"
+                    onClick={() =>
+                      setAsking({ what: "delete", path: `/folders/${folder.id}`, name: folder.name, leave: true })
+                    }
+                  >
+                    <Trash2 size={16} aria-hidden />
+                  </IconButton>
+                </>
+              )}
             </div>
-            {contents.isSuccess && reports.length === 0 && (
-              <Empty title="No reports in this folder">
-                {edit && <p>Start with a new report, or upload the file it will show.</p>}
-              </Empty>
-            )}
-            {reports.length > 0 && (
-              <List caption="Reports" heads={["Name", ...(edit ? ["State"] : []), "Changed"]}>
-                {reports.map((r) => (
-                  <tr key={r.id}>
-                    <th scope="row">
-                      {r.published_version ? <Link to={`/reports/${r.id}`}>{r.name}</Link> : r.name}
-                    </th>
-                    {edit && (
-                      <td>
-                        {!r.published_version ? (
-                          <span className="tag">Draft</span>
-                        ) : r.published_version === r.latest_version ? (
-                          <span className="tag on">Published</span>
-                        ) : (
-                          <span className="tag on">Published, with newer changes</span>
-                        )}
-                      </td>
-                    )}
-                    <td>{shortDate(r.updated_at)}</td>
-                    <td className="actions">
-                      {edit && (
-                        <Link className="button quiet" to={`/design/${r.id}`} aria-label={`Design ${r.name}`}>
+          </div>
+          {contents.isSuccess && reports.length === 0 && (
+            <Empty title="No reports in this folder">
+              {edit && <p>Start with a new report, or upload the file it will show.</p>}
+            </Empty>
+          )}
+          {reports.length > 0 && (
+            <List title="Reports" heads={["Name", ...(edit ? ["State"] : []), "Changed"]}>
+              {reports.map((r) => (
+                <ListRow
+                  key={r.id}
+                  title={r.published_version ? <Link to={`/reports/${r.id}`}>{r.name}</Link> : r.name}
+                  cells={[...(edit ? [<ReportState report={r} />] : []), shortDate(r.updated_at)]}
+                  actions={
+                    edit && (
+                      <>
+                        <Button kind="quiet" href={`/design/${r.id}`} label={`Design ${r.name}`}>
                           Design
-                        </Link>
-                      )}
-                      {edit && remove(`/reports/${r.id}`, r.name)}
-                    </td>
-                  </tr>
-                ))}
-              </List>
-            )}
-            {edit && datasets.length > 0 && (
-              <List caption="Shared datasets" heads={["Name", "Changed"]}>
-                {datasets.map((d) => (
-                  <tr key={d.id}>
-                    <th scope="row">{d.name}</th>
-                    <td>{shortDate(d.updated_at)}</td>
-                    <td className="actions">
-                      <Button kind="quiet" onClick={() => setAsking({ what: "dataset", id: d.id })} aria-label={`Edit ${d.name}`}>
+                        </Button>
+                        {remove(`/reports/${r.id}`, r.name)}
+                      </>
+                    )
+                  }
+                />
+              ))}
+            </List>
+          )}
+          {edit && datasets.length > 0 && (
+            <List title="Shared datasets" heads={["Name", "Changed"]}>
+              {datasets.map((d) => (
+                <ListRow
+                  key={d.id}
+                  title={d.name}
+                  cells={[shortDate(d.updated_at)]}
+                  actions={
+                    <>
+                      <Button
+                        kind="quiet"
+                        onClick={() => setAsking({ what: "dataset", id: d.id })}
+                        label={`Edit ${d.name}`}
+                      >
                         Edit
                       </Button>
                       {remove(`/datasets/${d.id}`, d.name)}
-                    </td>
-                  </tr>
-                ))}
-              </List>
-            )}
-            {edit && files.length > 0 && (
-              <List caption="Files" heads={["Name", "Size", "Uploaded"]}>
-                {files.map((f) => (
-                  <tr key={f.id}>
-                    <th scope="row">
-                      <a href={`/api/files/${f.id}`} download={f.name}>
-                        {f.name}
-                      </a>
-                    </th>
-                    <td>{fileSize(f.size)}</td>
-                    <td>{shortDate(f.created_at)}</td>
-                    <td className="actions">{remove(`/files/${f.id}`, f.name)}</td>
-                  </tr>
-                ))}
-              </List>
-            )}
-          </>
-        )}
-      </div>
+                    </>
+                  }
+                />
+              ))}
+            </List>
+          )}
+          {edit && files.length > 0 && (
+            <List title="Files" heads={["Name", "Size", "Uploaded"]}>
+              {files.map((f) => (
+                <ListRow
+                  key={f.id}
+                  title={
+                    <a href={`/api/files/${f.id}`} download={f.name}>
+                      {f.name}
+                    </a>
+                  }
+                  cells={[fileSize(f.size), shortDate(f.created_at)]}
+                  actions={remove(`/files/${f.id}`, f.name)}
+                />
+              ))}
+            </List>
+          )}
+        </>
+      )}
       <input
         ref={upload}
         type="file"
@@ -257,57 +254,20 @@ export function Library() {
           <p>This cannot be undone.</p>
         </ConfirmDialog>
       )}
-    </main>
+    </div>
   );
+}
+
+function ReportState({ report }: { report: Contents["reports"][number] }) {
+  if (!report.published_version) return <Tag>Draft</Tag>;
+  if (report.published_version === report.latest_version) return <Tag tone="on">Published</Tag>;
+  return <Tag tone="changed">Published, with newer changes</Tag>;
 }
 
 function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} bytes`;
   const mega = bytes / 1024 / 1024;
   return mega < 1 ? `${Math.round(bytes / 1024)} KB` : `${mega.toFixed(1)} MB`;
-}
-
-function List({ caption, heads, children }: { caption: string; heads: string[]; children: ReactNode }) {
-  return (
-    <div className="table-wrap">
-      <table className="list">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            {heads.map((h) => (
-              <th key={h} scope="col">
-                {h}
-              </th>
-            ))}
-            <td />
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
-  );
-}
-
-function FolderTree({ folders, current }: { folders: Folder[]; current: string | undefined }) {
-  // A folder whose parent the person cannot see stands on its own.
-  const known = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
-  const level = (parent: string | null): ReactNode => {
-    const here = folders.filter((f) => (f.parent_id && known.has(f.parent_id) ? f.parent_id : null) === parent);
-    if (here.length === 0) return null;
-    return (
-      <ul className={parent ? "" : "folder-list"}>
-        {here.map((f) => (
-          <li key={f.id}>
-            <Link to={`/folders/${f.id}`} aria-current={f.id === current ? "page" : undefined}>
-              <FolderClosed size={16} aria-hidden /> {f.name}
-            </Link>
-            {level(f.id)}
-          </li>
-        ))}
-      </ul>
-    );
-  };
-  return level(null);
 }
 
 export function NameDialog({

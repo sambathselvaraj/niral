@@ -641,7 +641,7 @@ export function addGroup(table: Tablix, axis: Axis, path: number[], g: NewGroup)
     group.children.unshift(newMember());
     const row = blankRow(table, placed.from);
     const first = row.cells[0] as Cell;
-    first.content = textKind(`=${by}`, { bold: true, background: "#e6ecea" });
+    first.content = textKind(`=${by}`, { bold: true, background: "#e8eaf5" });
     if (table.column_groups.length === 0) first.col_span = table.columns.length;
     table.rows.splice(placed.from, 0, row);
   }
@@ -682,8 +682,8 @@ export function removeGroup(table: Tablix, axis: Axis, path: number[]) {
   trimLevels(table, axis);
 }
 
-const RULE: Border = { width: 150, color: "#b8c4bf" };
-const HEAD: Partial<Style> = { bold: true, color: "#ffffff", background: "#0b4f45" };
+const RULE: Border = { width: 150, color: "#b7bbce" };
+const HEAD: Partial<Style> = { bold: true, color: "#ffffff", background: "#26307f" };
 
 export interface TableChoices {
   dataset: string;
@@ -743,7 +743,7 @@ export function newTable(report: Report, choices: TableChoices, width: number): 
   };
   const totalCells = (label: string) =>
     columns.map((c, i) => {
-      const style: Partial<Style> = { bold: true, background: "#e6ecea" };
+      const style: Partial<Style> = { bold: true, background: "#e8eaf5" };
       // Adding up identifiers is rarely wanted, so whole numbers are left to the designer.
       if (c.type === "decimal") {
         return cell(textKind(`=sum(${fieldRef(c.name)})`, style, formatOf(c.type)));
@@ -788,14 +788,14 @@ export function newMatrix(report: Report, m: MatrixChoices): TableKind {
   });
   const head = (text: string, style: Partial<Style> = {}): Cell => ({
     col_span: 1,
-    content: textKind(text, { border, bold: true, background: "#e6ecea", ...style }),
+    content: textKind(text, { border, bold: true, background: "#e8eaf5", ...style }),
   });
   const group = (field: string, style: Partial<Style>) => {
     const by = fieldRef(field);
     const format = null;
     return newMember({
       group: { name: uniqueGroupName(report, heading(field)), by: [by], sort: [{ by, descending: false }] },
-      header: { col_span: 1, content: { ...textKind(`=${by}`), format, style: defaultStyle({ border, bold: true, background: "#e6ecea", ...style }) } },
+      header: { col_span: 1, content: { ...textKind(`=${by}`), format, style: defaultStyle({ border, bold: true, background: "#e8eaf5", ...style }) } },
     });
   };
   const total = (style: Partial<Style>) => (m.totals ? [newMember({ header: head("Total", style) })] : []);

@@ -65,8 +65,7 @@ function DatasetDialog({ name }: { name: string | null }) {
   const title = name === null ? "Add a dataset" : `Dataset ${name}`;
   const trimmed = dataset.name.trim();
   const taken =
-    trimmed !== name &&
-    (report.datasets.some((d) => d.name === trimmed) || groupNames(report).includes(trimmed));
+    trimmed !== name && (report.datasets.some((d) => d.name === trimmed) || groupNames(report).includes(trimmed));
 
   const load = (now: Dataset) => {
     const definition = produce(report, (draft) => {
@@ -147,11 +146,7 @@ function ParameterDialog({ name }: { name: string | null }) {
   const taken = p.name !== name && report.parameters.some((o) => o.name === p.name);
   const { options } = p;
   const columns = options?.from === "dataset" ? (fields[options.dataset] ?? []) : [];
-  const defaultText = Array.isArray(p.default)
-    ? p.default.join(", ")
-    : p.default === null
-      ? ""
-      : String(p.default);
+  const defaultText = Array.isArray(p.default) ? p.default.join(", ") : p.default === null ? "" : String(p.default);
 
   const keep = () => {
     if (!valid || taken) return;
@@ -196,7 +191,12 @@ function ParameterDialog({ name }: { name: string | null }) {
           pattern="[A-Za-z_][A-Za-z0-9_]*"
           spellCheck={false}
         />
-        <TextField label="Question" hint="Shown to the person running it" value={p.label} onChange={(label) => set({ label })} />
+        <TextField
+          label="Question"
+          hint="Shown to the person running it"
+          value={p.label}
+          onChange={(label) => set({ label })}
+        />
       </div>
       {p.name && !valid && <p className="error-note">Use only letters, digits and _, and start with a letter.</p>}
       {taken && <p className="error-note">Another parameter already has this name.</p>}
@@ -216,7 +216,11 @@ function ParameterDialog({ name }: { name: string | null }) {
         />
       </div>
       <Checkbox label="A value is needed" checked={p.required} onChange={(required) => set({ required })} />
-      <Checkbox label="Several values can be given" checked={p.multi} onChange={(multi) => set({ multi, default: null })} />
+      <Checkbox
+        label="Several values can be given"
+        checked={p.multi}
+        onChange={(multi) => set({ multi, default: null })}
+      />
       <Field label="Choices">
         {(ids) => (
           <Select
@@ -390,7 +394,9 @@ function GroupDialog({ table: name, axis, path }: Extract<DialogRequest, { open:
             : "The column is repeated once for each different value."}
       </p>
       <Field label="One group for each">
-        {(ids) => <Select {...ids} value={field} options={fields.map((f) => [f.name, f.name] as const)} onChange={setField} />}
+        {(ids) => (
+          <Select {...ids} value={field} options={fields.map((f) => [f.name, f.name] as const)} onChange={setField} />
+        )}
       </Field>
       <Field label="Show the value">
         {(ids) => (
@@ -413,7 +419,9 @@ function GroupDialog({ table: name, axis, path }: Extract<DialogRequest, { open:
           />
         )}
       </Field>
-      {axis === "rows" && <Checkbox label="Add a row with totals below each group" checked={totalRow} onChange={setTotalRow} />}
+      {axis === "rows" && (
+        <Checkbox label="Add a row with totals below each group" checked={totalRow} onChange={setTotalRow} />
+      )}
     </Dialog>
   );
 }

@@ -68,7 +68,8 @@ export function TableWizard({ request, onClose }: { request: TableRequest; onClo
     >
       {report.datasets.length === 0 ? (
         <p>
-          This report has no data yet. {matrix ? "Add a dataset first." : "You can insert an empty table, or add a dataset first."}
+          This report has no data yet.{" "}
+          {matrix ? "Add a dataset first." : "You can insert an empty table, or add a dataset first."}
         </p>
       ) : (
         <Field label="Dataset">
@@ -98,16 +99,11 @@ export function TableWizard({ request, onClose }: { request: TableRequest; onClo
               {all.map((f) => (
                 <Checkbox
                   key={f.name}
-                  label={
-                    <>
-                      {f.name} <span className="muted">{TYPE_NAMES[f.type]}</span>
-                    </>
-                  }
+                  label={f.name}
+                  detail={TYPE_NAMES[f.type]}
                   checked={!without.includes(f.name) && f.name !== groupBy}
                   disabled={f.name === groupBy}
-                  onChange={(on) =>
-                    setWithout(on ? without.filter((n) => n !== f.name) : [...without, f.name])
-                  }
+                  onChange={(on) => setWithout(on ? without.filter((n) => n !== f.name) : [...without, f.name])}
                 />
               ))}
             </div>

@@ -43,7 +43,12 @@ export function Length({
             value={shown(value)}
             disabled={disabled}
             onCommit={(text) => {
-              const number = Number(text.trim().replace(",", ".").replace(/\s*mm$/, ""));
+              const number = Number(
+                text
+                  .trim()
+                  .replace(",", ".")
+                  .replace(/\s*mm$/, ""),
+              );
               if (!text.trim() || !Number.isFinite(number)) notify(`"${text}" is not a length.`, true);
               else onChange(Math.max(min, mm(number)));
             }}
@@ -72,7 +77,7 @@ export function ExpressionButton({ label, onChange, ...request }: ExpressionProp
   return (
     <IconButton
       label={`Edit ${label.toLowerCase()} as an expression`}
-      aria-pressed={active}
+      pressed={active}
       onClick={() => openDialog({ open: "expression", title: label, onDone: onChange, ...request })}
     >
       <Sigma size={14} aria-hidden />
@@ -128,7 +133,7 @@ export function Color({
               const color = text.trim();
               const hex = /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : color;
               if (isHex(hex) || color.startsWith("=") || (optional && color === "")) onChange(hex);
-              else notify(`"${text}" is not a color. Use a value such as #0b6e5f.`, true);
+              else notify(`"${text}" is not a color. Use a value such as #3142c4.`, true);
             }}
           />
           {optional && value && (
@@ -144,7 +149,11 @@ export function Color({
 }
 
 /** Yes or no, or an expression deciding it. */
-export function Flag({ value, onChange, ...props }: Omit<ExpressionProps, "value" | "onChange" | "apply"> & {
+export function Flag({
+  value,
+  onChange,
+  ...props
+}: Omit<ExpressionProps, "value" | "onChange" | "apply"> & {
   value: boolean | string;
   onChange: (value: boolean | string) => void;
   apply: (draft: Report, value: boolean | string) => void;
