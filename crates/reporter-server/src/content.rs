@@ -476,6 +476,7 @@ pub async fn dataset_parameters(
             let dialect = settings.map_or(Dialect::Postgres, |Db(s)| s.dialect());
             reporter_data::query_parameters(sql, dialect)
         }
+        Some(Source::Tables(query)) => query.parameters().into_iter().map(str::to_owned).collect(),
         _ => Vec::new(),
     }))
 }

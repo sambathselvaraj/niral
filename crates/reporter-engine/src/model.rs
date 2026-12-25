@@ -202,6 +202,8 @@ pub enum Source {
         /// Refers to report parameters as `:name`.
         sql: String,
     },
+    /// Chosen from lists instead of written. The server writes the SQL on every run.
+    Tables(TableQuery),
     File {
         id: String,
         /// Worksheet name. The first sheet if absent.
@@ -215,6 +217,144 @@ pub enum Source {
         columns: Vec<ColumnType>,
         rows: Vec<Vec<serde_json::Value>>,
     },
+}
+
+/// Rows from one table and those linked to it.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableQuery {
+    pub connection: String,
+    /// The first one has no join. Each other joins one before it.
+    pub tables: Vec<TableUse>,
+    pub columns: Vec<PickedColumn>,
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    /// One matching filter is enough.
+    #[serde(default)]
+    pub any: bool,
+    #[serde(default)]
+    pub sort: Vec<SortColumn>,
+    /// Leaves out rows that repeat an earlier one.
+    #[serde(default)]
+    pub distinct: bool,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableUse {
+    /// Names this use of the table in the rest of the query, as a table can be used twice.
+    pub id: String,
+    #[serde(default)]
+    pub schema: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub join: Option<Join>,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Join {
+    /// Leaves out rows without a match, instead of leaving their columns empty.
+    #[serde(default)]
+    pub required: bool,
+    pub on: Vec<JoinPair>,
+}
+
+/// `column` of the joined table equals `to`.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinPair {
+    pub column: String,
+    pub to: ColumnRef,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ColumnRef {
+    /// The `id` of a table in the query.
+    pub table: String,
+    pub column: String,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PickedColumn {
+    #[serde(flatten)]
+    pub from: ColumnRef,
+    /// What reports call it. Kept when tables are added, so that reports go on working.
+    pub name: String,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SortColumn {
+    #[serde(flatten)]
+    pub by: ColumnRef,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    #[serde(flatten)]
+    pub of: ColumnRef,
+    /// What the column holds.
+    #[serde(rename = "type")]
+    pub data_type: DataType,
+    /// The column stores a time zone.
+    #[serde(default)]
+    pub zoned: bool,
+    pub test: Test,
+    /// Absent for tests that need none.
+    #[serde(default)]
+    pub value: Option<Operand>,
+    /// Leaves the filter out when there is no value, instead of finding nothing.
+    #[serde(default)]
+    pub optional: bool,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Test {
+    Is,
+    IsNot,
+    OneOf,
+    NotOneOf,
+    Contains,
+    StartsWith,
+    MoreThan,
+    AtLeast,
+    LessThan,
+    AtMost,
+    Empty,
+    NotEmpty,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operand {
+    /// The name of a report parameter.
+    Parameter(String),
+    /// A value, or a list for tests that take several.
+    Fixed(serde_json::Value),
+}
+
+impl TableQuery {
+    /// The report parameters it uses, in order of appearance.
+    pub fn parameters(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for filter in &self.filters {
+            if let Some(Operand::Parameter(name)) = &filter.value
+                && !names.contains(&name.as_str())
+            {
+                names.push(name);
+            }
+        }
+        names
+    }
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]

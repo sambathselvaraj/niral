@@ -152,6 +152,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/connections", get(connections::list).post(connections::create))
         .route("/connections/{id}", put(connections::update).delete(connections::delete))
         .route("/connections/{id}/test", post(connections::test))
+        .route("/connections/{id}/tables", get(connections::tables))
+        .route("/connections/{id}/table", get(connections::table))
         .route("/connections/{id}/grants", get(connections::grants).put(connections::set_grants))
         .route("/files", post(content::upload).layer(DefaultBodyLimit::max(MAX_UPLOAD)))
         .route("/files/{id}", get(content::download_file).delete(content::delete_file))
@@ -225,6 +227,8 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     auth::User::export_all(&config)?;
     sso::SsoResult::export_all(&config)?;
     connections::Listed::export_all(&config)?;
+    reporter_data::browse::TableList::export_all(&config)?;
+    reporter_data::browse::TableDetails::export_all(&config)?;
     content::Folder::export_all(&config)?;
     content::Grant::export_all(&config)?;
     content::Contents::export_all(&config)?;

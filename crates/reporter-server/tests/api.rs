@@ -132,6 +132,18 @@ async fn permissions() {
     let cases: Vec<(&str, String, Value, [u16; 6])> = vec![
         ("GET", "/me".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("GET", "/fonts".into(), json!(null), [401, 0, 0, 0, 0, 0]),
+        (
+            "GET",
+            format!("/connections/{connection}/tables"),
+            json!(null),
+            [401, 403, 403, 403, 0, 0],
+        ),
+        (
+            "GET",
+            format!("/connections/{connection}/table?schema=pg_catalog&name=pg_class"),
+            json!(null),
+            [401, 403, 403, 403, 0, 0],
+        ),
         ("GET", "/users".into(), json!(null), [401, 403, 403, 403, 403, 0]),
         (
             "POST",
@@ -615,6 +627,138 @@ async fn stopping_runs() {
         admin.post(&format!("/runs/{}/cancel", text(&run)), Value::Null).await.ok();
         admin.wait(run).await;
     }
+}
+
+/// Designers who may not write code can still choose tables of a connection they were given.
+#[tokio::test]
+async fn choosing_tables() {
+    let server = Server::new("tables").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let designer = server.user("designer", Role::Designer, false).await;
+    let other = server.user("other", Role::Designer, false).await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let edit = [(&designer, "edit"), (&other, "edit"), (&coder, "edit")];
+    let folder = folder(&admin, "Sales", &edit).await;
+    let path = server.dir.join("allowed/shop.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE kinds (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE items (id INTEGER PRIMARY KEY, kind INTEGER REFERENCES kinds, sold DATE);
+             INSERT INTO kinds VALUES (1, 'tea'), (2, 'coffee');
+             INSERT INTO items VALUES (1, 1, '2026-01-01'), (2, 2, '2026-01-02'), (3, NULL, NULL);",
+        )
+        .unwrap();
+    let form = json!({"name": "shop", "settings": {"type": "sqlite", "path": path}});
+    let shop = text(&admin.post("/connections", form.clone()).await.ok());
+    let mut second = form;
+    second["name"] = json!("hidden");
+    let hidden = text(&admin.post("/connections", second).await.ok());
+    let grants = format!("/connections/{shop}/grants");
+    admin.put(&grants, json!([designer.id, coder.id])).await.ok();
+
+    // Looking around.
+    assert_eq!(designer.get("/connections").await.ok()[0]["name"], "shop");
+    let list = designer.get(&format!("/connections/{shop}/tables")).await.ok();
+    let tables = json!([{"schema": null, "name": "items"}, {"schema": null, "name": "kinds"}]);
+    assert_eq!(list, json!({"tables": tables, "cut_off": false}));
+    let items = designer.get(&format!("/connections/{shop}/table?name=items")).await.ok();
+    assert_eq!(items["columns"][2]["type"], "date");
+    assert_eq!(items["links"][0]["to"]["name"], "kinds");
+    let gone = designer.get(&format!("/connections/{shop}/table?name=gone")).await;
+    gone.refused(StatusCode::UNPROCESSABLE_ENTITY, "does not exist");
+    for (who, connection) in [(&designer, &hidden), (&other, &shop)] {
+        for path in ["tables", "table?name=items"] {
+            let reply = who.get(&format!("/connections/{connection}/{path}")).await;
+            reply.refused(StatusCode::FORBIDDEN, "one of the connections");
+        }
+    }
+
+    let query = |connection: &str, test: &str| {
+        json!({"name": "q", "source": {"type": "tables", "connection": connection,
+            "tables": [
+                {"id": "i", "schema": null, "name": "items", "join": null},
+                {"id": "k", "schema": null, "name": "kinds",
+                 "join": {"required": false, "on": [{"column": "id", "to": {"table": "i", "column": "kind"}}]}}],
+            "columns": [{"table": "i", "column": "id", "name": "a"}, {"table": "k", "column": "name", "name": "kind"}],
+            "filters": [{"table": "i", "column": "sold", "type": "date", "zoned": false, "test": test,
+                         "value": {"parameter": "day"}, "optional": true}],
+            "sort": [{"table": "i", "column": "id", "descending": true}]}})
+    };
+    let with = |dataset: Value| {
+        let mut r = report("R", json!([dataset]));
+        r["parameters"] = json!([{"name": "day", "type": "date"}]);
+        r
+    };
+    let definition = with(query(&shop, "is"));
+    let sample = json!({"definition": definition, "dataset": "q"});
+    let all = designer.post("/draft/data", sample.clone()).await.ok();
+    assert_eq!(all["rows"], json!([[3, null], [2, "coffee"], [1, "tea"]]));
+    let mut one = sample;
+    one["params"] = json!({"day": "2026-01-02"});
+    assert_eq!(designer.post("/draft/data", one).await.ok()["rows"], json!([[2, "coffee"]]));
+    let form = json!({"folder_id": folder, "definition": definition});
+    let id = text(&designer.post("/reports", form.clone()).await.ok());
+    let run = designer.post("/draft/runs", json!({"definition": definition})).await.ok();
+    assert_eq!(designer.wait(run).await["status"], "done");
+
+    // Someone without the connection may change the layout, but nothing about the query.
+    other.post("/reports", form).await.refused(StatusCode::FORBIDDEN, "one of the connections");
+    let mut layout = definition.clone();
+    layout["body"]["items"][0]["text"] = json!("=fields.a + 1");
+    let version =
+        |base: u32, definition: &Value| json!({"base_version": base, "definition": definition});
+    let report_path = format!("/reports/{id}");
+    other.put(&report_path, version(1, &layout)).await.ok();
+    let changed = with(query(&shop, "is_not"));
+    let reply = other.put(&report_path, version(2, &changed)).await;
+    reply.refused(StatusCode::FORBIDDEN, "one of the connections");
+    for path in ["/draft/runs", "/draft/prompts", "/draft/data"] {
+        let draft = json!({"report_id": id, "definition": changed, "dataset": "q"});
+        other.post(path, draft).await.refused(StatusCode::FORBIDDEN, "one of the connections");
+    }
+    designer.put(&report_path, version(2, &changed)).await.ok();
+    let reply = designer.put(&report_path, version(3, &with(query(&hidden, "is")))).await;
+    reply.refused(StatusCode::FORBIDDEN, "one of the connections");
+
+    // It is still no way to run SQL or a script.
+    let sql =
+        json!({"name": "q", "source": {"type": "query", "connection": shop, "sql": "SELECT 1"}});
+    let reply = designer.put(&report_path, version(3, &with(sql))).await;
+    reply.refused(StatusCode::FORBIDDEN, "may not add or change SQL");
+    let mut script = query(&shop, "is_not");
+    script["transform"] = json!("rows");
+    let reply = designer.put(&report_path, version(3, &with(script))).await;
+    reply.refused(StatusCode::FORBIDDEN, "may not add or change SQL");
+    let mut sneaky = query(&shop, "is");
+    sneaky["source"]["filters"][0]["test"] = json!("= 1 OR 1");
+    let reply =
+        designer.post("/draft/data", json!({"definition": with(sneaky), "dataset": "q"})).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // As a shared dataset it tells which parameters it needs.
+    let form = json!({"folder_id": folder, "definition": query(&shop, "is")});
+    let shared = text(&designer.post("/datasets", form).await.ok());
+    let needed = other.get(&format!("/datasets/{shared}/parameters")).await.ok();
+    assert_eq!(needed, json!(["day"]));
+    let using = with(json!({"name": "q", "source": {"type": "shared", "id": shared}}));
+    let sample = json!({"definition": using, "dataset": "q", "params": {"day": "2026-01-01"}});
+    assert_eq!(other.post("/draft/data", sample).await.ok()["rows"], json!([[1, "tea"]]));
+    let used = admin.call("DELETE", &format!("/connections/{shop}"), Value::Null).await;
+    used.refused(StatusCode::CONFLICT, "still used by");
+
+    // Being made a viewer ends it, also after becoming a designer again.
+    let role = |role: &str| json!({"display_name": "D", "role": role, "can_write_code": false, "disabled": false});
+    let tables = format!("/connections/{shop}/tables");
+    let person = format!("/users/{}", designer.id);
+    for now in ["viewer", "designer"] {
+        admin.put(&person, role(now)).await.ok();
+        assert_eq!(designer.get(&tables).await.status, StatusCode::FORBIDDEN, "{now}");
+        assert_eq!(designer.get("/connections").await.ok(), json!([]), "{now}");
+    }
+    assert_eq!(admin.get(&grants).await.ok(), json!([coder.id]));
+    admin.put(&grants, json!([admin.id, coder.id])).await.ok();
+    assert_eq!(admin.get(&grants).await.ok(), json!([coder.id]));
 }
 
 #[tokio::test]

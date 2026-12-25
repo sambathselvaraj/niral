@@ -6,8 +6,11 @@ use crate::access::{image_ids, parse_id};
 use crate::connections::{self, Target};
 use crate::error::{ApiError, ApiResult};
 use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use reporter_data::files::FileKind;
-use reporter_data::{Limits, files, mysql, postgres, sqlite, sqlserver};
+use reporter_data::{
+    DataError, Dialect, Limits, Params, files, mysql, postgres, sqlite, sqlserver,
+};
 use reporter_engine::model::{Dataset, Options, Report, Source};
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Control, ParamValue, Problem, RenderError, resolve_params};
@@ -258,11 +261,7 @@ impl Loader {
         source: &Option<Source>,
         params: &BTreeMap<String, ParamValue>,
     ) -> ApiResult<DataTable> {
-        let limits = Limits {
-            rows: self.app.config.max_rows,
-            timeout: self.app.config.run_timeout,
-            ..Limits::default()
-        };
+        let limits = self.limits();
         let params = reporter_data::params(&self.report, params);
         match source {
             None => Err(ApiError::Invalid("no source has been chosen".into())),
@@ -270,32 +269,14 @@ impl Loader {
                 Err(ApiError::Invalid("a shared dataset cannot use another one".into()))
             }
             Some(Source::Manual { columns, rows }) => Ok(reporter_data::manual(columns, rows)?),
-            Some(Source::Query { connection, .. }) if connection.is_empty() => {
-                Err(ApiError::Invalid("no connection has been chosen".into()))
-            }
             Some(Source::Query { connection, sql }) => {
-                let zone = &self.report.locale.time_zone;
-                let zone = zone
-                    .parse()
-                    .map_err(|_| ApiError::Invalid(format!("\"{zone}\" is not a time zone")))?;
-                match connections::target(&self.app, parse_id(connection)?).await? {
-                    Target::Postgres { settings, password } => {
-                        Ok(postgres::query(&settings, &password, sql, &params, limits, zone)
-                            .await?)
-                    }
-                    Target::Mysql { settings, password } => {
-                        Ok(mysql::query(&settings, &password, sql, &params, limits, zone).await?)
-                    }
-                    Target::Sqlserver { settings, password } => {
-                        Ok(sqlserver::query(&settings, &password, sql, &params, limits, zone)
-                            .await?)
-                    }
-                    Target::Sqlite(path) => {
-                        let (sql, control) = (sql.clone(), self.control.clone());
-                        let query = move || sqlite::query(&path, &sql, &params, limits, control);
-                        Ok(self.blocking(query).await??)
-                    }
-                }
+                self.query(connection, params, |_, params, _| Ok((sql.clone(), params))).await
+            }
+            Some(Source::Tables(query)) => {
+                let build = |dialect, params: Params, zone| {
+                    reporter_data::build(query, &params, dialect, zone)
+                };
+                self.query(&query.connection, params, build).await
             }
             Some(Source::File { id, sheet, path }) => {
                 let id = parse_id(id)?;
@@ -316,6 +297,51 @@ impl Loader {
                 let read =
                     move || files::read(kind, &bytes, sheet.as_deref(), path.as_deref(), limits);
                 Ok(self.blocking(read).await??)
+            }
+        }
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            rows: self.app.config.max_rows,
+            timeout: self.app.config.run_timeout,
+            ..Limits::default()
+        }
+    }
+
+    /// `write` gives the SQL and its parameters, once the kind of database is known.
+    async fn query(
+        &self,
+        connection: &str,
+        params: Params,
+        write: impl FnOnce(Dialect, Params, Tz) -> Result<(String, Params), DataError>,
+    ) -> ApiResult<DataTable> {
+        if connection.is_empty() {
+            return Err(ApiError::Invalid("no connection has been chosen".into()));
+        }
+        let limits = self.limits();
+        let zone = &self.report.locale.time_zone;
+        let zone: Tz = zone
+            .parse()
+            .map_err(|_| ApiError::Invalid(format!("\"{zone}\" is not a time zone")))?;
+        match connections::target(&self.app, parse_id(connection)?).await? {
+            Target::Postgres { settings, password } => {
+                let (sql, params) = write(Dialect::Postgres, params, zone)?;
+                Ok(postgres::query(&settings, &password, &sql, &params, limits, zone).await?)
+            }
+            Target::Mysql { settings, password } => {
+                let (sql, params) = write(Dialect::Mysql, params, zone)?;
+                Ok(mysql::query(&settings, &password, &sql, &params, limits, zone).await?)
+            }
+            Target::Sqlserver { settings, password } => {
+                let (sql, params) = write(Dialect::Sqlserver, params, zone)?;
+                Ok(sqlserver::query(&settings, &password, &sql, &params, limits, zone).await?)
+            }
+            Target::Sqlite(path) => {
+                let (sql, params) = write(Dialect::Sqlite, params, zone)?;
+                let control = self.control.clone();
+                let query = move || sqlite::query(&path, &sql, &params, limits, control);
+                Ok(self.blocking(query).await??)
             }
         }
     }

@@ -382,6 +382,11 @@ pub async fn update_user(
         .bind(update.disabled)
         .fetch_one(&app.db)
         .await?;
+    if update.role == Role::Viewer {
+        // They would come back unnoticed if this person became a designer again.
+        let sql = "DELETE FROM connection_grants WHERE user_id = $1";
+        sqlx::query(sql).bind(id).execute(&app.db).await?;
+    }
     if update.disabled {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&app.db).await?;
     }

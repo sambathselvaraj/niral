@@ -1,14 +1,15 @@
 //! Databases that reports may query. Only admins manage them.
 
 use crate::App;
-use crate::access::name;
+use crate::access::{name, need_connection};
 use crate::auth::User;
 use crate::content::need_unused;
 use crate::error::{ApiError, ApiResult};
 use crate::{crypto, load};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use reporter_data::browse::{Place, TableDetails, TableList, TableName};
 use reporter_data::{Dialect, Server, mysql, postgres, sqlite, sqlserver};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
@@ -117,8 +118,8 @@ pub struct Listed {
 
 pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Listed>>> {
     let sql = "SELECT id, name, settings FROM connections c
-        WHERE $2 OR EXISTS (SELECT FROM connection_grants g
-                            WHERE g.connection_id = c.id AND g.user_id = $1)
+        WHERE $2 OR EXISTS (SELECT FROM connection_grants g JOIN users u ON u.id = g.user_id
+                            WHERE g.connection_id = c.id AND u.id = $1 AND u.role = 'designer')
         ORDER BY lower(name)";
     let rows: Vec<(Uuid, String, Db<Settings>)> =
         sqlx::query_as(sql).bind(user.id).bind(user.is_admin()).fetch_all(&app.db).await?;
@@ -214,6 +215,46 @@ pub async fn test(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Runs `ask` with a way to look at the database. SQLite would block the other requests.
+async fn look<T: Send + 'static>(
+    app: &App,
+    id: Uuid,
+    ask: impl AsyncFnOnce(Place<'_>) -> Result<T, reporter_data::DataError> + Send + 'static,
+) -> ApiResult<T> {
+    let (dialect, server, password) = match target(app, id).await? {
+        Target::Postgres { settings, password } => (Dialect::Postgres, settings, password),
+        Target::Mysql { settings, password } => (Dialect::Mysql, settings, password),
+        Target::Sqlserver { settings, password } => (Dialect::Sqlserver, settings, password),
+        Target::Sqlite(path) => {
+            let handle = tokio::runtime::Handle::current();
+            let work = move || handle.block_on(ask(Place::File(&path)));
+            let done = tokio::task::spawn_blocking(work).await;
+            return Ok(done.map_err(|e| ApiError::Internal(e.to_string()))??);
+        }
+    };
+    Ok(ask(Place::Server { dialect, server: &server, password: &password }).await?)
+}
+
+/// The tables that a query can be put together from.
+pub async fn tables(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<TableList>> {
+    need_connection(&app, &user, id).await?;
+    look(&app, id, async |place| place.tables().await).await.map(Json)
+}
+
+pub async fn table(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Query(table): Query<TableName>,
+) -> ApiResult<Json<TableDetails>> {
+    need_connection(&app, &user, id).await?;
+    look(&app, id, async move |place| place.table(&table).await).await.map(Json)
+}
+
 pub async fn grants(
     State(app): State<Arc<App>>,
     user: User,
@@ -236,11 +277,14 @@ pub async fn set_grants(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO connection_grants SELECT DISTINCT $1, u FROM unnest($2::uuid[]) u")
-        .bind(id)
-        .bind(users)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO connection_grants SELECT $1, id FROM users
+                 WHERE id = ANY($2) AND role = 'designer'",
+    )
+    .bind(id)
+    .bind(users)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

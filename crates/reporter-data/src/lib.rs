@@ -1,5 +1,6 @@
 //! Loads report datasets from databases, uploaded files and hand-entered rows.
 
+pub mod browse;
 pub mod files;
 pub mod mysql;
 pub mod postgres;
@@ -7,8 +8,10 @@ mod read;
 mod sql;
 pub mod sqlite;
 pub mod sqlserver;
+mod tables;
 
 pub use sql::query_parameters;
+pub use tables::build;
 
 use reporter_engine::ParamValue;
 use reporter_engine::model::{ColumnType, DataType, Report};

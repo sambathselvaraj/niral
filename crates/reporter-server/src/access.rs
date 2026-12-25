@@ -1,9 +1,9 @@
 //! Who may do what: folders, and the parts of a report definition that need more trust.
 
 use crate::App;
-use crate::auth::User;
+use crate::auth::{Role, User};
 use crate::error::{ApiError, ApiResult};
-use reporter_engine::model::{Dataset, Report, Source};
+use reporter_engine::model::{Dataset, Report, Source, TableQuery};
 use sqlx::types::Uuid;
 use std::collections::HashSet;
 
@@ -66,6 +66,8 @@ pub fn image_ids(source: &str) -> Vec<&str> {
 struct Sensitive<'a> {
     code: HashSet<&'a str>,
     queries: HashSet<(&'a str, &'a str)>,
+    /// Needs the connection, but no permission to write code.
+    tables: Vec<&'a TableQuery>,
     files: HashSet<&'a str>,
     shared: HashSet<&'a str>,
     images: HashSet<&'a str>,
@@ -80,6 +82,7 @@ impl<'a> Sensitive<'a> {
             Some(Source::Query { connection, sql }) => {
                 self.queries.insert((connection, sql));
             }
+            Some(Source::Tables(query)) => self.tables.push(query),
             Some(Source::File { id, .. }) => {
                 self.files.insert(id);
             }
@@ -135,26 +138,20 @@ async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>
     let new_query = now.queries.difference(&before.queries).next().is_some();
     if (new_code || new_query) && !user.writes_code() {
         return Err(ApiError::Forbidden(
-            "you may not add or change SQL or scripts; use a shared dataset instead".into(),
+            "you may not add or change SQL or scripts; choose tables or use a shared dataset instead"
+                .into(),
         ));
     }
     if user.is_admin() {
         return Ok(());
     }
     // Rewriting the SQL of an old connection needs access to that connection too.
-    let connections: HashSet<&str> = now.queries.difference(&before.queries).map(|q| q.0).collect();
+    let written = now.queries.difference(&before.queries).map(|q| q.0);
+    let chosen = now.tables.iter().filter(|q| !before.tables.contains(q));
+    let connections: HashSet<&str> = written.chain(chosen.map(|q| q.connection.as_str())).collect();
     // A query without a connection cannot run, so it may be kept until one is chosen.
     for id in connections.into_iter().filter(|id| !id.is_empty()) {
-        let granted: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM connection_grants WHERE connection_id = $1 AND user_id = $2)",
-        )
-        .bind(parse_id(id)?)
-        .bind(user.id)
-        .fetch_one(&app.db)
-        .await?;
-        if !granted {
-            return Err(ApiError::Forbidden("you may not use one of the connections".into()));
-        }
+        need_connection(app, user, parse_id(id)?).await?;
     }
     let files = now.files.difference(&before.files).chain(now.images.difference(&before.images));
     for id in files {
@@ -165,6 +162,24 @@ async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>
         need_item(app, user, sql, parse_id(id)?).await?;
     }
     Ok(())
+}
+
+/// Designing with a connection, which includes seeing everything its login can read.
+pub async fn need_connection(app: &App, user: &User, id: Uuid) -> ApiResult<()> {
+    if user.is_admin() {
+        return Ok(());
+    }
+    let granted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM connection_grants WHERE connection_id = $1 AND user_id = $2)",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_one(&app.db)
+    .await?;
+    if granted && user.role == Role::Designer {
+        return Ok(());
+    }
+    Err(ApiError::Forbidden("you may not use one of the connections".into()))
 }
 
 async fn need_item(app: &App, user: &User, sql: &'static str, id: Uuid) -> ApiResult<()> {

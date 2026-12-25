@@ -16,7 +16,13 @@ use std::time::Instant;
 /// a database must not gain powers if that ever changes.
 const FORBIDDEN: [&str; 5] = ["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"];
 
-fn open(path: &Path, control: Arc<Control>, limits: Limits) -> Result<Connection, DataError> {
+/// `describe` allows asking for the columns and links of tables. Queries do without.
+fn open(
+    path: &Path,
+    control: Arc<Control>,
+    limits: Limits,
+    describe: bool,
+) -> Result<Connection, DataError> {
     // No SQLITE_OPEN_URI: a path is only ever a path.
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let mut db = Connection::open_with_flags(path, flags)
@@ -32,12 +38,17 @@ fn open(path: &Path, control: Arc<Control>, limits: Limits) -> Result<Connection
             10_000,
             Some(move || control.check().is_err() || Instant::now() >= deadline),
         )?;
-        db.authorizer(Some(|context: rusqlite::hooks::AuthContext| match context.action {
+        db.authorizer(Some(move |context: rusqlite::hooks::AuthContext| match context.action {
             AuthAction::Select | AuthAction::Read { .. } | AuthAction::Recursive => {
                 Authorization::Allow
             }
             AuthAction::Function { function_name }
                 if !FORBIDDEN.iter().any(|f| f.eq_ignore_ascii_case(function_name)) =>
+            {
+                Authorization::Allow
+            }
+            AuthAction::Pragma { pragma_name: "table_xinfo" | "foreign_key_list", .. }
+                if describe =>
             {
                 Authorization::Allow
             }
@@ -50,7 +61,7 @@ fn open(path: &Path, control: Arc<Control>, limits: Limits) -> Result<Connection
 
 /// Checks that a file is a readable database.
 pub fn test(path: &Path) -> Result<(), DataError> {
-    let db = open(path, Arc::default(), Limits::default())?;
+    let db = open(path, Arc::default(), Limits::default(), false)?;
     db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
         .map_err(|_| DataError::Connection("the file is not a SQLite database".into()))
 }
@@ -63,8 +74,24 @@ pub fn query(
     limits: Limits,
     control: Arc<Control>,
 ) -> Result<DataTable, DataError> {
+    run(path, sql, params, limits, control, false)
+}
+
+/// Like [`query`], for questions about the tables that Niral itself asks.
+pub(crate) fn describe(path: &Path, sql: &str, params: &Params) -> Result<DataTable, DataError> {
+    run(path, sql, params, crate::browse::LIMITS, Arc::default(), true)
+}
+
+fn run(
+    path: &Path,
+    sql: &str,
+    params: &Params,
+    limits: Limits,
+    control: Arc<Control>,
+    describe: bool,
+) -> Result<DataTable, DataError> {
     let bound = bind(sql, params, Dialect::Sqlite)?;
-    let db = open(path, control.clone(), limits)?;
+    let db = open(path, control.clone(), limits, describe)?;
     let fail = |e: rusqlite::Error| match &e {
         _ if control.check() == Err(reporter_engine::Stop::Cancelled) => DataError::Cancelled,
         rusqlite::Error::SqliteFailure(f, _) if f.code == ErrorCode::OperationInterrupted => {
@@ -103,7 +130,7 @@ pub fn query(
 }
 
 /// SQLite does not enforce column types, so this is only a hint.
-fn declared(name: &str) -> Option<DataType> {
+pub(crate) fn declared(name: &str) -> Option<DataType> {
     let name = name.to_ascii_uppercase();
     let base = name.split('(').next().unwrap_or("").trim();
     Some(match base {
