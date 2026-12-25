@@ -232,6 +232,9 @@ async fn folder(admin: &Client, name: &str, grants: &[(&Client, &str)]) -> Strin
 #[tokio::test]
 async fn sessions() {
     let server = Server::new("sessions").await;
+    let reply = server.stranger().get("/health").await;
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-cache");
+    assert!(reply.headers.contains_key(header::CONTENT_SECURITY_POLICY));
     let mut anna = server.user("Anna", Role::Viewer, false).await;
     let me = anna.get("/me").await.ok();
     assert_eq!((&me["username"], &me["role"]), (&json!("Anna"), &json!("viewer")));
