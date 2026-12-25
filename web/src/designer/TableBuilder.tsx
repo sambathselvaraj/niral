@@ -50,12 +50,14 @@ export function TableBuilder({ value, onChange, connections, parameters }: Props
   const known = new Map(used.flatMap(([key], i) => (details[i]?.data ? [[key, details[i].data]] : [])));
   const failed = details.find((d) => d.error)?.error;
   const started = value.tables.length > 0;
+  const hidden = connection !== "" && !connections?.some((c) => c.id === connection);
   return (
     <>
       <Field label="Connection">
         {(ids) => (
           <select {...ids} value={connection} onChange={(e) => onChange({ ...value, connection: e.target.value })}>
             <option value="">Choose…</option>
+            {connections && hidden && <option value={connection}>One that is not open to you</option>}
             {connections?.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -64,10 +66,15 @@ export function TableBuilder({ value, onChange, connections, parameters }: Props
           </select>
         )}
       </Field>
-      {connections?.length === 0 && (
+      {connections && hidden && (
+        <p>
+          You can change the rest of the report, but not this query. An administrator can open the connection to you.
+        </p>
+      )}
+      {connections?.length === 0 && !hidden && (
         <p>No connection is open to you yet. An administrator can change that under Connections.</p>
       )}
-      <ErrorNote error={list.error ?? failed} />
+      <ErrorNote error={hidden ? null : (list.error ?? failed)} />
       {(connection || started) && (
         <Tables value={value} onChange={onChange} list={list.data} loading={list.isLoading} known={known} />
       )}
@@ -371,7 +378,15 @@ function Columns({ value, onChange, known, loading }: PartProps & { loading: boo
         const gone = details ? picked.filter((c) => !details.columns.some((d) => d.name === c.column)) : [];
         const toggle = (names: string[], on: boolean) => onChange(t.pickColumns(value, table.id, names, on));
         const all = usable.length > 0 && usable.every((name) => picked.some((c) => c.column === name));
-        if (!details) return null;
+        if (!details) {
+          return (
+            picked.length > 0 && (
+              <p key={table.id}>
+                {title}: {picked.map((c) => c.column).join(", ")}
+              </p>
+            )
+          );
+        }
         return (
           <fieldset key={table.id}>
             <legend>{title}</legend>

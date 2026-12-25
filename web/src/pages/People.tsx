@@ -116,7 +116,12 @@ function PersonDialog({ user, onClose }: { user: User | null; onClose: () => voi
         {(ids) => <Select {...ids} value={role} options={ROLES} onChange={setRole} disabled={user?.id === me.id} />}
       </Field>
       {role === "designer" && (
-        <Checkbox label="Can write database queries and scripts" checked={code} onChange={setCode} />
+        <Checkbox
+          label="Can write database queries and scripts"
+          detail="Without this, they can still choose tables from the connections they were given."
+          checked={code}
+          onChange={setCode}
+        />
       )}
       <TextField
         label={user?.has_password ? "New password" : "Password"}
