@@ -12,6 +12,7 @@ mod load;
 pub mod mail;
 pub mod runs;
 pub mod schedules;
+pub mod sso;
 pub mod timing;
 
 pub use error::{ApiError, ApiResult};
@@ -41,11 +42,14 @@ pub struct App {
     active: runs::Active,
     /// How many emails with their files may be under way at once.
     mailing: Semaphore,
+    sso: Option<sso::Provider>,
 }
 
 impl App {
     /// Connects, updates the database schema and prepares the data folder.
     pub async fn new(config: Config) -> Result<Arc<Self>, String> {
+        let provider = |settings| sso::Provider::new(settings, &config.public_url);
+        let sso = config.sso.clone().map(provider).transpose()?;
         let db = PgPoolOptions::new()
             .max_connections(10)
             .connect(&config.database_url)
@@ -71,6 +75,7 @@ impl App {
             failures: auth::Failures::default(),
             active: runs::Active::default(),
             mailing: Semaphore::new(4),
+            sso,
             config,
         }))
     }
@@ -127,6 +132,10 @@ pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/session", post(auth::sign_in).delete(auth::sign_out))
+        .route("/sso", get(sso::info))
+        .route("/sso/start", get(sso::start))
+        .route("/sso/link", post(sso::link))
+        .route("/sso/callback", get(sso::callback))
         .route("/me", get(auth::me))
         .route("/me/password", put(auth::change_password))
         .route("/fonts", get(font_families))
@@ -214,6 +223,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     reporter_engine::model::Report::export_all(&config)?;
     reporter_engine::Problem::export_all(&config)?;
     auth::User::export_all(&config)?;
+    sso::SsoResult::export_all(&config)?;
     connections::Listed::export_all(&config)?;
     content::Folder::export_all(&config)?;
     content::Grant::export_all(&config)?;

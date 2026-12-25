@@ -17,10 +17,14 @@ chacha20poly1305 = "0.11.0"
 chrono.workspace = true
 chrono-tz.workspace = true
 getrandom = "0.4.4"
+openidconnect = { version = "4.1", default-features = false }
 reporter-data.workspace = true
 reporter-engine.workspace = true
 reporter-rdl.workspace = true
+# Without a crypto library of its own. `sso.rs` names one that the SQL Server driver already brings.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rpassword = "8.0.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
@@ -31,6 +35,7 @@ tokio = { workspace = true, features = ["fs", "net", "signal"] }
 tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+webpki-roots = "1"
 uuid = { version = "1.30.0", features = ["serde", "v4"] }
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls-tls"] }
 
@@ -38,6 +43,8 @@ lettre = { version = "0.11.26", default-features = false, features = ["smtp-tran
 workspace = true
 
 [dev-dependencies]
+# The version `openidconnect` uses, for a key made by the tests.
+rsa = "0.9"
 rusqlite = { version = "0.43", features = ["bundled"] }
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }

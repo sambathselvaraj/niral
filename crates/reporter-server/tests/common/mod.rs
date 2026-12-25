@@ -64,6 +64,7 @@ impl Server {
             keep_output: Duration::from_secs(3600),
             max_rows: 100_000,
             mail: None,
+            sso: None,
         };
         change(&mut config);
         let app = App::new(config).await.unwrap();

@@ -1,4 +1,4 @@
-use crate::mail;
+use crate::{mail, sso};
 use base64::Engine;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,6 +25,8 @@ pub struct Config {
     pub max_rows: usize,
     /// Nothing means that this server cannot send email.
     pub mail: Option<mail::Settings>,
+    /// Nothing means that people sign in with a password only.
+    pub sso: Option<sso::Settings>,
 }
 
 impl Config {
@@ -59,6 +61,7 @@ impl Config {
             keep_output: Duration::from_secs(read("REPORTER_KEEP_OUTPUT_HOURS", 24)?.max(1) * 3600),
             max_rows: read("REPORTER_MAX_ROWS", 100_000)?.max(1) as usize,
             mail: mail::Settings::from_env(get)?,
+            sso: sso::Settings::from_env(get)?,
         })
     }
 

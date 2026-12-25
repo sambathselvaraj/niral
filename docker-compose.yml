@@ -23,6 +23,12 @@ services:
       REPORTER_MAIL_FROM: ${REPORTER_MAIL_FROM:-}
       REPORTER_MAIL_DOMAINS: ${REPORTER_MAIL_DOMAINS:-}
       REPORTER_MAIL_MAX_MB: ${REPORTER_MAIL_MAX_MB:-15}
+      # Single sign-on needs an identity provider. Without an issuer the feature stays off.
+      REPORTER_OIDC_ISSUER: ${REPORTER_OIDC_ISSUER:-}
+      REPORTER_OIDC_CLIENT_ID: ${REPORTER_OIDC_CLIENT_ID:-}
+      REPORTER_OIDC_CLIENT_SECRET: ${REPORTER_OIDC_CLIENT_SECRET:-}
+      REPORTER_OIDC_NAME: ${REPORTER_OIDC_NAME:-}
+      REPORTER_OIDC_GOOGLE_DOMAINS: ${REPORTER_OIDC_GOOGLE_DOMAINS:-}
     ports:
       # Only this computer can connect. Put a proxy with HTTPS in front to let others in.
       - "127.0.0.1:${REPORTER_PORT:-8080}:8080"

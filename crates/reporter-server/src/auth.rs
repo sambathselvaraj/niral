@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::header::{COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -39,16 +39,19 @@ pub struct User {
     pub role: Role,
     pub can_write_code: bool,
     pub disabled: bool,
+    pub has_password: bool,
+    /// Can sign in through the identity provider.
+    pub linked: bool,
 }
+
+const USER_COLUMNS: &str = "id, username, display_name, role, can_write_code, disabled,
+    password_hash IS NOT NULL AS has_password, oidc_subject IS NOT NULL AS linked";
 
 /// For work done while nobody is signed in. Check `disabled` before acting for them.
 pub async fn find_user(app: &App, id: Uuid) -> ApiResult<User> {
-    let sql = "SELECT id, username, display_name, role, can_write_code, disabled
-               FROM users WHERE id = $1";
-    Ok(sqlx::query_as(sql).bind(id).fetch_one(&app.db).await?)
+    let sql = format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(&app.db).await?)
 }
-
-const USER_COLUMNS: &str = "id, username, display_name, role, can_write_code, disabled";
 
 impl User {
     pub fn is_admin(&self) -> bool {
@@ -74,24 +77,29 @@ impl FromRequestParts<Arc<App>> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> ApiResult<Self> {
-        let token = cookie(&parts.headers).ok_or(ApiError::SignedOut)?;
-        // Being active keeps a session alive.
-        let sql = "WITH s AS (
-                UPDATE sessions SET expires_at = now() + make_interval(hours => $2)
-                WHERE token_hash = $1 AND expires_at > now() RETURNING user_id
-            )
-            SELECT u.id, username, display_name, role, can_write_code, disabled
-            FROM users u JOIN s ON s.user_id = u.id WHERE NOT disabled";
-        sqlx::query_as(sql)
-            .bind(crypto::hash_token(token))
-            .bind(SESSION_HOURS)
-            .fetch_optional(&app.db)
-            .await?
-            .ok_or(ApiError::SignedOut)
+        signed_in(app, &parts.headers).await
     }
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+pub async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<User> {
+    let token = cookie(headers, COOKIE_NAME).ok_or(ApiError::SignedOut)?;
+    // Being active keeps a session alive, up to its end if it has one.
+    let sql = format!(
+        "WITH s AS (
+            UPDATE sessions SET expires_at = LEAST(now() + make_interval(hours => $2), ends_at)
+            WHERE token_hash = $1 AND expires_at > now() RETURNING user_id
+        )
+        SELECT {USER_COLUMNS} FROM users JOIN s ON s.user_id = users.id WHERE NOT disabled"
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(crypto::hash_token(token))
+        .bind(SESSION_HOURS)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(ApiError::SignedOut)
+}
+
+pub fn cookie<'h>(headers: &'h HeaderMap, wanted: &str) -> Option<&'h str> {
     headers
         .get_all(COOKIE)
         .iter()
@@ -99,20 +107,36 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .flat_map(|v| v.split(';'))
         .find_map(|pair| {
             let (name, value) = pair.trim().split_once('=')?;
-            (name == COOKIE_NAME).then_some(value)
+            (name == wanted).then_some(value)
         })
 }
 
-fn set_cookie(
-    app: &App,
-    value: &str,
-    seconds: i32,
-) -> AppendHeaders<[(axum::http::HeaderName, String); 1]> {
+fn session_cookie(app: &App, value: &str, seconds: i32) -> (HeaderName, String) {
     let secure = if app.config.secure_cookies() { "; Secure" } else { "" };
-    AppendHeaders([(
-        SET_COOKIE,
-        format!("{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"),
-    )])
+    let rules = format!("Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}");
+    (SET_COOKIE, format!("{COOKIE_NAME}={value}; {rules}"))
+}
+
+/// Signs someone in, and returns the cookie for their browser. With `by_provider`, being
+/// active does not make the session longer: the provider must confirm them again.
+pub async fn start_session(
+    app: &App,
+    user: Uuid,
+    by_provider: bool,
+) -> ApiResult<(HeaderName, String)> {
+    let (token, token_hash) = crypto::new_token().map_err(ApiError::Internal)?;
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, ends_at)
+         VALUES ($1, $2, now() + make_interval(hours => $3),
+                 CASE WHEN $4 THEN now() + make_interval(hours => $3) END)",
+    )
+    .bind(token_hash)
+    .bind(user)
+    .bind(SESSION_HOURS)
+    .bind(by_provider)
+    .execute(&app.db)
+    .await?;
+    Ok(session_cookie(app, &token, SESSION_HOURS * 3600))
 }
 
 /// Refuses changes requested by pages on other sites. Browsers always send `Origin` with
@@ -191,37 +215,28 @@ pub async fn sign_in(State(app): State<Arc<App>>, Json(form): Json<SignIn>) -> A
     let key = form.username.trim().to_lowercase();
     app.failures.check(&key)?;
     let sql = "SELECT id, password_hash FROM users WHERE lower(username) = $1 AND NOT disabled";
-    let found: Option<(Uuid, String)> =
+    let found: Option<(Uuid, Option<String>)> =
         sqlx::query_as(sql).bind(&key).fetch_optional(&app.db).await?;
     let (id, hash) = found.unzip();
-    let matches = verify(&app, form.password, hash).await?;
+    let matches = verify(&app, form.password, hash.flatten()).await?;
     let (Some(id), true) = (id, matches) else {
         app.failures.add(&key);
         return Err(wrong());
     };
     app.failures.clear(&key);
-
-    let (token, token_hash) = crypto::new_token().map_err(ApiError::Internal)?;
-    sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, expires_at)
-         VALUES ($1, $2, now() + make_interval(hours => $3))",
-    )
-    .bind(token_hash)
-    .bind(id)
-    .bind(SESSION_HOURS)
-    .execute(&app.db)
-    .await?;
-    Ok((StatusCode::NO_CONTENT, set_cookie(&app, &token, SESSION_HOURS * 3600)).into_response())
+    let session = start_session(&app, id, false).await?;
+    Ok((StatusCode::NO_CONTENT, AppendHeaders([session])).into_response())
 }
 
 pub async fn sign_out(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Response> {
-    if let Some(token) = cookie(&headers) {
+    if let Some(token) = cookie(&headers, COOKIE_NAME) {
         sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
             .bind(crypto::hash_token(token))
             .execute(&app.db)
             .await?;
     }
-    Ok((StatusCode::NO_CONTENT, set_cookie(&app, "", 0)).into_response())
+    let gone = session_cookie(&app, "", 0);
+    Ok((StatusCode::NO_CONTENT, AppendHeaders([gone])).into_response())
 }
 
 pub async fn me(user: User) -> Json<User> {
@@ -240,21 +255,31 @@ pub async fn change_password(
     headers: HeaderMap,
     Json(form): Json<ChangePassword>,
 ) -> ApiResult<StatusCode> {
+    need_password(&app, &user, form.current).await?;
+    let hash = hash(&app, form.new).await?;
+    let keep = cookie(&headers, COOKIE_NAME).map(crypto::hash_token);
+    set_password(&app, user.id, &hash, keep).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Asks someone who is signed in for their password again.
+pub async fn need_password(app: &App, user: &User, password: String) -> ApiResult<()> {
+    if !user.has_password {
+        return Err(ApiError::Invalid("this account has no password".into()));
+    }
     let key = user.username.to_lowercase();
     app.failures.check(&key)?;
-    let current: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
-        .bind(user.id)
-        .fetch_one(&app.db)
-        .await?;
-    if form.current.len() > 1000 || !verify(&app, form.current, Some(current)).await? {
+    let current: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_one(&app.db)
+            .await?;
+    if password.len() > 1000 || !verify(app, password, current).await? {
         app.failures.add(&key);
         return Err(ApiError::Invalid("the current password is wrong".into()));
     }
     app.failures.clear(&key);
-    let hash = hash(&app, form.new).await?;
-    let keep = cookie(&headers).map(crypto::hash_token);
-    set_password(&app, user.id, &hash, keep).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// Also signs the user out everywhere, except for the session in `keep`.
@@ -323,6 +348,9 @@ pub struct UserUpdate {
     disabled: bool,
     /// Sets a new password when present.
     password: Option<String>,
+    /// Ends signing in through the identity provider.
+    #[serde(default)]
+    unlink: bool,
 }
 
 pub async fn update_user(
@@ -339,6 +367,11 @@ pub async fn update_user(
         Some(password) => Some(hash(&app, password).await?),
         None => None,
     };
+    if update.unlink && hash.is_none() && !find_user(&app, id).await?.has_password {
+        return Err(ApiError::Invalid(
+            "set a password too, or this person could no longer sign in".into(),
+        ));
+    }
     let sql = "UPDATE users SET display_name = $2, role = $3, can_write_code = $4, disabled = $5
                WHERE id = $1 RETURNING id";
     let _: Uuid = sqlx::query_scalar(sql)
@@ -354,6 +387,15 @@ pub async fn update_user(
     }
     if let Some(hash) = hash {
         set_password(&app, id, &hash, None).await?;
+    }
+    if update.unlink {
+        let sql = "UPDATE users SET oidc_issuer = NULL, oidc_subject = NULL WHERE id = $1";
+        sqlx::query(sql).bind(id).execute(&app.db).await?;
+        // Sessions with an end came from the provider.
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND ends_at IS NOT NULL")
+            .bind(id)
+            .execute(&app.db)
+            .await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
