@@ -88,6 +88,34 @@ fn a_chart_in_a_group_covers_that_group() {
 }
 
 #[test]
+fn shares_of_a_named_group_are_right() {
+    // The group around the chart has the name the engine might use for a category.
+    let mut items = per_group(chart(
+        json!({"values": [{"value": "sum(fields.n) / sum(fields.n, \"Category\")"}]}),
+    ));
+    items[0]["row_groups"][0]["group"]["name"] = "Category".into();
+    let out = layout(&report(items), &rows(&[("a", 1), ("b", 3), ("b", 200)]));
+    let texts = out.texts();
+    assert!(texts[0].contains(&"0.25".into()) && texts[0].contains(&"0.75".into()), "{texts:?}");
+
+    // The dataset's name means the same in a chart as in a text box beside it.
+    let share = json!({"values": [{"value": "sum(fields.n) / sum(fields.n, \"D\")"}]});
+    let out = layout(&report(per_group(chart(share))), &rows(&[("a", 100), ("b", 300)]));
+    let texts = out.texts();
+    assert!(texts[0].contains(&"0.25".into()), "{texts:?}");
+    assert!(texts[1].contains(&"0.75".into()), "{texts:?}");
+}
+
+#[test]
+fn other_is_chosen_by_share_too() {
+    let data: Vec<_> =
+        ["a", "b", "c", "d", "e", "f", "g"].into_iter().zip([1, 9, 9, 9, 9, 9, 9]).collect();
+    let share = json!([{"value": "sum(fields.n) / sum(fields.n, \"D\")"}]);
+    let out = draw(json!({"form": "pie", "values": share, "show_values": false}), &data);
+    assert!(!has(&out, "a") && has(&out, "g"), "the smallest has to go: {:?}", out.texts());
+}
+
+#[test]
 fn a_series_keeps_its_colour_in_every_group() {
     let split = json!({"category": "1", "series": "fields.k"});
     let data = rows(&[("a", 1), ("b", 2), ("b", 200)]);

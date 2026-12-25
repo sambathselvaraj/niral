@@ -228,8 +228,10 @@ impl Renderer<'_> {
         if rows.is_empty() {
             return Ok(empty);
         }
-        let context =
-            context.within(RowScope::new(Some(&c.dataset), table.clone(), rows.clone(), false));
+        // Inside a table, the dataset's name already means the rows of the whole table. The
+        // scopes below have no name at all, so that they cannot hide one of the report's own.
+        let own = Arc::ptr_eq(around, &whole).then_some(c.dataset.as_str());
+        let context = context.within(RowScope::new(own, table.clone(), rows.clone(), false));
 
         let pie = c.form == ChartForm::Pie;
         let mut parts = if pie {
@@ -249,9 +251,8 @@ impl Renderer<'_> {
         let mut values = vec![Vec::with_capacity(parts.len()); slots];
         for part in &parts {
             self.control.check()?;
-            let scope = |rows: Rows| {
-                context.within(RowScope::new(Some("Category"), table.clone(), rows, false))
-            };
+            let scope =
+                |rows: Rows| context.within(RowScope::new(None, table.clone(), rows, false));
             if !pie {
                 let inner = scope(part.clone());
                 let value = self.key(&c.category, name, &inner)?;
@@ -321,8 +322,9 @@ impl Renderer<'_> {
             Context { data: context.data.clone(), scopes: Vec::new(), row: None, page: None };
         let rows = self.filtered(&c.filter, name, &root, whole)?;
         let table = whole.table().clone();
-        let scope = |rows: Rows| RowScope::new(Some(&c.dataset), table.clone(), rows, false);
-        let root = root.within(scope(rows.clone()));
+        let scope = |rows: Rows| RowScope::new(None, table.clone(), rows, false);
+        let all = RowScope::new(Some(&c.dataset), table.clone(), rows.clone(), false);
+        let root = root.within(all);
         let parts = self.partition(group, name, &rows, &root, &table)?;
 
         // Colours go to the largest, in the order the parts are shown.

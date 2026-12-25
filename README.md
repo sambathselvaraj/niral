@@ -139,7 +139,8 @@ A chart has one mark for each *category* and prints a *value* for it, usually a 
 - Inside a table, a chart covers the rows of the group it is in. Drop it into an empty cell.
 - Seven series or six slices get a color. The smallest of the rest are combined into *Other*, worked out
   from their rows, so averages stay right.
-- The same value has the same color in every chart of that field, and in every group.
+- In a chart repeated for each group, a value keeps its color. So it does in other charts of the same
+  field, as long as they show the same values and there are enough colors for all of them.
 - Months without data leave a gap in a line instead of dropping to zero.
 - Long names fit best next to horizontal bars. The run shows a warning when names or values were left out.
 
