@@ -23,6 +23,7 @@ export type { Legend } from "./generated/Legend";
 export type { Member } from "./generated/Member";
 export type { Opened } from "./generated/Opened";
 export type { Options } from "./generated/Options";
+export type { OutputFormat } from "./generated/OutputFormat";
 export type { PageBreak } from "./generated/PageBreak";
 export type { Parameter } from "./generated/Parameter";
 export type { PostgresSettings } from "./generated/PostgresSettings";

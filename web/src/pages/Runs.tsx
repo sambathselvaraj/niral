@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, errorText, problemText, sentence } from "../api";
+import { FORMATS } from "../run/Export";
 import { isActive } from "../run/useRun";
 import { shortDate } from "../session";
 import type { Run } from "../types";
@@ -61,11 +62,11 @@ export function Runs() {
                   <>
                     {r.status === "done" && (
                       <Button
-                        href={`/api/runs/${r.id}/pdf`}
-                        download={`${r.name}.pdf`}
-                        label={`Download PDF of ${r.name}`}
+                        href={`/api/runs/${r.id}/file`}
+                        download={`${r.name}.${r.format}`}
+                        label={`Download ${FORMATS[r.format]} of ${r.name}`}
                       >
-                        Download PDF
+                        {`Download ${FORMATS[r.format]}`}
                       </Button>
                     )}
                     {isActive(r) && <Button onClick={() => void stop(r.id)}>Stop</Button>}

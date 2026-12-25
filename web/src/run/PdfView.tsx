@@ -11,8 +11,16 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 /** PDF points to CSS pixels at 100%. */
 const CSS_PER_POINT = 96 / 72;
 
+interface PdfViewProps {
+  runId: string;
+  name: string;
+  children?: ReactNode;
+  /** Buttons for other kinds of files. */
+  exports?: ReactNode;
+}
+
 /** Shows the pages of a finished run. */
-export function PdfView({ runId, name, children }: { runId: string; name: string; children?: ReactNode }) {
+export function PdfView({ runId, name, children, exports }: PdfViewProps) {
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const [size, setSize] = useState({ width: 595, height: 842 });
   const [error, setError] = useState<unknown>(null);
@@ -24,7 +32,7 @@ export function PdfView({ runId, name, children }: { runId: string; name: string
     const abort = new AbortController();
     let task: pdfjs.PDFDocumentLoadingTask | null = null;
     const load = async () => {
-      const data = await api.bytes(`/runs/${runId}/pdf`, abort.signal);
+      const data = await api.bytes(`/runs/${runId}/file`, abort.signal);
       task = pdfjs.getDocument({ data });
       const loaded = await task.promise;
       // Every page of a report has the same size.
@@ -62,9 +70,10 @@ export function PdfView({ runId, name, children }: { runId: string; name: string
         <IconButton label="Larger" onClick={() => step(1)} disabled={zoom === ZOOMS.at(-1)}>
           <ZoomIn size={18} aria-hidden />
         </IconButton>
-        <Button href={`/api/runs/${runId}/pdf`} download={`${name}.pdf`} icon={<Download size={16} aria-hidden />}>
-          Download PDF
+        <Button href={`/api/runs/${runId}/file`} download={`${name}.pdf`} icon={<Download size={16} aria-hidden />}>
+          PDF
         </Button>
+        {exports}
       </div>
       <ErrorNote error={error} />
       <div

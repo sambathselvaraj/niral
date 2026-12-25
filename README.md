@@ -144,6 +144,20 @@ A chart has one mark for each *category* and prints a *value* for it, usually a 
 - Months without data leave a gap in a line instead of dropping to zero.
 - Long names fit best next to horizontal bars. The run shows a warning when names or values were left out.
 
+## Excel and CSV
+
+People who run a report can also save its tables as Excel or CSV, from the bar above the pages.
+
+- The file holds what the tables on the pages show, with the same filters, groups and totals. Columns the
+  report leaves out are not in it. Text outside tables, pictures and charts are left out.
+- **Excel** gets one sheet per table, with real numbers and dates in the report's formats. Excel keeps about
+  15 digits, so a longer number is written as text and the run shows a warning.
+- **CSV** has plain values, such as `1234.5` and `2026-01-31`, and an empty line between tables. Text that a
+  spreadsheet would run as a formula starts with an apostrophe.
+- A number is written in full even where the page rounds it. A date shown only in part, such as *Feb 2026*,
+  is written as that text.
+- Names of row groups are repeated on every row, so the rows can be sorted and filtered.
+
 ## Settings
 
 | Variable | Default | Meaning |
@@ -152,13 +166,13 @@ A chart has one mark for each *category* and prints a *value* for it, usually a 
 | `REPORTER_SECRET_KEY` | required | encrypts stored connection passwords |
 | `REPORTER_PUBLIC_URL` | `http://localhost:8080` | the address people type |
 | `REPORTER_LISTEN` | `127.0.0.1:8080` | where the server listens |
-| `REPORTER_DATA_DIR` | `data` | uploaded files and finished PDFs |
+| `REPORTER_DATA_DIR` | `data` | uploaded files and finished reports |
 | `REPORTER_WEB_DIR` | | the built web app |
 | `REPORTER_SQLITE_DIRS` | | folders with SQLite files admins may connect, separated by `:` |
 | `REPORTER_FONTS_DIR` | | more `.ttf` and `.otf` fonts |
 | `REPORTER_WORKERS` | `2` | reports made at the same time |
 | `REPORTER_RUN_TIMEOUT_SECONDS` | `120` | longest time for one report |
-| `REPORTER_KEEP_OUTPUT_HOURS` | `24` | how long finished PDFs are kept |
+| `REPORTER_KEEP_OUTPUT_HOURS` | `24` | how long finished reports are kept |
 | `REPORTER_MAX_ROWS` | `100000` | most rows in one dataset |
 
 With Docker, Compose sets the first six, taking the secret key and public address from `.env`. To use more fonts or SQLite folders with Docker, add the variable
@@ -166,7 +180,7 @@ and a volume to the `app` service.
 
 ## Limits
 
-- No charts, scheduled or emailed reports, Excel export, `.rdl` import or single sign-on.
+- No scheduled or emailed reports, `.rdl` import or single sign-on.
 - A table cannot contain another table. Many invoices can be printed in one run by grouping one table
   by invoice with a page break, but not when each invoice needs two separate tables.
 - Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.
@@ -199,10 +213,10 @@ The tests need the `db` service, and create and drop databases named `reporter_t
 
 | Folder | Contents |
 | --- | --- |
-| `crates/reporter-engine` | report format, expressions, layout and PDF. No input or output |
+| `crates/reporter-engine` | report format, expressions, layout, PDF and spreadsheets. No input or output |
 | `crates/reporter-data` | reading PostgreSQL, SQLite, files and typed-in rows |
 | `crates/reporter-server` | API, accounts, permissions, versions and runs |
-| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf` |
+| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv` |
 | `web` | designer, viewer and admin screens |
 
 The web app uses [Astryx](https://github.com/meta/astryx) components. Its colors, fonts and corners are set in

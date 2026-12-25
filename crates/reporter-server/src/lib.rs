@@ -156,7 +156,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/runs", get(runs::list))
         .route("/runs/{id}", get(runs::status))
         .route("/runs/{id}/cancel", post(runs::cancel))
-        .route("/runs/{id}/pdf", get(runs::pdf))
+        .route("/runs/{id}/file", get(runs::file))
         .route("/{*rest}", delete(not_found).get(not_found).post(not_found).put(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check_origin));

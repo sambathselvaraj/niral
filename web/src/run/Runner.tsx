@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { problemText, sentence } from "../api";
-import type { Prompt } from "../types";
+import type { OutputFormat, Prompt } from "../types";
 import { Button, ErrorNote } from "../ui";
+import { Export } from "./Export";
 import { ParamForm, type Values } from "./ParamForm";
 import { PdfView } from "./PdfView";
 import { useRun } from "./useRun";
@@ -12,7 +13,7 @@ interface Props {
   /** Changes when the prompts have to be asked for again. */
   promptsKey: unknown[];
   loadPrompts: () => Promise<Prompt[]>;
-  begin: (values: Values) => Promise<string>;
+  begin: (values: Values, format: OutputFormat) => Promise<string>;
   initial?: Values | undefined;
   onValues?: (values: Values) => void;
 }
@@ -21,9 +22,12 @@ interface Props {
 export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues }: Props) {
   const prompts = useQuery({ queryKey: ["prompts", ...promptsKey], queryFn: loadPrompts, gcTime: 0 });
   const { run, busy, error, start, cancel } = useRun();
+  // An export has to match the pages on screen, whatever has been typed into the form since.
+  const [shown, setShown] = useState<Values>({});
   const go = (values: Values) => {
     onValues?.(values);
-    start(() => begin(values));
+    setShown(values);
+    start(() => begin(values, "pdf"));
   };
 
   // Without questions to answer there is nothing to wait for.
@@ -48,7 +52,12 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
       )}
       <section aria-label="Result" aria-busy={busy}>
         {run?.status === "done" ? (
-          <PdfView key={run.id} runId={run.id} name={name}>
+          <PdfView
+            key={run.id}
+            runId={run.id}
+            name={name}
+            exports={<Export name={name} begin={(format) => begin(shown, format)} />}
+          >
             {!asks && <Button onClick={() => go({})}>Run again</Button>}
           </PdfView>
         ) : (
@@ -81,9 +90,7 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
         )}
         {run?.status === "done" && run.warnings.length > 0 && (
           <details className="warnings" open>
-            <summary>
-              {run.warnings.length === 1 ? "1 warning" : `${run.warnings.length} warnings`}
-            </summary>
+            <summary>{run.warnings.length === 1 ? "1 warning" : `${run.warnings.length} warnings`}</summary>
             <ul>
               {run.warnings.map((w, i) => (
                 <li key={i}>

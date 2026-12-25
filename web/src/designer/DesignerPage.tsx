@@ -422,7 +422,7 @@ function Preview() {
         name={report.name}
         promptsKey={["draft", id, definition]}
         loadPrompts={() => api.post<Prompt[]>("/draft/prompts", body)}
-        begin={(params) => api.post<string>("/draft/runs", { ...body, params })}
+        begin={(params, format) => api.post<string>("/draft/runs", { ...body, params, format })}
         initial={values}
         onValues={(values) => useDesigner.setState({ values })}
       />

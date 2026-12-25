@@ -457,7 +457,7 @@ async fn permissions() {
         ("GET", "/runs".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("GET", format!("/runs/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("POST", format!("/runs/{none}/cancel"), json!(null), [401, 404, 404, 404, 404, 404]),
-        ("GET", format!("/runs/{none}/pdf"), json!(null), [401, 404, 404, 404, 404, 404]),
+        ("GET", format!("/runs/{none}/file"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("GET", "/nonsense".into(), json!(null), [404, 404, 404, 404, 404, 404]),
     ];
     let clients = [
@@ -666,7 +666,7 @@ async fn running_reports() {
     };
     let done = start(json!({"region": "N", "top": 5})).await;
     assert_eq!((&done["status"], &done["pages"]), (&json!("done"), &json!(1)), "{done}");
-    let path = format!("/runs/{}/pdf", text(&done["id"]));
+    let path = format!("/runs/{}/file", text(&done["id"]));
     let pdf = viewer.get(&path).await;
     assert!(pdf.bytes.starts_with(b"%PDF"));
     assert_eq!(pdf.headers[header::CONTENT_TYPE], "application/pdf");
@@ -711,6 +711,62 @@ async fn running_reports() {
     assert_eq!(viewer.get(&path).await.status, StatusCode::NOT_FOUND);
     runs::clean_up(&server.app).await.unwrap();
     assert_eq!(count(), 1);
+}
+
+#[tokio::test]
+async fn exporting_tables() {
+    let server = Server::new("exporting").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let shared = folder(&admin, "Shared", &[(&coder, "edit"), (&viewer, "view")]).await;
+    let source = json!({"name": "d", "source": {"type": "manual",
+        "columns": [{"name": "shown", "type": "text"}, {"name": "hidden", "type": "text"}],
+        "rows": [["=1+1", "salary"], ["b", "salary"]]}});
+    let mut table = report("Städte", json!([source]));
+    table["body"]["items"] = json!([{"type": "tablix", "name": "T", "x": 0, "y": 0,
+        "width": 20000, "height": 6000, "dataset": "d", "columns": [20000],
+        "row_groups": [{"group": {"name": "Row"}}],
+        "rows": [{"height": 6000, "cells": [{"content": {"type": "text", "text": "=fields.shown"}}]}]}]);
+    let new = json!({"folder_id": shared, "definition": table});
+    let id = text(&coder.post("/reports", new).await.ok());
+    coder.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+
+    let start = async |format: &str| {
+        let form = json!({"params": {}, "format": format});
+        let run = viewer.post(&format!("/reports/{id}/runs"), form).await.ok();
+        let done = viewer.wait(run).await;
+        assert_eq!((&done["status"], &done["format"]), (&json!("done"), &json!(format)), "{done}");
+        done
+    };
+    let (csv, xlsx) = (start("csv").await, start("xlsx").await);
+    let path = |run: &Value| format!("/runs/{}/file", text(&run["id"]));
+    let file = viewer.get(&path(&csv)).await;
+    assert_eq!(String::from_utf8(file.bytes).unwrap(), "\u{feff}'=1+1\r\nb\r\n");
+    assert_eq!(file.headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
+    let disposition = file.headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert_eq!(disposition, "attachment; filename*=UTF-8''St%C3%A4dte.csv");
+    let file = viewer.get(&path(&xlsx)).await;
+    assert!(file.bytes.starts_with(b"PK"));
+    assert_eq!(admin.get(&path(&csv)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(csv["pages"], json!(null));
+
+    let bad = json!({"format": "../../x"});
+    let reply = viewer.post(&format!("/reports/{id}/runs"), bad).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let nothing = json!({"definition": report("Empty", json!([])), "format": "xlsx"});
+    let run = coder.post("/draft/runs", nothing).await.ok();
+    let failed = coder.wait(run).await;
+    assert!(failed["error"].as_str().unwrap().contains("no table"), "{failed}");
+
+    // Old files go, whatever their kind.
+    let output = server.app.config.data_dir.join("output");
+    let files = || std::fs::read_dir(&output).unwrap().count();
+    assert_eq!(files(), 2);
+    let expire = "UPDATE runs SET expires_at = now() - interval '1 second'";
+    sqlx::query(expire).execute(&server.app.db).await.unwrap();
+    reporter_server::runs::clean_up(&server.app).await.unwrap();
+    assert_eq!(files(), 0);
 }
 
 #[tokio::test]

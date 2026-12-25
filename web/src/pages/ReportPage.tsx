@@ -33,7 +33,7 @@ export function ReportPage() {
         name={title}
         promptsKey={["report", id]}
         loadPrompts={() => api.get<Prompt[]>(`/reports/${id}/prompts`)}
-        begin={(params) => api.post<string>(`/reports/${id}/runs`, { params })}
+        begin={(params, format) => api.post<string>(`/reports/${id}/runs`, { params, format })}
       />
     </div>
   );

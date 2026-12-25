@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use reporter_engine::model::{DataType, Report};
-use reporter_engine::{Control, Input, Problem, Rendered};
+use reporter_engine::{Control, Input, OutputFormat, Problem, Warning};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::collections::HashMap;
@@ -52,8 +52,22 @@ impl Active {
     }
 }
 
-pub fn output_path(app: &App, run: Uuid) -> PathBuf {
-    app.config.data_dir.join("output").join(format!("{run}.pdf"))
+pub fn output_path(app: &App, run: Uuid, format: OutputFormat) -> PathBuf {
+    app.config.data_dir.join("output").join(format!("{run}.{}", format.name()))
+}
+
+/// What to run, and into what kind of file.
+struct Order {
+    report: Report,
+    params: Supplied,
+    format: OutputFormat,
+}
+
+struct Output {
+    bytes: Vec<u8>,
+    /// Spreadsheets have none.
+    pages: Option<i32>,
+    warnings: Vec<Warning>,
 }
 
 /// Records a run and starts it in the background.
@@ -61,30 +75,31 @@ async fn start(
     app: Arc<App>,
     user: &User,
     report_id: Option<Uuid>,
-    report: Report,
-    params: Supplied,
+    order: Order,
 ) -> ApiResult<Uuid> {
+    let format = order.format;
     if app.active.count(user.id) >= MAX_PER_USER {
         return Err(ApiError::TooMany("wait for your other reports to finish".into()));
     }
-    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at)
-        VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id";
+    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format)
+        VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5) RETURNING id";
     let id: Uuid = sqlx::query_scalar(sql)
         .bind(user.id)
         .bind(report_id)
-        .bind(&report.name)
+        .bind(&order.report.name)
         .bind(app.config.keep_output.as_secs_f64())
+        .bind(format.name())
         .fetch_one(&app.db)
         .await?;
     let cancelled = app.active.add(id, user.id);
     let user = user.display_name.clone();
     tokio::spawn(async move {
         // A task of its own, so that even a panic ends with the run marked as failed.
-        let work = tokio::spawn(work(app.clone(), id, Arc::new(report), params, user, cancelled));
+        let work = tokio::spawn(work(app.clone(), id, order, user, cancelled));
         let result = work
             .await
             .unwrap_or_else(|e| Err(ApiError::Internal(format!("run {id} stopped: {e}"))));
-        if let Err(e) = finish(&app, id, result).await {
+        if let Err(e) = finish(&app, id, format, result).await {
             tracing::error!("the result of run {id} was not recorded: {e}");
         }
         app.active.remove(id);
@@ -96,11 +111,12 @@ async fn start(
 async fn work(
     app: Arc<App>,
     id: Uuid,
-    report: Arc<Report>,
-    params: Supplied,
+    order: Order,
     user: String,
     cancelled: Arc<Notify>,
-) -> ApiResult<Option<Rendered>> {
+) -> ApiResult<Option<Output>> {
+    let Order { report, params, format } = order;
+    let report = Arc::new(report);
     let permit = tokio::select! {
         () = cancelled.notified() => return Ok(None),
         permit = app.workers.clone().acquire_owned() => {
@@ -119,38 +135,60 @@ async fn work(
             control.cancel();
             Ok(None)
         }
-        result = tokio::time::timeout(timeout, render(loader, params)) => {
+        result = tokio::time::timeout(timeout, produce(loader, params, format)) => {
             // Blocking work notices the same deadline by itself.
             result.map_err(|_| ApiError::Invalid("the report took too long".into()))?.map(Some)
         }
     }
 }
 
-async fn render(loader: Loader, params: Supplied) -> ApiResult<Rendered> {
+async fn produce(loader: Loader, params: Supplied, format: OutputFormat) -> ApiResult<Output> {
     let params = loader.resolve(params).await?;
     let data = loader.load_all(&params).await?;
     let assets = loader.images().await?;
     let (app, report) = (loader.app.clone(), loader.report.clone());
     let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
-    let rendered = loader
+    let output = loader
         .blocking(move || {
             let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
-            reporter_engine::render(&report, input)
+            let as_csv = match format {
+                OutputFormat::Pdf => {
+                    return reporter_engine::render(&report, input).map(|r| Output {
+                        bytes: r.pdf,
+                        pages: Some(r.pages as i32),
+                        warnings: r.warnings,
+                    });
+                }
+                OutputFormat::Xlsx => false,
+                OutputFormat::Csv => true,
+            };
+            reporter_engine::export(&report, input, as_csv).map(|e| Output {
+                bytes: e.bytes,
+                pages: None,
+                warnings: e.warnings,
+            })
         })
         .await??;
-    Ok(rendered)
+    Ok(output)
 }
 
-async fn finish(app: &App, id: Uuid, result: ApiResult<Option<Rendered>>) -> ApiResult<()> {
+async fn finish(
+    app: &App,
+    id: Uuid,
+    format: OutputFormat,
+    result: ApiResult<Option<Output>>,
+) -> ApiResult<()> {
     let result = match result {
-        Ok(Some(rendered)) => match tokio::fs::write(output_path(app, id), &rendered.pdf).await {
-            Ok(()) => Ok(Some(rendered)),
-            Err(e) => Err(e.into()),
-        },
+        Ok(Some(output)) => {
+            match tokio::fs::write(output_path(app, id, format), &output.bytes).await {
+                Ok(()) => Ok(Some(output)),
+                Err(e) => Err(e.into()),
+            }
+        }
         other => other,
     };
     let (status, error, problems, warnings, pages) = match result {
-        Ok(Some(r)) => ("done", None, Vec::new(), r.warnings, Some(r.pages as i32)),
+        Ok(Some(r)) => ("done", None, Vec::new(), r.warnings, r.pages),
         Ok(None) => ("cancelled", None, Vec::new(), Vec::new(), None),
         Err(ApiError::Problems(problems)) => {
             ("failed", Some("the report has problems".to_owned()), problems, Vec::new(), None)
@@ -180,6 +218,8 @@ async fn finish(app: &App, id: Uuid, result: ApiResult<Option<Rendered>>) -> Api
 pub struct RunForm {
     #[serde(default)]
     params: Supplied,
+    #[serde(default)]
+    format: OutputFormat,
 }
 
 async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
@@ -200,7 +240,8 @@ pub async fn run_report(
     Json(form): Json<RunForm>,
 ) -> ApiResult<Json<Uuid>> {
     let report = published(&app, &user, id).await?;
-    start(app, &user, Some(id), report, form.params).await.map(Json)
+    let order = Order { report, params: form.params, format: form.format };
+    start(app, &user, Some(id), order).await.map(Json)
 }
 
 /// Loads something small while the caller waits.
@@ -237,6 +278,8 @@ pub struct Draft {
     definition: Report,
     #[serde(default)]
     params: Supplied,
+    #[serde(default)]
+    format: OutputFormat,
 }
 
 /// A draft is held to the same rules as a save. Otherwise previewing would be a way to run
@@ -263,7 +306,8 @@ pub async fn preview(
     Json(draft): Json<Draft>,
 ) -> ApiResult<Json<Uuid>> {
     check_draft(&app, &user, &draft).await?;
-    start(app, &user, draft.report_id, draft.definition, draft.params).await.map(Json)
+    let order = Order { report: draft.definition, params: draft.params, format: draft.format };
+    start(app, &user, draft.report_id, order).await.map(Json)
 }
 
 pub async fn preview_prompts(
@@ -349,6 +393,8 @@ pub struct Run {
     id: Uuid,
     report_id: Option<Uuid>,
     name: String,
+    #[cfg_attr(feature = "types", ts(as = "OutputFormat"))]
+    format: String,
     status: String,
     error: Option<String>,
     #[cfg_attr(feature = "types", ts(as = "Vec<Problem>"))]
@@ -390,7 +436,8 @@ pub async fn cancel(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn pdf(
+/// The file a run made. A PDF may be shown by the browser; the others are always saved.
+pub async fn file(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
@@ -399,8 +446,11 @@ pub async fn pdf(
     if run.status != "done" {
         return Err(ApiError::Conflict("the report is not ready".into()));
     }
-    let bytes = tokio::fs::read(output_path(&app, id)).await?;
-    Ok(attachment(bytes, "application/pdf", &format!("{}.pdf", run.name), true))
+    let format = OutputFormat::from_name(&run.format)
+        .ok_or_else(|| ApiError::Internal(format!("run {id} has format {}", run.format)))?;
+    let bytes = tokio::fs::read(output_path(&app, id, format)).await?;
+    let name = format!("{}.{}", run.name, format.name());
+    Ok(attachment(bytes, format.content_type(), &name, format == OutputFormat::Pdf))
 }
 
 /// Deletes expired sessions and runs, and output files that no run refers to.
@@ -416,9 +466,8 @@ pub async fn clean_up(app: &App) -> ApiResult<()> {
         let path = entry.path();
         // Leave anything this app did not name itself.
         let id = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<Uuid>().ok());
-        let (Some(id), Some("pdf")) = (id, path.extension().and_then(|e| e.to_str())) else {
-            continue;
-        };
+        let format = path.extension().and_then(|e| e.to_str()).and_then(OutputFormat::from_name);
+        let (Some(id), Some(_)) = (id, format) else { continue };
         let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM runs WHERE id = $1)")
             .bind(id)
             .fetch_one(&app.db)
