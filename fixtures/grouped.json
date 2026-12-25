@@ -1,0 +1,410 @@
+{
+ "schema_version": 1,
+ "name": "Sales by region",
+ "datasets": [
+  {
+   "name": "Sales"
+  }
+ ],
+ "page_header": {
+  "height": 12000,
+  "items": [
+   {
+    "name": "Title",
+    "x": 0,
+    "y": 0,
+    "width": 120000,
+    "height": 8000,
+    "type": "text",
+    "text": "=globals.report_name",
+    "style": {
+     "size": 14,
+     "bold": true
+    }
+   },
+   {
+    "name": "RunAt",
+    "x": 120000,
+    "y": 0,
+    "width": 60000,
+    "height": 8000,
+    "type": "text",
+    "text": "=globals.run_at",
+    "style": {
+     "align": "right",
+     "size": 8
+    }
+   }
+  ]
+ },
+ "page_footer": {
+  "height": 8000,
+  "items": [
+   {
+    "name": "PageNo",
+    "x": 0,
+    "y": 2000,
+    "width": 180000,
+    "height": 5000,
+    "type": "text",
+    "text": "=`Page ${globals.page} of ${globals.total_pages}`",
+    "style": {
+     "align": "right",
+     "size": 8,
+     "color": "#666666"
+    }
+   }
+  ]
+ },
+ "body": {
+  "height": 50000,
+  "items": [
+   {
+    "name": "Sales",
+    "x": 0,
+    "y": 0,
+    "width": 180000,
+    "height": 30000,
+    "type": "tablix",
+    "dataset": "Sales",
+    "columns": [
+     24000,
+     56000,
+     20000,
+     24000,
+     28000,
+     28000
+    ],
+    "rows": [
+     {
+      "height": 6000,
+      "cells": [
+       {
+        "content": {
+         "type": "text",
+         "text": "Date",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "Product",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "Qty",
+         "style": {
+          "align": "right",
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "Price",
+         "style": {
+          "align": "right",
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "Amount",
+         "style": {
+          "align": "right",
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "Running",
+         "style": {
+          "align": "right",
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "height": 7000,
+      "cells": [
+       {
+        "col_span": 6,
+        "content": {
+         "type": "text",
+         "text": "=`${fields.region} (${count()} orders)`",
+         "style": {
+          "bold": true,
+          "background": "#dfe6ef",
+          "size": 10
+         }
+        }
+       },
+       {},
+       {},
+       {},
+       {},
+       {}
+      ]
+     },
+     {
+      "height": 5000,
+      "cells": [
+       {
+        "content": {
+         "type": "text",
+         "text": "=fields.sold"
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=fields.product"
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=fields.qty",
+         "style": {
+          "color": "=if fields.qty >= 40 { \"red\" } else { \"black\" }"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=fields.price",
+         "format": "N2"
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=fields.qty * fields.price",
+         "format": "N2"
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=running_sum(fields.qty * fields.price, \"Region\")",
+         "format": "N2"
+        }
+       }
+      ]
+     },
+     {
+      "height": 6000,
+      "cells": [
+       {
+        "col_span": 2,
+        "content": {
+         "type": "text",
+         "text": "=`Total ${fields.region}`",
+         "style": {
+          "bold": true,
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       },
+       {},
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "bold": true,
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty * fields.price)",
+         "format": "N2",
+         "style": {
+          "bold": true,
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty * fields.price) / sum(fields.qty * fields.price, \"Sales\")",
+         "format": "P1",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       }
+      ]
+     },
+     {
+      "height": 8000,
+      "cells": [
+       {
+        "col_span": 2,
+        "content": {
+         "type": "text",
+         "text": "Grand total",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {},
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty * fields.price)",
+         "format": "N2",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "",
+         "style": {
+          "bold": true,
+          "color": "#ffffff",
+          "background": "#1f3a5f"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "row_groups": [
+     {
+      "repeat": true
+     },
+     {
+      "group": {
+       "name": "Region",
+       "by": [
+        "fields.region"
+       ],
+       "sort": [
+        {
+         "by": "fields.region"
+        }
+       ]
+      },
+      "page_break": "none",
+      "children": [
+       {
+        "repeat": true
+       },
+       {
+        "group": {
+         "name": "Order",
+         "sort": [
+          {
+           "by": "fields.sold"
+          }
+         ]
+        }
+       },
+       {}
+      ]
+     },
+     {}
+    ]
+   }
+  ]
+ }
+}

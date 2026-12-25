@@ -1,0 +1,380 @@
+{
+ "Lines": {
+  "columns": [
+   {
+    "name": "number",
+    "type": "text"
+   },
+   {
+    "name": "issued",
+    "type": "date"
+   },
+   {
+    "name": "customer",
+    "type": "text"
+   },
+   {
+    "name": "address",
+    "type": "text"
+   },
+   {
+    "name": "tax_rate",
+    "type": "decimal"
+   },
+   {
+    "name": "description",
+    "type": "text"
+   },
+   {
+    "name": "qty",
+    "type": "integer"
+   },
+   {
+    "name": "price",
+    "type": "decimal"
+   }
+  ],
+  "rows": [
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    1,
+    "4.00"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    2,
+    "41.13"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    3,
+    "78.26"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    4,
+    "25.39"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Safety gloves",
+    5,
+    "62.52"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Cable tray",
+    6,
+    "9.65"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    7,
+    "46.78"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    1,
+    "83.91"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    2,
+    "30.04"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    3,
+    "67.17"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Safety gloves",
+    4,
+    "14.30"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Cable tray",
+    5,
+    "51.43"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    6,
+    "88.56"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    7,
+    "35.69"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    1,
+    "72.82"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    2,
+    "19.95"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Safety gloves",
+    3,
+    "56.08"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Cable tray",
+    4,
+    "93.21"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    5,
+    "40.34"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    6,
+    "77.47"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    7,
+    "24.60"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    1,
+    "61.73"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Safety gloves",
+    2,
+    "8.86"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Cable tray",
+    3,
+    "45.99"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    4,
+    "82.12"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    5,
+    "29.25"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    6,
+    "66.38"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    7,
+    "13.51"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Safety gloves",
+    1,
+    "50.64"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Cable tray",
+    2,
+    "87.77"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Steel bracket",
+    3,
+    "34.90"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Hex bolts, box of 100",
+    4,
+    "71.03"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Installation and on-site testing, including travel and the written acceptance report for each unit",
+    5,
+    "18.16"
+   ],
+   [
+    "INV-2026-0042",
+    "2026-03-05",
+    "Northwind Traders",
+    "12 Harbour Road, Bristol",
+    "19.5",
+    "Copper pipe, 2 m",
+    6,
+    "55.29"
+   ]
+  ]
+ }
+}

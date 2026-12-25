@@ -1,0 +1,380 @@
+//! Expressions and scripts, run by a locked-down Rhai engine.
+
+mod aggregate;
+mod context;
+mod functions;
+mod scan;
+
+pub use context::{Context, DataSets, RowScope};
+
+use crate::control::{Control, Stop};
+use crate::format::Locale;
+use crate::value::{Column, DataTable, Value};
+use chrono::{NaiveDate, NaiveDateTime};
+use context::RowRef;
+use rhai::{
+    AST, Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, OptimizationLevel, Position,
+    Scope,
+};
+use rust_decimal::Decimal;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+const MAX_OPERATIONS: u64 = 100_000_000;
+const MAX_STRING: usize = 1_000_000;
+const MAX_ARRAY: usize = 1_000_000;
+const MAX_MAP: usize = 10_000;
+
+/// The scope variable that carries the [`Context`]. The space keeps scripts from naming it.
+const CONTEXT: &str = " context";
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{message}{}", position_suffix(*line, *column))]
+pub struct ExprError {
+    pub message: String,
+    /// One-based, or 0 when unknown.
+    pub line: usize,
+    pub column: usize,
+}
+
+fn position_suffix(line: usize, column: usize) -> String {
+    if line == 0 { String::new() } else { format!(" (line {line}, column {column})") }
+}
+
+impl ExprError {
+    pub fn new(message: impl Into<String>) -> Self {
+        ExprError { message: message.into(), line: 0, column: 0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EvalError {
+    /// The whole render must end.
+    #[error(transparent)]
+    Stop(#[from] Stop),
+    /// Only this expression failed.
+    #[error(transparent)]
+    Expr(#[from] ExprError),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamValue {
+    One(Value),
+    Many(Vec<Value>),
+}
+
+/// Facts about this run that expressions can read.
+#[derive(Clone)]
+pub struct RunInfo {
+    pub report_name: String,
+    pub user: String,
+    /// Wall-clock time in the report's time zone.
+    pub run_at: NaiveDateTime,
+    pub params: BTreeMap<String, ParamValue>,
+}
+
+#[derive(Debug)]
+pub struct Expr {
+    ast: AST,
+    unit: u32,
+    scanned: scan::Scanned,
+}
+
+pub struct Scripts {
+    /// Expressions: has the aggregate syntax.
+    expressions: Engine,
+    /// Report functions and transforms: `count` and friends are ordinary names here.
+    plain: Engine,
+    functions: AST,
+    info: Arc<RunInfo>,
+    control: Arc<Control>,
+    next_unit: u32,
+}
+
+#[derive(Clone)]
+struct Params(Arc<RunInfo>);
+
+#[derive(Clone)]
+struct Globals {
+    info: Arc<RunInfo>,
+    page: Option<(u32, u32)>,
+}
+
+impl Scripts {
+    pub fn new(
+        script: &str,
+        info: RunInfo,
+        locale: Locale,
+        control: Arc<Control>,
+    ) -> Result<Self, ExprError> {
+        let info = Arc::new(info);
+        let plain = engine(&info, &locale, &control);
+        let mut expressions = engine(&info, &locale, &control);
+        aggregate::register(&mut expressions);
+        let functions =
+            plain.compile(script).map_err(|e| parse_error(&e, None))?.clone_functions_only();
+        Ok(Scripts { expressions, plain, functions, info, control, next_unit: 0 })
+    }
+
+    /// Compiles an expression, without its leading `=`.
+    pub fn compile(&mut self, source: &str, allow_page: bool) -> Result<Expr, ExprError> {
+        let scanned = scan::scan(source);
+        if scanned.uses_page && !allow_page {
+            return Err(ExprError::new(
+                "globals.page and globals.total_pages work only in page headers and footers",
+            ));
+        }
+        let mut scope = Scope::new();
+        for name in ["fields", "params", "globals"] {
+            scope.push(name, ());
+        }
+        let ast = self
+            .expressions
+            .compile_with_scope(&scope, &scanned.source)
+            .map_err(|e| parse_error(&e, Some(&scanned)))?;
+        self.next_unit += 1;
+        Ok(Expr { ast: self.functions.merge(&ast), unit: self.next_unit, scanned })
+    }
+
+    pub fn eval(&self, expr: &Expr, context: &Context) -> Result<Value, EvalError> {
+        match self.eval_many(expr, context)? {
+            ParamValue::One(value) => Ok(value),
+            ParamValue::Many(_) => {
+                Err(ExprError::new("the result is a list, not a single value").into())
+            }
+        }
+    }
+
+    fn eval_many(&self, expr: &Expr, context: &Context) -> Result<ParamValue, EvalError> {
+        let mut scope = Scope::new();
+        let fields = context.current().map_or(Dynamic::UNIT, Dynamic::from);
+        scope.push_dynamic("fields", fields);
+        scope.push("params", Params(self.info.clone()));
+        scope.push("globals", Globals { info: self.info.clone(), page: context.page });
+        scope.push(CONTEXT, Arc::new((expr.unit, context.clone())));
+        let result = self
+            .expressions
+            .eval_ast_with_scope::<Dynamic>(&mut scope, &expr.ast)
+            .map_err(|e| self.runtime_error(*e, Some(&expr.scanned)))?;
+        if let Some(items) = result.read_lock::<Array>() {
+            let items = items.iter().cloned().map(to_value).collect::<Result<_, _>>()?;
+            return Ok(ParamValue::Many(items));
+        }
+        Ok(ParamValue::One(to_value(result)?))
+    }
+
+    /// Runs a dataset transform: a script that sees `rows` and `params` and returns rows.
+    pub fn transform(&self, source: &str, table: &DataTable) -> Result<DataTable, EvalError> {
+        let mut scope = Scope::new();
+        let rows: Array = table
+            .rows()
+            .iter()
+            .map(|row| {
+                let columns = table.columns().iter().map(|c| c.name.as_str().into());
+                Dynamic::from_map(columns.zip(row.iter().map(to_dynamic)).collect::<Map>())
+            })
+            .collect();
+        scope.push("rows", rows);
+        scope.push("params", Params(self.info.clone()));
+        scope.push("globals", Globals { info: self.info.clone(), page: None });
+        let ast =
+            self.plain.compile_with_scope(&scope, source).map_err(|e| parse_error(&e, None))?;
+        let result = self
+            .plain
+            .eval_ast_with_scope::<Dynamic>(&mut scope, &self.functions.merge(&ast))
+            .map_err(|e| self.runtime_error(*e, None))?;
+        let rows = result
+            .into_typed_array::<Map>()
+            .map_err(|_| ExprError::new("the transform must return a list of rows"))?;
+        Ok(table_from_maps(table.columns(), rows)?)
+    }
+
+    fn runtime_error(&self, error: EvalAltResult, scanned: Option<&scan::Scanned>) -> EvalError {
+        if let Err(stop) = self.control.check() {
+            return stop.into();
+        }
+        let mut error = error;
+        // Blame the call in the expression rather than the inside of the function.
+        while let EvalAltResult::ErrorInFunctionCall(_, _, inner, _) = error {
+            error = *inner;
+        }
+        if matches!(error, EvalAltResult::ErrorTooManyOperations(..)) {
+            return Stop::TooManySteps.into();
+        }
+        let position = error.take_position();
+        let message = match error {
+            EvalAltResult::ErrorRuntime(value, _) => value.to_string(),
+            other => other.to_string(),
+        };
+        locate(message, position, scanned).into()
+    }
+}
+
+fn parse_error(error: &rhai::ParseError, scanned: Option<&scan::Scanned>) -> ExprError {
+    locate(error.err_type().to_string(), error.position(), scanned)
+}
+
+fn locate(message: String, position: Position, scanned: Option<&scan::Scanned>) -> ExprError {
+    let line = position.line().unwrap_or(0);
+    let column = position.position().unwrap_or(0);
+    ExprError {
+        message: message.replace(scan::PREFIX, ""),
+        line,
+        column: scanned.map_or(column, |s| s.original_column(line, column)),
+    }
+}
+
+fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engine {
+    let mut engine = Engine::new();
+    // Overrides for nulls and division are ignored while the built-in fast paths are on.
+    engine.set_fast_operators(false);
+    engine.set_optimization_level(OptimizationLevel::Simple);
+    engine.set_strict_variables(true);
+    engine.disable_symbol("eval");
+    engine.set_max_operations(MAX_OPERATIONS);
+    engine.set_max_call_levels(32);
+    engine.set_max_expr_depths(64, 32);
+    engine.set_max_string_size(MAX_STRING);
+    engine.set_max_array_size(MAX_ARRAY);
+    engine.set_max_map_size(MAX_MAP);
+    engine.on_print(|_| {});
+    engine.on_debug(|_, _, _| {});
+    let progress = control.clone();
+    engine.on_progress(move |operations| {
+        (operations % 4096 == 0 && progress.check().is_err()).then_some(Dynamic::UNIT)
+    });
+
+    functions::register(&mut engine, info.run_at, locale.clone());
+    engine.register_type_with_name::<RowRef>("row").register_indexer_get(
+        |row: &mut RowRef, name: ImmutableString| {
+            let known = row.table.columns().iter().any(|c| c.name == name.as_str());
+            if !known {
+                return Err(failure(format!("there is no field \"{name}\"")));
+            }
+            let value = row.row.and_then(|r| row.table.get(r as usize, &name));
+            Ok(value.map_or(Dynamic::UNIT, to_dynamic))
+        },
+    );
+    engine.register_type_with_name::<Params>("params").register_indexer_get(
+        |params: &mut Params, name: ImmutableString| match params.0.params.get(name.as_str()) {
+            Some(ParamValue::One(value)) => Ok(to_dynamic(value)),
+            Some(ParamValue::Many(values)) => {
+                Ok(Dynamic::from_array(values.iter().map(to_dynamic).collect()))
+            }
+            None => Err(failure(format!("there is no parameter \"{name}\""))),
+        },
+    );
+    engine.register_type_with_name::<Globals>("globals").register_indexer_get(
+        |globals: &mut Globals, name: ImmutableString| {
+            Ok(match name.as_str() {
+                "run_at" => Dynamic::from(globals.info.run_at),
+                "report_name" => globals.info.report_name.clone().into(),
+                "user" => globals.info.user.clone().into(),
+                "page" | "total_pages" => {
+                    let (page, total) =
+                        globals.page.ok_or_else(|| failure("the page number is not known here"))?;
+                    Dynamic::from_int(if name == "page" { page } else { total }.into())
+                }
+                _ => return Err(failure(format!("there is no global \"{name}\""))),
+            })
+        },
+    );
+    engine
+}
+
+fn failure(message: impl Into<String>) -> Box<EvalAltResult> {
+    EvalAltResult::ErrorRuntime(message.into().into(), Position::NONE).into()
+}
+
+fn to_dynamic(value: &Value) -> Dynamic {
+    match value {
+        Value::Null => Dynamic::UNIT,
+        Value::Bool(b) => Dynamic::from_bool(*b),
+        Value::Int(i) => Dynamic::from_int(*i),
+        Value::Decimal(d) => Dynamic::from_decimal(*d),
+        Value::Date(d) => Dynamic::from(*d),
+        Value::DateTime(t) => Dynamic::from(*t),
+        Value::Text(t) => Dynamic::from(ImmutableString::from(t.as_ref())),
+    }
+}
+
+fn to_value(value: Dynamic) -> Result<Value, ExprError> {
+    let value = value.flatten();
+    if value.is_unit() {
+        return Ok(Value::Null);
+    }
+    if let Ok(b) = value.as_bool() {
+        return Ok(Value::Bool(b));
+    }
+    if let Ok(i) = value.as_int() {
+        return Ok(Value::Int(i));
+    }
+    if value.is_decimal() {
+        return Ok(value.as_decimal().map_or(Value::Null, Value::Decimal));
+    }
+    if let Some(d) = value.read_lock::<NaiveDate>() {
+        return Ok(Value::Date(*d));
+    }
+    if let Some(t) = value.read_lock::<NaiveDateTime>() {
+        return Ok(Value::DateTime(*t));
+    }
+    if value.is_string() || value.is_char() {
+        return Ok(Value::Text(value.to_string().into()));
+    }
+    Err(ExprError::new(format!("a {} cannot be used as a value", value.type_name())))
+}
+
+/// Keeps the source's column order, then appends new columns alphabetically.
+fn table_from_maps(source: &[Column], rows: Vec<Map>) -> Result<DataTable, ExprError> {
+    use crate::model::DataType;
+    let mut names: Vec<String> = source
+        .iter()
+        .filter(|c| rows.is_empty() || rows.iter().any(|r| r.contains_key(c.name.as_str())))
+        .map(|c| c.name.clone())
+        .collect();
+    let mut known: HashMap<String, ()> = names.iter().map(|n| (n.clone(), ())).collect();
+    let mut added = Vec::new();
+    for key in rows.iter().flat_map(Map::keys) {
+        if known.insert(key.to_string(), ()).is_none() {
+            added.push(key.to_string());
+        }
+    }
+    added.sort();
+    names.append(&mut added);
+
+    let mut values = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        let cells = names
+            .iter()
+            .map(|n| row.remove(n.as_str()).map_or(Ok(Value::Null), to_value))
+            .collect::<Result<Vec<_>, _>>()?;
+        values.push(cells);
+    }
+    let columns = names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let first = values.iter().map(|r| &r[i]).find(|v| !v.is_null());
+            let data_type = match first {
+                Some(Value::Bool(_)) => DataType::Boolean,
+                Some(Value::Int(_)) => DataType::Integer,
+                Some(Value::Decimal(_)) => DataType::Decimal,
+                Some(Value::Date(_)) => DataType::Date,
+                Some(Value::DateTime(_)) => DataType::DateTime,
+                Some(Value::Text(_)) => DataType::Text,
+                Some(Value::Null) | None => {
+                    source.iter().find(|c| c.name == name).map_or(DataType::Text, |c| c.data_type)
+                }
+            };
+            Column { name, data_type }
+        })
+        .collect();
+    DataTable::new(columns, values).map_err(ExprError::new)
+}
+
+fn decimal_of(value: &Dynamic) -> Option<Decimal> {
+    value.as_int().map(Decimal::from).or_else(|_| value.as_decimal()).ok()
+}
+
+#[cfg(test)]
+mod tests;

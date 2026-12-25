@@ -1,0 +1,328 @@
+//! One test per layout rule. The body is 100 mm by 100 mm throughout.
+
+mod common;
+
+use common::{layout, report, rows, try_layout};
+use reporter_engine::display::Prim;
+use reporter_engine::{Control, RenderError, Stop};
+use serde_json::{Value as Json, json};
+use std::sync::Arc;
+
+fn text(name: &str, y: i64, height: i64, text: &str) -> Json {
+    json!({"type": "text", "name": name, "x": 0, "y": y, "width": 50000, "height": height,
+           "text": text, "style": {"padding": 0}})
+}
+
+fn cell(text: &str) -> Json {
+    json!({"content": {"type": "text", "text": text, "style": {"padding": 0}}})
+}
+
+/// A one-column table with 10 mm rows, `y` below the top.
+fn table(y: i64, cells: &[&str], row_groups: Json) -> Json {
+    let rows: Vec<_> = cells.iter().map(|c| json!({"height": 10000, "cells": [cell(c)]})).collect();
+    json!({"type": "tablix", "name": "T", "x": 0, "y": y, "width": 50000, "height": 10000,
+           "dataset": "D", "columns": [50000], "rows": rows, "row_groups": row_groups})
+}
+
+fn detail() -> Json {
+    json!({"group": {"name": "Row"}})
+}
+
+fn numbered(count: i64) -> Json {
+    rows(&(1..=count).map(|n| ("a", n)).collect::<Vec<_>>())
+}
+
+const LONG: &str = "This sentence is long enough that it has to wrap over several lines when the \
+box is only fifty millimetres wide, which makes the box grow.";
+
+#[test]
+fn growing_text_pushes_down_only_what_is_below() {
+    let mut beside = text("Beside", 0, 5000, "beside");
+    beside["x"] = 60000.into();
+    let out = layout(
+        &report(json!([text("A", 0, 5000, LONG), beside, text("B", 8000, 5000, "below")])),
+        &rows(&[]),
+    );
+    let lines = out.texts()[0].len() as i64 - 2;
+    assert!(lines >= 3, "{lines}");
+    let line_height = out.list.pages[0].prims[0].rect().height.0;
+    assert_eq!(out.find("beside"), (0, 0));
+    // The designed gap of 3 mm is kept.
+    assert_eq!(out.find("below"), (0, lines * line_height + 3000));
+}
+
+#[test]
+fn table_pushes_following_items_onto_the_next_page() {
+    let items =
+        json!([table(0, &["=fields.n"], json!([detail()])), text("After", 15000, 5000, "after")]);
+    let out = layout(&report(items.clone()), &numbered(12));
+    assert_eq!(out.find("10"), (0, 90000));
+    assert_eq!(out.find("11"), (1, 0));
+    assert_eq!(out.find("after"), (1, 25000));
+    // With fewer rows than designed for, nothing moves up.
+    assert_eq!(layout(&report(items), &numbered(1)).find("after"), (0, 15000));
+}
+
+#[test]
+fn repeated_rows_and_group_headers() {
+    let groups = json!([
+        {"repeat": true},
+        {"group": {"name": "K", "by": ["fields.k"]}, "children": [{"repeat": true}, detail(), {}]},
+        {}
+    ]);
+    let cells = ["Heading", "=`Group ${fields.k}`", "=fields.n", "=`Sum ${sum(fields.n)}`", "End"];
+    let data = rows(&[("a", 1), ("b", 2), ("a", 3), ("b", 4), ("b", 5), ("b", 6), ("b", 7)]);
+    let out = layout(&report(json!([table(0, &cells, groups)])), &data);
+    assert_eq!(
+        out.texts(),
+        [
+            vec!["Heading", "Group a", "1", "3", "Sum 4", "Group b", "2", "4", "5", "6"],
+            vec!["Heading", "Group b", "7", "Sum 24", "End"],
+        ]
+    );
+}
+
+#[test]
+fn a_heading_is_not_stranded_at_the_bottom() {
+    let groups = json!([{"group": {"name": "K", "by": ["fields.k"]}, "children": [{}, detail()]}]);
+    let cells = ["=`Group ${fields.k}`", "=fields.n"];
+    let mut data: Vec<_> = (1..=8).map(|n| ("a", n)).collect();
+    data.push(("b", 9));
+    // Group a fills 9 of 10 rows, so the heading of b would fit but its first row would not.
+    let out = layout(&report(json!([table(0, &cells, groups)])), &rows(&data));
+    assert_eq!(out.find("8"), (0, 80000));
+    assert_eq!(out.find("Group b"), (1, 0));
+}
+
+#[test]
+fn keep_together_and_page_breaks() {
+    let cells = ["=fields.n"];
+    let data: Vec<_> = (1..=7).map(|n| ("a", n)).chain((8..=12).map(|n| ("b", n))).collect();
+    let render = |options: Json| {
+        let mut group = json!({"group": {"name": "K", "by": ["fields.k"]}, "children": [detail()]});
+        for (key, value) in options.as_object().unwrap() {
+            group[key] = value.clone();
+        }
+        let mut report =
+            report(json!([table(0, &cells, json!([group])), text("After", 10000, 5000, "after")]));
+        report.body.height = Default::default();
+        layout(&report, &rows(&data))
+    };
+    assert_eq!(render(json!({})).find("8"), (0, 70000));
+    assert_eq!(render(json!({"keep_together": true})).find("8"), (1, 0));
+
+    let between = render(json!({"page_break": "between"}));
+    assert_eq!((between.find("1"), between.find("8")), ((0, 0), (1, 0)));
+    assert_eq!(between.list.pages.len(), 2);
+    // Neither kind leaves a blank page at the start or the end.
+    assert_eq!(render(json!({"page_break": "before"})).list.pages.len(), 2);
+    let after = render(json!({"page_break": "after"}));
+    assert_eq!((after.find("8"), after.list.pages.len()), ((1, 0), 2));
+}
+
+#[test]
+fn a_group_too_big_for_a_page_is_split_even_if_kept_together() {
+    let group = json!([{"group": {"name": "K", "by": ["fields.k"]}, "keep_together": true,
+                        "children": [detail()]}]);
+    let items = json!([text("Top", 0, 20000, "top"), table(20000, &["=fields.n"], group)]);
+    let out = layout(&report(items), &numbered(15));
+    assert_eq!(out.find("1"), (0, 20000));
+    assert_eq!(out.list.pages.len(), 2);
+}
+
+#[test]
+fn a_row_taller_than_a_page_splits_between_lines() {
+    let long = LONG.repeat(20);
+    let out = layout(&report(json!([table(0, &[&long], json!([{}]))])), &rows(&[]));
+    assert!(out.list.pages.len() > 1);
+    let shown: usize = out.texts().iter().map(Vec::len).sum();
+    let words = out.texts().concat().join(" ");
+    assert_eq!(words.split_whitespace().count(), long.split_whitespace().count());
+    assert!(shown > 30);
+    for prim in out.list.pages.iter().flat_map(|p| &p.prims) {
+        assert!(prim.rect().bottom().0 <= 110_000, "a line crosses the page end");
+    }
+}
+
+#[test]
+fn a_text_box_taller_than_a_page_splits_too() {
+    let long = LONG.repeat(20);
+    let out = layout(&report(json!([text("A", 0, 5000, &long)])), &rows(&[]));
+    let words = out.texts().concat().join(" ");
+    assert_eq!(words.split_whitespace().count(), long.split_whitespace().count());
+    assert!(out.list.pages.len() > 1);
+}
+
+fn matrix(extra: Json) -> Json {
+    let mut item = json!({
+        "type": "tablix", "name": "M", "x": 0, "y": 0, "width": 50000, "height": 10000,
+        "dataset": "D", "columns": [30000], "rows": [{"height": 10000, "cells": [cell("=sum(fields.n)")]}],
+        "row_header_widths": [20000], "column_header_heights": [10000], "corner": cell("corner"),
+        "row_groups": [{"group": {"name": "R", "by": ["fields.k"]}, "header": cell("=`row ${fields.k}`")}],
+        "column_groups": [{"group": {"name": "C", "by": ["fields.n % 4"], "sort": [{"by": "fields.n % 4"}]},
+                           "header": cell("=`col ${fields.n % 4}`")}]
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        item[key] = value.clone();
+    }
+    json!([item])
+}
+
+#[test]
+fn matrix_columns_spill_sideways_with_row_headers() {
+    let data = rows(&[("a", 1), ("a", 2), ("b", 3), ("b", 4), ("a", 5)]);
+    let out = layout(&report(matrix(json!({}))), &data);
+    // Two 30 mm columns fit beside the 20 mm header. A combination without rows is blank.
+    assert_eq!(
+        out.texts(),
+        [
+            vec!["col 0", "col 1", "corner", "6", "row a", "4", "row b"],
+            vec!["col 2", "col 3", "corner", "2", "row a", "3", "row b"],
+        ]
+    );
+}
+
+#[test]
+fn matrix_scopes() {
+    let data = rows(&[("a", 1), ("a", 2), ("b", 5)]);
+    let share = cell(
+        "=`${sum(fields.n)}/${sum(fields.n, \"R\")}/${sum(fields.n, \"C\")}/${sum(fields.n, \"D\")}`",
+    );
+    let out =
+        layout(&report(matrix(json!({"rows": [{"height": 10000, "cells": [share]}]}))), &data);
+    // Row a: column 1 holds 1 of the row's 3, of the column's 6, of all 8.
+    assert!(out.texts()[0].contains(&"1/3/6/8"), "{:?}", out.texts());
+    assert!(out.texts()[0].contains(&"5/5/6/8"));
+}
+
+#[test]
+fn row_group_headers_repeat_beside_their_rows() {
+    let mut item = table(
+        0,
+        &["=fields.n"],
+        json!([
+            {"group": {"name": "K", "by": ["fields.k"]}, "header": cell("=`K ${fields.k}`"), "children": [detail()]}
+        ]),
+    );
+    item["row_header_widths"] = json!([20000]);
+    let out = layout(&report(json!([item])), &numbered(12));
+    assert_eq!(out.texts()[1], ["11", "12", "K a"]);
+    assert!(out.texts()[0].contains(&"K a"));
+}
+
+#[test]
+fn spans_filters_sorting_and_visibility() {
+    let mut item = table(
+        0,
+        &["x"],
+        json!([
+            {},
+            {"group": {"name": "Row", "sort": [{"by": "fields.n", "descending": true}]}},
+            {"visible": "=count() > 99"}
+        ]),
+    );
+    let wide = json!({"col_span": 2, "content": cell("wide")["content"]});
+    item["columns"] = json!([20000, 20000]);
+    item["filter"] = "fields.n > 1".into();
+    item["rows"] = json!([
+        {"height": 10000, "cells": [wide, {}]},
+        {"height": 10000, "cells": [cell("=fields.n"), cell("=running_sum(fields.n)")]},
+        {"height": 10000, "cells": [cell("hidden"), {}]}
+    ]);
+    let out = layout(&report(json!([item])), &numbered(3));
+    assert_eq!(out.texts()[0], ["wide", "3", "3", "2", "5"]);
+    assert_eq!(out.list.pages[0].prims[0].rect().width.0, 40000);
+}
+
+#[test]
+fn empty_datasets() {
+    let mut item =
+        table(0, &["Heading", "=fields.n", "=`${count()} rows`"], json!([{}, detail(), {}]));
+    assert_eq!(layout(&report(json!([item])), &rows(&[])).texts()[0], ["Heading", "0 rows"]);
+    item["no_rows_text"] = "Nothing sold".into();
+    assert_eq!(layout(&report(json!([item])), &rows(&[])).texts()[0], ["Nothing sold"]);
+}
+
+#[test]
+fn rectangles_grow_around_tables() {
+    let rectangle = json!([{
+        "type": "rectangle", "name": "Box", "x": 0, "y": 5000, "width": 60000, "height": 20000,
+        "background": "#eeeeee", "border": {"bottom": {"width": 200}},
+        "items": [table(5000, &["=fields.n"], json!([detail()]))]
+    }]);
+    let out = layout(&report(rectangle), &numbered(12));
+    assert_eq!(out.find("1"), (0, 10000));
+    let fills = |page: usize| -> Vec<(i64, i64)> {
+        let prims = out.list.pages[page].prims.iter();
+        prims
+            .filter(|p| matches!(p, Prim::Fill { .. }))
+            .map(|p| (p.rect().y.0 - 10_000, p.rect().height.0))
+            .collect()
+    };
+    // The background covers the rest of page 1 and the used part of page 2, where the
+    // bottom border is.
+    assert_eq!(fills(0), [(5000, 95000)]);
+    assert_eq!(fills(1), [(0, 30000), (29900, 200)]);
+}
+
+#[test]
+fn page_numbers_and_sections() {
+    let mut r = report(json!([table(0, &["=fields.n"], json!([detail()]))]));
+    let footer = json!({"height": 10000, "items": [text("F", 0, 5000, "=`${globals.page}/${globals.total_pages}`")]});
+    r.page_footer = serde_json::from_value(footer).unwrap();
+    let out = layout(&r, &numbered(10));
+    assert_eq!(out.find("1/2"), (0, 90000));
+    assert_eq!(out.find("2/2"), (1, 90000));
+    assert_eq!(out.find("10"), (1, 0));
+}
+
+#[test]
+fn a_failing_expression_shows_an_error_and_warns_once() {
+    let items = json!([
+        table(0, &["=1 / (fields.n - 2)"], json!([detail()])),
+        text("B", 20000, 5000, "ok")
+    ]);
+    let out = layout(&report(items), &rows(&[("a", 1), ("a", 2), ("a", 2)]));
+    assert_eq!(out.texts()[0], ["-1", "#Error", "#Error", "ok"]);
+    assert_eq!(out.warnings.len(), 1);
+    assert_eq!(out.warnings[0].count, 2);
+    assert_eq!(out.warnings[0].component, "T, row 1, column 1");
+    assert!(out.warnings[0].message.starts_with("division by zero"));
+}
+
+#[test]
+fn problems_are_all_reported() {
+    let mut bad = table(0, &["=1 +", "x"], json!([detail()]));
+    bad["dataset"] = "Nope".into();
+    let mut colour = text("C", 0, 5000, "=globals.page");
+    colour["style"]["color"] = "#zzz".into();
+    let error = try_layout(&report(json!([bad, colour, text("C", 0, 1, "x")])), &rows(&[]));
+    let Err(RenderError::Invalid(problems)) = error else { panic!("{error:?}") };
+    let all: Vec<_> = problems.iter().map(|p| format!("{}: {}", p.component, p.message)).collect();
+    for expected in [
+        "T: there is no dataset \"Nope\"",
+        "T: the row groups describe 1 rows but the table has 2",
+        "T, row 1, column 1: text: Script is incomplete",
+        "C: text: globals.page",
+        "C: colour: \"#zzz\" is not a colour",
+        "C: two components have this name",
+    ] {
+        assert!(all.iter().any(|p| p.starts_with(expected)), "missing {expected} in {all:#?}");
+    }
+}
+
+#[test]
+fn runaway_scripts_and_cancellation_stop_the_render() {
+    let r = report(json!([text("A", 0, 5000, "=loop { }")]));
+    let fonts = reporter_engine::text::Fonts::bundled();
+    let soon = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let mut input = common::input(&rows(&[]), &fonts);
+    input.control = Arc::new(Control::with_deadline(soon));
+    let result = reporter_engine::layout(&r, input);
+    assert!(matches!(result, Err(RenderError::Stopped(Stop::TimedOut))));
+
+    let input = common::input(&rows(&[]), &fonts);
+    input.control.cancel();
+    let result = reporter_engine::layout(&report(json!([text("A", 0, 5000, "x")])), input);
+    assert!(matches!(result, Err(RenderError::Stopped(Stop::Cancelled))));
+}

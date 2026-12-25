@@ -1,0 +1,1214 @@
+page 1
+  157,157 1186x62 "Quantity by product and month"
+  697,337 156x40 "Jan"
+  689,329 172x2 fill #b8c0cc
+  689,389 172x2 fill #b8c0cc
+  689,330 2x60 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  867,337 156x40 "Feb"
+  859,329 172x2 fill #b8c0cc
+  859,389 172x2 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1037,337 156x40 "Mar"
+  1029,329 172x2 fill #b8c0cc
+  1029,389 172x2 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1207,337 156x40 "Apr"
+  1199,329 172x2 fill #b8c0cc
+  1199,389 172x2 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1377,337 156x40 "May"
+  1369,329 172x2 fill #b8c0cc
+  1369,389 172x2 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1547,337 156x40 "Jun"
+  1539,329 172x2 fill #b8c0cc
+  1539,389 172x2 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1709,330 2x60 fill #b8c0cc
+  1717,337 156x40 "Jul"
+  1709,329 172x2 fill #b8c0cc
+  1709,389 172x2 fill #b8c0cc
+  1709,330 2x60 fill #b8c0cc
+  1879,330 2x60 fill #b8c0cc
+  697,277 1176x40 "2025"
+  689,269 1192x2 fill #b8c0cc
+  689,329 1192x2 fill #b8c0cc
+  689,270 2x60 fill #b8c0cc
+  1879,270 2x60 fill #b8c0cc
+  157,343 526x40 "Region / product"
+  149,269 542x2 fill #b8c0cc
+  149,389 542x2 fill #b8c0cc
+  149,270 2x120 fill #b8c0cc
+  689,270 2x120 fill #b8c0cc
+  697,397 156x40 "40"
+  689,389 172x2 fill #b8c0cc
+  689,449 172x2 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  867,397 156x40 "75"
+  859,389 172x2 fill #b8c0cc
+  859,449 172x2 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1037,397 156x40 "75"
+  1029,389 172x2 fill #b8c0cc
+  1029,449 172x2 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1207,397 156x40 "60"
+  1199,389 172x2 fill #b8c0cc
+  1199,449 172x2 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1377,397 156x40 "105"
+  1369,389 172x2 fill #b8c0cc
+  1369,449 172x2 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1547,397 156x40 "80"
+  1539,389 172x2 fill #b8c0cc
+  1539,449 172x2 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1709,390 2x60 fill #b8c0cc
+  1717,397 156x40 "85"
+  1709,389 172x2 fill #b8c0cc
+  1709,449 172x2 fill #b8c0cc
+  1709,390 2x60 fill #b8c0cc
+  1879,390 2x60 fill #b8c0cc
+  397,397 286x40 "Lamp"
+  389,389 302x2 fill #b8c0cc
+  389,449 302x2 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  157,397 226x40 "East"
+  149,389 242x2 fill #b8c0cc
+  149,449 242x2 fill #b8c0cc
+  149,390 2x60 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  697,457 156x40 "73"
+  689,449 172x2 fill #b8c0cc
+  689,509 172x2 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  867,457 156x40 "73"
+  859,449 172x2 fill #b8c0cc
+  859,509 172x2 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1037,457 156x40 "42"
+  1029,449 172x2 fill #b8c0cc
+  1029,509 172x2 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1207,457 156x40 "53"
+  1199,449 172x2 fill #b8c0cc
+  1199,509 172x2 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1377,457 156x40 "12"
+  1369,449 172x2 fill #b8c0cc
+  1369,509 172x2 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1547,457 156x40 "33"
+  1539,449 172x2 fill #b8c0cc
+  1539,509 172x2 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1709,450 2x60 fill #b8c0cc
+  1717,457 156x40 "32"
+  1709,449 172x2 fill #b8c0cc
+  1709,509 172x2 fill #b8c0cc
+  1709,450 2x60 fill #b8c0cc
+  1879,450 2x60 fill #b8c0cc
+  397,457 286x40 "Kettle"
+  389,449 302x2 fill #b8c0cc
+  389,509 302x2 fill #b8c0cc
+  389,450 2x60 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  697,517 156x40 "97"
+  689,509 172x2 fill #b8c0cc
+  689,569 172x2 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  867,517 156x40 "58"
+  859,509 172x2 fill #b8c0cc
+  859,569 172x2 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1037,517 156x40 "77"
+  1029,509 172x2 fill #b8c0cc
+  1029,569 172x2 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1207,517 156x40 "77"
+  1199,509 172x2 fill #b8c0cc
+  1199,569 172x2 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1377,517 156x40 "28"
+  1369,509 172x2 fill #b8c0cc
+  1369,569 172x2 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1547,517 156x40 "57"
+  1539,509 172x2 fill #b8c0cc
+  1539,569 172x2 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1709,510 2x60 fill #b8c0cc
+  1717,517 156x40 "48"
+  1709,509 172x2 fill #b8c0cc
+  1709,569 172x2 fill #b8c0cc
+  1709,510 2x60 fill #b8c0cc
+  1879,510 2x60 fill #b8c0cc
+  397,517 286x40 "Radio"
+  389,509 302x2 fill #b8c0cc
+  389,569 302x2 fill #b8c0cc
+  389,510 2x60 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  157,457 226x40 "North"
+  149,449 242x2 fill #b8c0cc
+  149,569 242x2 fill #b8c0cc
+  149,450 2x120 fill #b8c0cc
+  389,450 2x120 fill #b8c0cc
+  697,577 156x40 "71"
+  689,569 172x2 fill #b8c0cc
+  689,629 172x2 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  867,577 156x40 "24"
+  859,569 172x2 fill #b8c0cc
+  859,629 172x2 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1037,577 156x40 "51"
+  1029,569 172x2 fill #b8c0cc
+  1029,629 172x2 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1207,577 156x40 "44"
+  1199,569 172x2 fill #b8c0cc
+  1199,629 172x2 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1377,577 156x40 "81"
+  1369,569 172x2 fill #b8c0cc
+  1369,629 172x2 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1547,577 156x40 "81"
+  1539,569 172x2 fill #b8c0cc
+  1539,629 172x2 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1709,570 2x60 fill #b8c0cc
+  1717,577 156x40 "64"
+  1709,569 172x2 fill #b8c0cc
+  1709,629 172x2 fill #b8c0cc
+  1709,570 2x60 fill #b8c0cc
+  1879,570 2x60 fill #b8c0cc
+  397,577 286x40 "Desk fan"
+  389,569 302x2 fill #b8c0cc
+  389,629 302x2 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  157,577 226x40 "South"
+  149,569 242x2 fill #b8c0cc
+  149,629 242x2 fill #b8c0cc
+  149,570 2x60 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  697,637 156x40 "56"
+  689,629 172x2 fill #b8c0cc
+  689,689 172x2 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  867,637 156x40 "99"
+  859,629 172x2 fill #b8c0cc
+  859,689 172x2 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1037,637 156x40 "76"
+  1029,629 172x2 fill #b8c0cc
+  1029,689 172x2 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1207,637 156x40 "79"
+  1199,629 172x2 fill #b8c0cc
+  1199,689 172x2 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1377,637 156x40 "79"
+  1369,629 172x2 fill #b8c0cc
+  1369,689 172x2 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1547,637 156x40 "46"
+  1539,629 172x2 fill #b8c0cc
+  1539,689 172x2 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1709,630 2x60 fill #b8c0cc
+  1717,637 156x40 "59"
+  1709,629 172x2 fill #b8c0cc
+  1709,689 172x2 fill #b8c0cc
+  1709,630 2x60 fill #b8c0cc
+  1879,630 2x60 fill #b8c0cc
+  397,637 286x40 "Toaster"
+  389,629 302x2 fill #b8c0cc
+  389,689 302x2 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  157,637 226x40 "West"
+  149,629 242x2 fill #b8c0cc
+  149,689 242x2 fill #b8c0cc
+  149,630 2x60 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  697,697 156x40 "337"
+  689,689 172x2 fill #b8c0cc
+  689,759 172x2 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  867,697 156x40 "329"
+  859,689 172x2 fill #b8c0cc
+  859,759 172x2 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1037,697 156x40 "321"
+  1029,689 172x2 fill #b8c0cc
+  1029,759 172x2 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1207,697 156x40 "313"
+  1199,689 172x2 fill #b8c0cc
+  1199,759 172x2 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1377,697 156x40 "305"
+  1369,689 172x2 fill #b8c0cc
+  1369,759 172x2 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1547,697 156x40 "297"
+  1539,689 172x2 fill #b8c0cc
+  1539,759 172x2 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1709,690 2x70 fill #b8c0cc
+  1717,697 156x40 "288"
+  1709,689 172x2 fill #b8c0cc
+  1709,759 172x2 fill #b8c0cc
+  1709,690 2x70 fill #b8c0cc
+  1879,690 2x70 fill #b8c0cc
+  157,697 526x40 "Total"
+  149,689 542x2 fill #b8c0cc
+  149,759 542x2 fill #b8c0cc
+  149,690 2x70 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  157,2767 1786x35 "Page 1 of 4"
+page 2
+  697,337 156x40 "Aug"
+  689,329 172x2 fill #b8c0cc
+  689,389 172x2 fill #b8c0cc
+  689,330 2x60 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  867,337 156x40 "Sep"
+  859,329 172x2 fill #b8c0cc
+  859,389 172x2 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1037,337 156x40 "Oct"
+  1029,329 172x2 fill #b8c0cc
+  1029,389 172x2 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1207,337 156x40 "Nov"
+  1199,329 172x2 fill #b8c0cc
+  1199,389 172x2 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1377,337 156x40 "Dec"
+  1369,329 172x2 fill #b8c0cc
+  1369,389 172x2 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1547,337 186x40 "Year"
+  1539,329 202x2 fill #b8c0cc
+  1539,389 202x2 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1739,330 2x60 fill #b8c0cc
+  697,277 1036x40 "2025"
+  689,269 1052x2 fill #b8c0cc
+  689,329 1052x2 fill #b8c0cc
+  689,270 2x60 fill #b8c0cc
+  1739,270 2x60 fill #b8c0cc
+  1747,337 156x40 "Jan"
+  1739,329 172x2 fill #b8c0cc
+  1739,389 172x2 fill #b8c0cc
+  1739,330 2x60 fill #b8c0cc
+  1909,330 2x60 fill #b8c0cc
+  1747,277 156x40 "2026"
+  1739,269 172x2 fill #b8c0cc
+  1739,329 172x2 fill #b8c0cc
+  1739,270 2x60 fill #b8c0cc
+  1909,270 2x60 fill #b8c0cc
+  157,343 526x40 "Region / product"
+  149,269 542x2 fill #b8c0cc
+  149,389 542x2 fill #b8c0cc
+  149,270 2x120 fill #b8c0cc
+  689,270 2x120 fill #b8c0cc
+  697,397 156x40 "50"
+  689,389 172x2 fill #b8c0cc
+  689,449 172x2 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  867,397 156x40 "50"
+  859,389 172x2 fill #b8c0cc
+  859,449 172x2 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1037,397 156x40 "65"
+  1029,389 172x2 fill #b8c0cc
+  1029,449 172x2 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1207,397 156x40 "20"
+  1199,389 172x2 fill #b8c0cc
+  1199,449 172x2 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1377,397 156x40 "45"
+  1369,389 172x2 fill #b8c0cc
+  1369,449 172x2 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1540,390 200x60 fill #f3f5f8
+  1547,397 186x40 "750"
+  1539,389 202x2 fill #b8c0cc
+  1539,449 202x2 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1739,390 2x60 fill #b8c0cc
+  1747,397 156x40 "90"
+  1739,389 172x2 fill #b8c0cc
+  1739,449 172x2 fill #b8c0cc
+  1739,390 2x60 fill #b8c0cc
+  1909,390 2x60 fill #b8c0cc
+  397,397 286x40 "Lamp"
+  389,389 302x2 fill #b8c0cc
+  389,449 302x2 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  157,397 226x40 "East"
+  149,389 242x2 fill #b8c0cc
+  149,449 242x2 fill #b8c0cc
+  149,390 2x60 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  697,457 156x40 "32"
+  689,449 172x2 fill #b8c0cc
+  689,509 172x2 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  867,457 156x40 "63"
+  859,449 172x2 fill #b8c0cc
+  859,509 172x2 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1037,457 156x40 "52"
+  1029,449 172x2 fill #b8c0cc
+  1029,509 172x2 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1207,457 156x40 "93"
+  1199,449 172x2 fill #b8c0cc
+  1199,509 172x2 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1377,457 156x40 "72"
+  1369,449 172x2 fill #b8c0cc
+  1369,509 172x2 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1540,450 200x60 fill #f3f5f8
+  1547,457 186x40 "630"
+  1539,449 202x2 fill #b8c0cc
+  1539,509 202x2 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1739,450 2x60 fill #b8c0cc
+  1747,457 156x40 "48"
+  1739,449 172x2 fill #b8c0cc
+  1739,509 172x2 fill #b8c0cc
+  1739,450 2x60 fill #b8c0cc
+  1909,450 2x60 fill #b8c0cc
+  397,457 286x40 "Kettle"
+  389,449 302x2 fill #b8c0cc
+  389,509 302x2 fill #b8c0cc
+  389,450 2x60 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  697,517 156x40 "87"
+  689,509 172x2 fill #b8c0cc
+  689,569 172x2 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  867,517 156x40 "68"
+  859,509 172x2 fill #b8c0cc
+  859,569 172x2 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1037,517 156x40 "68"
+  1029,509 172x2 fill #b8c0cc
+  1029,569 172x2 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1207,517 156x40 "117"
+  1199,509 172x2 fill #b8c0cc
+  1199,569 172x2 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1377,517 156x40 "88"
+  1369,509 172x2 fill #b8c0cc
+  1369,569 172x2 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1540,510 200x60 fill #f3f5f8
+  1547,517 186x40 "870"
+  1539,509 202x2 fill #b8c0cc
+  1539,569 202x2 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1739,510 2x60 fill #b8c0cc
+  1747,517 156x40 "72"
+  1739,509 172x2 fill #b8c0cc
+  1739,569 172x2 fill #b8c0cc
+  1739,510 2x60 fill #b8c0cc
+  1909,510 2x60 fill #b8c0cc
+  397,517 286x40 "Radio"
+  389,509 302x2 fill #b8c0cc
+  389,569 302x2 fill #b8c0cc
+  389,510 2x60 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  157,457 226x40 "North"
+  149,449 242x2 fill #b8c0cc
+  149,569 242x2 fill #b8c0cc
+  149,450 2x120 fill #b8c0cc
+  389,450 2x120 fill #b8c0cc
+  697,577 156x40 "111"
+  689,569 172x2 fill #b8c0cc
+  689,629 172x2 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  867,577 156x40 "84"
+  859,569 172x2 fill #b8c0cc
+  859,629 172x2 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1037,577 156x40 "91"
+  1029,569 172x2 fill #b8c0cc
+  1029,629 172x2 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1207,577 156x40 "54"
+  1199,569 172x2 fill #b8c0cc
+  1199,629 172x2 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1377,577 156x40 "54"
+  1369,569 172x2 fill #b8c0cc
+  1369,629 172x2 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1540,570 200x60 fill #f3f5f8
+  1547,577 186x40 "810"
+  1539,569 202x2 fill #b8c0cc
+  1539,629 202x2 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1739,570 2x60 fill #b8c0cc
+  1747,577 156x40 "74"
+  1739,569 172x2 fill #b8c0cc
+  1739,629 172x2 fill #b8c0cc
+  1739,570 2x60 fill #b8c0cc
+  1909,570 2x60 fill #b8c0cc
+  397,577 286x40 "Desk fan"
+  389,569 302x2 fill #b8c0cc
+  389,629 302x2 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  157,577 226x40 "South"
+  149,569 242x2 fill #b8c0cc
+  149,629 242x2 fill #b8c0cc
+  149,570 2x60 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  697,637 156x40 "16"
+  689,629 172x2 fill #b8c0cc
+  689,689 172x2 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  867,637 156x40 "39"
+  859,629 172x2 fill #b8c0cc
+  859,689 172x2 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1037,637 156x40 "36"
+  1029,629 172x2 fill #b8c0cc
+  1029,689 172x2 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1207,637 156x40 "36"
+  1199,629 172x2 fill #b8c0cc
+  1199,689 172x2 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1377,637 156x40 "69"
+  1369,629 172x2 fill #b8c0cc
+  1369,689 172x2 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1540,630 200x60 fill #f3f5f8
+  1547,637 186x40 "690"
+  1539,629 202x2 fill #b8c0cc
+  1539,689 202x2 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1739,630 2x60 fill #b8c0cc
+  1747,637 156x40 "74"
+  1739,629 172x2 fill #b8c0cc
+  1739,689 172x2 fill #b8c0cc
+  1739,630 2x60 fill #b8c0cc
+  1909,630 2x60 fill #b8c0cc
+  397,637 286x40 "Toaster"
+  389,629 302x2 fill #b8c0cc
+  389,689 302x2 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  157,637 226x40 "West"
+  149,629 242x2 fill #b8c0cc
+  149,689 242x2 fill #b8c0cc
+  149,630 2x60 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  697,697 156x40 "296"
+  689,689 172x2 fill #b8c0cc
+  689,759 172x2 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  867,697 156x40 "304"
+  859,689 172x2 fill #b8c0cc
+  859,759 172x2 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1037,697 156x40 "312"
+  1029,689 172x2 fill #b8c0cc
+  1029,759 172x2 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1207,697 156x40 "320"
+  1199,689 172x2 fill #b8c0cc
+  1199,759 172x2 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1377,697 156x40 "328"
+  1369,689 172x2 fill #b8c0cc
+  1369,759 172x2 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1547,697 186x40 "3,750"
+  1539,689 202x2 fill #b8c0cc
+  1539,759 202x2 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1739,690 2x70 fill #b8c0cc
+  1747,697 156x40 "358"
+  1739,689 172x2 fill #b8c0cc
+  1739,759 172x2 fill #b8c0cc
+  1739,690 2x70 fill #b8c0cc
+  1909,690 2x70 fill #b8c0cc
+  157,697 526x40 "Total"
+  149,689 542x2 fill #b8c0cc
+  149,759 542x2 fill #b8c0cc
+  149,690 2x70 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  157,2767 1786x35 "Page 2 of 4"
+page 3
+  697,337 156x40 "Feb"
+  689,329 172x2 fill #b8c0cc
+  689,389 172x2 fill #b8c0cc
+  689,330 2x60 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  867,337 156x40 "Mar"
+  859,329 172x2 fill #b8c0cc
+  859,389 172x2 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1037,337 156x40 "Apr"
+  1029,329 172x2 fill #b8c0cc
+  1029,389 172x2 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1207,337 156x40 "May"
+  1199,329 172x2 fill #b8c0cc
+  1199,389 172x2 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1377,337 156x40 "Jun"
+  1369,329 172x2 fill #b8c0cc
+  1369,389 172x2 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1547,337 156x40 "Jul"
+  1539,329 172x2 fill #b8c0cc
+  1539,389 172x2 fill #b8c0cc
+  1539,330 2x60 fill #b8c0cc
+  1709,330 2x60 fill #b8c0cc
+  1717,337 156x40 "Aug"
+  1709,329 172x2 fill #b8c0cc
+  1709,389 172x2 fill #b8c0cc
+  1709,330 2x60 fill #b8c0cc
+  1879,330 2x60 fill #b8c0cc
+  697,277 1176x40 "2026"
+  689,269 1192x2 fill #b8c0cc
+  689,329 1192x2 fill #b8c0cc
+  689,270 2x60 fill #b8c0cc
+  1879,270 2x60 fill #b8c0cc
+  157,343 526x40 "Region / product"
+  149,269 542x2 fill #b8c0cc
+  149,389 542x2 fill #b8c0cc
+  149,270 2x120 fill #b8c0cc
+  689,270 2x120 fill #b8c0cc
+  697,397 156x40 "100"
+  689,389 172x2 fill #b8c0cc
+  689,449 172x2 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  867,397 156x40 "60"
+  859,389 172x2 fill #b8c0cc
+  859,449 172x2 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1037,397 156x40 "80"
+  1029,389 172x2 fill #b8c0cc
+  1029,449 172x2 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1207,397 156x40 "80"
+  1199,389 172x2 fill #b8c0cc
+  1199,449 172x2 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1377,397 156x40 "30"
+  1369,389 172x2 fill #b8c0cc
+  1369,449 172x2 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1547,397 156x40 "60"
+  1539,389 172x2 fill #b8c0cc
+  1539,449 172x2 fill #b8c0cc
+  1539,390 2x60 fill #b8c0cc
+  1709,390 2x60 fill #b8c0cc
+  1717,397 156x40 "50"
+  1709,389 172x2 fill #b8c0cc
+  1709,449 172x2 fill #b8c0cc
+  1709,390 2x60 fill #b8c0cc
+  1879,390 2x60 fill #b8c0cc
+  397,397 286x40 "Lamp"
+  389,389 302x2 fill #b8c0cc
+  389,449 302x2 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  157,397 226x40 "East"
+  149,389 242x2 fill #b8c0cc
+  149,449 242x2 fill #b8c0cc
+  149,390 2x60 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  697,457 156x40 "42"
+  689,449 172x2 fill #b8c0cc
+  689,509 172x2 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  867,457 156x40 "78"
+  859,449 172x2 fill #b8c0cc
+  859,509 172x2 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1037,457 156x40 "78"
+  1029,449 172x2 fill #b8c0cc
+  1029,509 172x2 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1207,457 156x40 "62"
+  1199,449 172x2 fill #b8c0cc
+  1199,509 172x2 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1377,457 156x40 "108"
+  1369,449 172x2 fill #b8c0cc
+  1369,509 172x2 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1547,457 156x40 "82"
+  1539,449 172x2 fill #b8c0cc
+  1539,509 172x2 fill #b8c0cc
+  1539,450 2x60 fill #b8c0cc
+  1709,450 2x60 fill #b8c0cc
+  1717,457 156x40 "88"
+  1709,449 172x2 fill #b8c0cc
+  1709,509 172x2 fill #b8c0cc
+  1709,450 2x60 fill #b8c0cc
+  1879,450 2x60 fill #b8c0cc
+  397,457 286x40 "Kettle"
+  389,449 302x2 fill #b8c0cc
+  389,509 302x2 fill #b8c0cc
+  389,450 2x60 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  697,517 156x40 "58"
+  689,509 172x2 fill #b8c0cc
+  689,569 172x2 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  867,517 156x40 "102"
+  859,509 172x2 fill #b8c0cc
+  859,569 172x2 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1037,517 156x40 "78"
+  1029,509 172x2 fill #b8c0cc
+  1029,569 172x2 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1207,517 156x40 "82"
+  1199,509 172x2 fill #b8c0cc
+  1199,569 172x2 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1377,517 156x40 "82"
+  1369,509 172x2 fill #b8c0cc
+  1369,569 172x2 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1547,517 156x40 "48"
+  1539,509 172x2 fill #b8c0cc
+  1539,569 172x2 fill #b8c0cc
+  1539,510 2x60 fill #b8c0cc
+  1709,510 2x60 fill #b8c0cc
+  1717,517 156x40 "62"
+  1709,509 172x2 fill #b8c0cc
+  1709,569 172x2 fill #b8c0cc
+  1709,510 2x60 fill #b8c0cc
+  1879,510 2x60 fill #b8c0cc
+  397,517 286x40 "Radio"
+  389,509 302x2 fill #b8c0cc
+  389,569 302x2 fill #b8c0cc
+  389,510 2x60 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  157,457 226x40 "North"
+  149,449 242x2 fill #b8c0cc
+  149,569 242x2 fill #b8c0cc
+  149,450 2x120 fill #b8c0cc
+  389,450 2x120 fill #b8c0cc
+  697,577 156x40 "76"
+  689,569 172x2 fill #b8c0cc
+  689,629 172x2 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  867,577 156x40 "76"
+  859,569 172x2 fill #b8c0cc
+  859,629 172x2 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1037,577 156x40 "44"
+  1029,569 172x2 fill #b8c0cc
+  1029,629 172x2 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1207,577 156x40 "56"
+  1199,569 172x2 fill #b8c0cc
+  1199,629 172x2 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1377,577 156x40 "14"
+  1369,569 172x2 fill #b8c0cc
+  1369,629 172x2 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1547,577 156x40 "36"
+  1539,569 172x2 fill #b8c0cc
+  1539,629 172x2 fill #b8c0cc
+  1539,570 2x60 fill #b8c0cc
+  1709,570 2x60 fill #b8c0cc
+  1717,577 156x40 "34"
+  1709,569 172x2 fill #b8c0cc
+  1709,629 172x2 fill #b8c0cc
+  1709,570 2x60 fill #b8c0cc
+  1879,570 2x60 fill #b8c0cc
+  397,577 286x40 "Desk fan"
+  389,569 302x2 fill #b8c0cc
+  389,629 302x2 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  157,577 226x40 "South"
+  149,569 242x2 fill #b8c0cc
+  149,629 242x2 fill #b8c0cc
+  149,570 2x60 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  697,637 156x40 "74"
+  689,629 172x2 fill #b8c0cc
+  689,689 172x2 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  867,637 156x40 "26"
+  859,629 172x2 fill #b8c0cc
+  859,689 172x2 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1037,637 156x40 "54"
+  1029,629 172x2 fill #b8c0cc
+  1029,689 172x2 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1207,637 156x40 "46"
+  1199,629 172x2 fill #b8c0cc
+  1199,689 172x2 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1377,637 156x40 "84"
+  1369,629 172x2 fill #b8c0cc
+  1369,689 172x2 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1547,637 156x40 "66"
+  1539,629 172x2 fill #b8c0cc
+  1539,689 172x2 fill #b8c0cc
+  1539,630 2x60 fill #b8c0cc
+  1709,630 2x60 fill #b8c0cc
+  1717,637 156x40 "66"
+  1709,629 172x2 fill #b8c0cc
+  1709,689 172x2 fill #b8c0cc
+  1709,630 2x60 fill #b8c0cc
+  1879,630 2x60 fill #b8c0cc
+  397,637 286x40 "Toaster"
+  389,629 302x2 fill #b8c0cc
+  389,689 302x2 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  157,637 226x40 "West"
+  149,629 242x2 fill #b8c0cc
+  149,689 242x2 fill #b8c0cc
+  149,630 2x60 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  697,697 156x40 "350"
+  689,689 172x2 fill #b8c0cc
+  689,759 172x2 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  867,697 156x40 "342"
+  859,689 172x2 fill #b8c0cc
+  859,759 172x2 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1037,697 156x40 "334"
+  1029,689 172x2 fill #b8c0cc
+  1029,759 172x2 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1207,697 156x40 "326"
+  1199,689 172x2 fill #b8c0cc
+  1199,759 172x2 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1377,697 156x40 "318"
+  1369,689 172x2 fill #b8c0cc
+  1369,759 172x2 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1547,697 156x40 "292"
+  1539,689 172x2 fill #b8c0cc
+  1539,759 172x2 fill #b8c0cc
+  1539,690 2x70 fill #b8c0cc
+  1709,690 2x70 fill #b8c0cc
+  1717,697 156x40 "300"
+  1709,689 172x2 fill #b8c0cc
+  1709,759 172x2 fill #b8c0cc
+  1709,690 2x70 fill #b8c0cc
+  1879,690 2x70 fill #b8c0cc
+  157,697 526x40 "Total"
+  149,689 542x2 fill #b8c0cc
+  149,759 542x2 fill #b8c0cc
+  149,690 2x70 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  157,2767 1786x35 "Page 3 of 4"
+page 4
+  697,337 156x40 "Sep"
+  689,329 172x2 fill #b8c0cc
+  689,389 172x2 fill #b8c0cc
+  689,330 2x60 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  867,337 156x40 "Oct"
+  859,329 172x2 fill #b8c0cc
+  859,389 172x2 fill #b8c0cc
+  859,330 2x60 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1037,337 156x40 "Nov"
+  1029,329 172x2 fill #b8c0cc
+  1029,389 172x2 fill #b8c0cc
+  1029,330 2x60 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1207,337 156x40 "Dec"
+  1199,329 172x2 fill #b8c0cc
+  1199,389 172x2 fill #b8c0cc
+  1199,330 2x60 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1377,337 186x40 "Year"
+  1369,329 202x2 fill #b8c0cc
+  1369,389 202x2 fill #b8c0cc
+  1369,330 2x60 fill #b8c0cc
+  1569,330 2x60 fill #b8c0cc
+  697,277 866x40 "2026"
+  689,269 882x2 fill #b8c0cc
+  689,329 882x2 fill #b8c0cc
+  689,270 2x60 fill #b8c0cc
+  1569,270 2x60 fill #b8c0cc
+  1577,277 206x40 "Total"
+  1569,269 222x2 fill #b8c0cc
+  1569,389 222x2 fill #b8c0cc
+  1569,270 2x120 fill #b8c0cc
+  1789,270 2x120 fill #b8c0cc
+  157,343 526x40 "Region / product"
+  149,269 542x2 fill #b8c0cc
+  149,389 542x2 fill #b8c0cc
+  149,270 2x120 fill #b8c0cc
+  689,270 2x120 fill #b8c0cc
+  697,397 156x40 "90"
+  689,389 172x2 fill #b8c0cc
+  689,449 172x2 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  867,397 156x40 "70"
+  859,389 172x2 fill #b8c0cc
+  859,449 172x2 fill #b8c0cc
+  859,390 2x60 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1037,397 156x40 "70"
+  1029,389 172x2 fill #b8c0cc
+  1029,449 172x2 fill #b8c0cc
+  1029,390 2x60 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1207,397 156x40 "120"
+  1199,389 172x2 fill #b8c0cc
+  1199,449 172x2 fill #b8c0cc
+  1199,390 2x60 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1370,390 200x60 fill #f3f5f8
+  1377,397 186x40 "900"
+  1369,389 202x2 fill #b8c0cc
+  1369,449 202x2 fill #b8c0cc
+  1369,390 2x60 fill #b8c0cc
+  1569,390 2x60 fill #b8c0cc
+  1570,390 220x60 fill #dfe6ef
+  1577,397 206x40 "1,650"
+  1569,389 222x2 fill #b8c0cc
+  1569,449 222x2 fill #b8c0cc
+  1569,390 2x60 fill #b8c0cc
+  1789,390 2x60 fill #b8c0cc
+  397,397 286x40 "Lamp"
+  389,389 302x2 fill #b8c0cc
+  389,449 302x2 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  689,390 2x60 fill #b8c0cc
+  157,397 226x40 "East"
+  149,389 242x2 fill #b8c0cc
+  149,449 242x2 fill #b8c0cc
+  149,390 2x60 fill #b8c0cc
+  389,390 2x60 fill #b8c0cc
+  697,457 156x40 "52"
+  689,449 172x2 fill #b8c0cc
+  689,509 172x2 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  867,457 156x40 "52"
+  859,449 172x2 fill #b8c0cc
+  859,509 172x2 fill #b8c0cc
+  859,450 2x60 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1037,457 156x40 "68"
+  1029,449 172x2 fill #b8c0cc
+  1029,509 172x2 fill #b8c0cc
+  1029,450 2x60 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1207,457 156x40 "22"
+  1199,449 172x2 fill #b8c0cc
+  1199,509 172x2 fill #b8c0cc
+  1199,450 2x60 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1370,450 200x60 fill #f3f5f8
+  1377,457 186x40 "780"
+  1369,449 202x2 fill #b8c0cc
+  1369,509 202x2 fill #b8c0cc
+  1369,450 2x60 fill #b8c0cc
+  1569,450 2x60 fill #b8c0cc
+  1570,450 220x60 fill #dfe6ef
+  1577,457 206x40 "1,410"
+  1569,449 222x2 fill #b8c0cc
+  1569,509 222x2 fill #b8c0cc
+  1569,450 2x60 fill #b8c0cc
+  1789,450 2x60 fill #b8c0cc
+  397,457 286x40 "Kettle"
+  389,449 302x2 fill #b8c0cc
+  389,509 302x2 fill #b8c0cc
+  389,450 2x60 fill #b8c0cc
+  689,450 2x60 fill #b8c0cc
+  697,517 156x40 "18"
+  689,509 172x2 fill #b8c0cc
+  689,569 172x2 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  867,517 156x40 "42"
+  859,509 172x2 fill #b8c0cc
+  859,569 172x2 fill #b8c0cc
+  859,510 2x60 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1037,517 156x40 "38"
+  1029,509 172x2 fill #b8c0cc
+  1029,569 172x2 fill #b8c0cc
+  1029,510 2x60 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1207,517 156x40 "38"
+  1199,509 172x2 fill #b8c0cc
+  1199,569 172x2 fill #b8c0cc
+  1199,510 2x60 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1370,510 200x60 fill #f3f5f8
+  1377,517 186x40 "720"
+  1369,509 202x2 fill #b8c0cc
+  1369,569 202x2 fill #b8c0cc
+  1369,510 2x60 fill #b8c0cc
+  1569,510 2x60 fill #b8c0cc
+  1570,510 220x60 fill #dfe6ef
+  1577,517 206x40 "1,590"
+  1569,509 222x2 fill #b8c0cc
+  1569,569 222x2 fill #b8c0cc
+  1569,510 2x60 fill #b8c0cc
+  1789,510 2x60 fill #b8c0cc
+  397,517 286x40 "Radio"
+  389,509 302x2 fill #b8c0cc
+  389,569 302x2 fill #b8c0cc
+  389,510 2x60 fill #b8c0cc
+  689,510 2x60 fill #b8c0cc
+  157,457 226x40 "North"
+  149,449 242x2 fill #b8c0cc
+  149,569 242x2 fill #b8c0cc
+  149,450 2x120 fill #b8c0cc
+  389,450 2x120 fill #b8c0cc
+  697,577 156x40 "34"
+  689,569 172x2 fill #b8c0cc
+  689,629 172x2 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  867,577 156x40 "66"
+  859,569 172x2 fill #b8c0cc
+  859,629 172x2 fill #b8c0cc
+  859,570 2x60 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1037,577 156x40 "54"
+  1029,569 172x2 fill #b8c0cc
+  1029,629 172x2 fill #b8c0cc
+  1029,570 2x60 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1207,577 156x40 "96"
+  1199,569 172x2 fill #b8c0cc
+  1199,629 172x2 fill #b8c0cc
+  1199,570 2x60 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1370,570 200x60 fill #f3f5f8
+  1377,577 186x40 "660"
+  1369,569 202x2 fill #b8c0cc
+  1369,629 202x2 fill #b8c0cc
+  1369,570 2x60 fill #b8c0cc
+  1569,570 2x60 fill #b8c0cc
+  1570,570 220x60 fill #dfe6ef
+  1577,577 206x40 "1,470"
+  1569,569 222x2 fill #b8c0cc
+  1569,629 222x2 fill #b8c0cc
+  1569,570 2x60 fill #b8c0cc
+  1789,570 2x60 fill #b8c0cc
+  397,577 286x40 "Desk fan"
+  389,569 302x2 fill #b8c0cc
+  389,629 302x2 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  689,570 2x60 fill #b8c0cc
+  157,577 226x40 "South"
+  149,569 242x2 fill #b8c0cc
+  149,629 242x2 fill #b8c0cc
+  149,570 2x60 fill #b8c0cc
+  389,570 2x60 fill #b8c0cc
+  697,637 156x40 "114"
+  689,629 172x2 fill #b8c0cc
+  689,689 172x2 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  867,637 156x40 "86"
+  859,629 172x2 fill #b8c0cc
+  859,689 172x2 fill #b8c0cc
+  859,630 2x60 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1037,637 156x40 "94"
+  1029,629 172x2 fill #b8c0cc
+  1029,689 172x2 fill #b8c0cc
+  1029,630 2x60 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1207,637 156x40 "56"
+  1199,629 172x2 fill #b8c0cc
+  1199,689 172x2 fill #b8c0cc
+  1199,630 2x60 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1370,630 200x60 fill #f3f5f8
+  1377,637 186x40 "840"
+  1369,629 202x2 fill #b8c0cc
+  1369,689 202x2 fill #b8c0cc
+  1369,630 2x60 fill #b8c0cc
+  1569,630 2x60 fill #b8c0cc
+  1570,630 220x60 fill #dfe6ef
+  1577,637 206x40 "1,530"
+  1569,629 222x2 fill #b8c0cc
+  1569,689 222x2 fill #b8c0cc
+  1569,630 2x60 fill #b8c0cc
+  1789,630 2x60 fill #b8c0cc
+  397,637 286x40 "Toaster"
+  389,629 302x2 fill #b8c0cc
+  389,689 302x2 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  689,630 2x60 fill #b8c0cc
+  157,637 226x40 "West"
+  149,629 242x2 fill #b8c0cc
+  149,689 242x2 fill #b8c0cc
+  149,630 2x60 fill #b8c0cc
+  389,630 2x60 fill #b8c0cc
+  697,697 156x40 "308"
+  689,689 172x2 fill #b8c0cc
+  689,759 172x2 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  867,697 156x40 "316"
+  859,689 172x2 fill #b8c0cc
+  859,759 172x2 fill #b8c0cc
+  859,690 2x70 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1037,697 156x40 "324"
+  1029,689 172x2 fill #b8c0cc
+  1029,759 172x2 fill #b8c0cc
+  1029,690 2x70 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1207,697 156x40 "332"
+  1199,689 172x2 fill #b8c0cc
+  1199,759 172x2 fill #b8c0cc
+  1199,690 2x70 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1377,697 186x40 "3,900"
+  1369,689 202x2 fill #b8c0cc
+  1369,759 202x2 fill #b8c0cc
+  1369,690 2x70 fill #b8c0cc
+  1569,690 2x70 fill #b8c0cc
+  1577,697 206x40 "7,650"
+  1569,689 222x2 fill #b8c0cc
+  1569,759 222x2 fill #b8c0cc
+  1569,690 2x70 fill #b8c0cc
+  1789,690 2x70 fill #b8c0cc
+  157,697 526x40 "Total"
+  149,689 542x2 fill #b8c0cc
+  149,759 542x2 fill #b8c0cc
+  149,690 2x70 fill #b8c0cc
+  689,690 2x70 fill #b8c0cc
+  157,2767 1786x35 "Page 4 of 4"

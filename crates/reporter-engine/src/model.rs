@@ -1,0 +1,422 @@
+//! The saved report definition. These types are the file format, so changes to them
+//! must stay readable for existing reports or raise [`SCHEMA_VERSION`].
+
+use crate::units::Um;
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// A property that is either a fixed value or an `=expression` evaluated per instance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Prop<T> {
+    Literal(T),
+    Expr(String),
+}
+
+impl<T> From<T> for Prop<T> {
+    fn from(value: T) -> Self {
+        Prop::Literal(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub schema_version: u32,
+    pub name: String,
+    #[serde(default)]
+    pub page: PageSetup,
+    #[serde(default)]
+    pub locale: LocaleSettings,
+    #[serde(default)]
+    pub parameters: Vec<Parameter>,
+    #[serde(default)]
+    pub datasets: Vec<Dataset>,
+    /// Functions callable from any expression.
+    #[serde(default)]
+    pub script: String,
+    #[serde(default)]
+    pub page_header: Section,
+    pub body: Section,
+    #[serde(default)]
+    pub page_footer: Section,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PageSetup {
+    pub width: Um,
+    pub height: Um,
+    pub margin_top: Um,
+    pub margin_right: Um,
+    pub margin_bottom: Um,
+    pub margin_left: Um,
+}
+
+impl Default for PageSetup {
+    fn default() -> Self {
+        PageSetup {
+            width: Um::mm(210),
+            height: Um::mm(297),
+            margin_top: Um::mm(15),
+            margin_right: Um::mm(15),
+            margin_bottom: Um::mm(15),
+            margin_left: Um::mm(15),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LocaleSettings {
+    pub language: String,
+    pub currency: String,
+    pub time_zone: String,
+}
+
+impl Default for LocaleSettings {
+    fn default() -> Self {
+        LocaleSettings { language: "en-US".into(), currency: "USD".into(), time_zone: "UTC".into() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataType {
+    Text,
+    Integer,
+    Decimal,
+    Boolean,
+    Date,
+    DateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(rename = "type")]
+    pub data_type: DataType,
+    #[serde(default)]
+    pub multi: bool,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dataset {
+    pub name: String,
+    /// Column types that replace whatever the source reports.
+    #[serde(default)]
+    pub column_types: Vec<ColumnType>,
+    /// Script that receives `rows` and returns the rows to report on.
+    #[serde(default)]
+    pub transform: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnType {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub data_type: DataType,
+}
+
+/// A page header, page footer or the body. The height is fixed for headers and footers
+/// and a minimum for the body.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Section {
+    pub height: Um,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub name: String,
+    #[serde(default)]
+    pub x: Um,
+    #[serde(default)]
+    pub y: Um,
+    pub width: Um,
+    pub height: Um,
+    #[serde(default = "visible_by_default")]
+    pub visible: Prop<bool>,
+    #[serde(flatten)]
+    pub kind: ItemKind,
+}
+
+fn visible_by_default() -> Prop<bool> {
+    Prop::Literal(true)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ItemKind {
+    Text(TextBox),
+    Line(LineItem),
+    Rectangle(Rectangle),
+    Image(ImageItem),
+    Barcode(Barcode),
+    Tablix(Box<Tablix>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextBox {
+    /// Literal text, or an expression when it starts with `=`.
+    pub text: String,
+    /// For example `N2`, `C2`, `P1`, `d` or `yyyy-MM-dd`.
+    pub format: Option<String>,
+    pub style: Style,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Style {
+    pub font: FontFamily,
+    /// Points.
+    pub size: Prop<f32>,
+    pub bold: Prop<bool>,
+    pub italic: Prop<bool>,
+    pub color: String,
+    pub background: Option<String>,
+    pub align: Align,
+    pub valign: VAlign,
+    pub padding: Um,
+    pub border: Borders,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style {
+            font: FontFamily::Sans,
+            size: Prop::Literal(9.0),
+            bold: false.into(),
+            italic: false.into(),
+            color: "#000000".into(),
+            background: None,
+            align: Align::Auto,
+            valign: VAlign::Top,
+            padding: Um(700),
+            border: Borders::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontFamily {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+    #[serde(untagged)]
+    Named(String),
+}
+
+/// `Auto` puts numbers on the right and everything else on the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    #[default]
+    Auto,
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VAlign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Borders {
+    pub top: Option<Border>,
+    pub right: Option<Border>,
+    pub bottom: Option<Border>,
+    pub left: Option<Border>,
+}
+
+impl Borders {
+    pub fn all(border: Border) -> Self {
+        Borders {
+            top: Some(border.clone()),
+            right: Some(border.clone()),
+            bottom: Some(border.clone()),
+            left: Some(border),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Border {
+    pub width: Um,
+    #[serde(default = "black")]
+    pub color: String,
+}
+
+fn black() -> String {
+    "#000000".into()
+}
+
+/// Runs from the top-left corner of the item to its bottom-right corner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LineItem {
+    pub thickness: Um,
+    #[serde(default = "black")]
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rectangle {
+    pub background: Option<String>,
+    pub border: Borders,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageItem {
+    /// An asset name or a `data:` URI, or an expression producing either.
+    pub source: String,
+    #[serde(default)]
+    pub fit: Fit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    #[default]
+    Contain,
+    Stretch,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Barcode {
+    pub value: String,
+    pub symbology: Symbology,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Symbology {
+    Code128,
+    Code39,
+    Ean13,
+    Qr,
+}
+
+/// A data region covering tables and matrices. `rows` and `columns` form a body grid.
+/// The leaves of `row_groups` map to body rows in order, and the leaves of
+/// `column_groups` map to body columns in order. A plain table has only static column
+/// members.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tablix {
+    pub dataset: String,
+    #[serde(default)]
+    pub filter: Option<String>,
+    pub columns: Vec<Um>,
+    pub rows: Vec<TablixRow>,
+    pub row_groups: Vec<Member>,
+    /// Empty means one static member per column.
+    #[serde(default)]
+    pub column_groups: Vec<Member>,
+    /// Widths of the columns holding row-group headers, outermost first.
+    #[serde(default)]
+    pub row_header_widths: Vec<Um>,
+    /// Heights of the rows holding column-group headers, outermost first.
+    #[serde(default)]
+    pub column_header_heights: Vec<Um>,
+    /// Fills the space above the row headers and left of the column headers.
+    #[serde(default)]
+    pub corner: Cell,
+    /// Shown in place of the region when the dataset has no rows.
+    #[serde(default)]
+    pub no_rows_text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TablixRow {
+    /// Minimum height. The row grows with its content.
+    pub height: Um,
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cell {
+    /// The cells covered by a span are still present in the row and are ignored.
+    pub col_span: usize,
+    /// Fills the cell. Lines and nested tablixes are not allowed.
+    pub content: Option<ItemKind>,
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Cell { col_span: 1, content: None }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Member {
+    /// `None` is a static row or column that appears once per parent instance.
+    pub group: Option<Group>,
+    pub header: Option<Cell>,
+    pub children: Vec<Member>,
+    pub visible: Option<Prop<bool>>,
+    /// Static row members only: print again at the top of each page the parent continues on.
+    pub repeat: bool,
+    /// Row groups only: start on a new page rather than split, if the group fits on one.
+    pub keep_together: bool,
+    /// Row groups only.
+    pub page_break: PageBreak,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    /// Usable as the scope of an aggregate.
+    pub name: String,
+    /// Grouping expressions, without the leading `=`. Empty means one instance per row.
+    #[serde(default)]
+    pub by: Vec<String>,
+    /// Empty keeps the order of first appearance.
+    #[serde(default)]
+    pub sort: Vec<Sort>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sort {
+    pub by: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageBreak {
+    #[default]
+    None,
+    Before,
+    Between,
+    After,
+}

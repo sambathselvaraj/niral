@@ -1,0 +1,110 @@
+#![allow(dead_code)]
+
+use reporter_engine::display::{DisplayList, Prim};
+use reporter_engine::model::Report;
+use reporter_engine::text::Fonts;
+use reporter_engine::value::DataTable;
+use reporter_engine::{Input, RenderError, Warning};
+use serde_json::{Value as Json, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub fn input<'a>(data: &Json, fonts: &'a Fonts) -> Input<'a> {
+    let tables = data.as_object().unwrap().iter();
+    Input {
+        data: tables.map(|(n, t)| (n.clone(), DataTable::from_json(t).unwrap())).collect(),
+        params: Default::default(),
+        assets: HashMap::from([("logo.png".into(), Arc::new(fixture_bytes("logo.png")))]),
+        fonts,
+        user: "tester".into(),
+        run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
+        control: Default::default(),
+    }
+}
+
+pub fn fixture_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name)
+}
+
+fn fixture_bytes(name: &str) -> Vec<u8> {
+    std::fs::read(fixture_path(name)).unwrap()
+}
+
+pub fn fixture(name: &str) -> (Report, Json) {
+    let report = serde_json::from_slice(&fixture_bytes(&format!("{name}.json"))).unwrap();
+    let data = serde_json::from_slice(&fixture_bytes(&format!("{name}.data.json"))).unwrap();
+    (report, data)
+}
+
+/// A page whose body is exactly 100 mm wide and 100 mm high.
+pub fn report(items: Json) -> Report {
+    serde_json::from_value(json!({
+        "schema_version": 1,
+        "name": "Test",
+        "page": {"width": 120000, "height": 120000, "margin_top": 10000, "margin_right": 10000,
+                 "margin_bottom": 10000, "margin_left": 10000},
+        "datasets": [{"name": "D"}],
+        "body": {"items": items}
+    }))
+    .unwrap()
+}
+
+/// Rows of `k` (text) and `n` (integer).
+pub fn rows(rows: &[(&str, i64)]) -> Json {
+    json!({"D": {
+        "columns": [{"name": "k", "type": "text"}, {"name": "n", "type": "integer"}],
+        "rows": rows.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>()
+    }})
+}
+
+pub fn try_layout(
+    report: &Report,
+    data: &Json,
+) -> Result<(DisplayList, Vec<Warning>), RenderError> {
+    reporter_engine::layout(report, input(data, &Fonts::bundled()))
+}
+
+pub struct Out {
+    pub list: DisplayList,
+    pub warnings: Vec<Warning>,
+}
+
+pub fn layout(report: &Report, data: &Json) -> Out {
+    let (list, warnings) = try_layout(report, data).unwrap();
+    Out { list, warnings }
+}
+
+impl Out {
+    /// The text on each page, in drawing order.
+    pub fn texts(&self) -> Vec<Vec<&str>> {
+        self.list
+            .pages
+            .iter()
+            .map(|p| {
+                p.prims
+                    .iter()
+                    .filter_map(|prim| match prim {
+                        Prim::Text { text, line, .. } => Some(text.line_text(*line)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Page and top, in micrometres below the top margin, of the first line reading `needle`.
+    pub fn find(&self, needle: &str) -> (usize, i64) {
+        self.position(needle).unwrap_or_else(|| panic!("\"{needle}\" not found"))
+    }
+
+    pub fn position(&self, needle: &str) -> Option<(usize, i64)> {
+        self.list.pages.iter().enumerate().find_map(|(i, page)| {
+            page.prims.iter().find_map(|prim| match prim {
+                Prim::Text { rect, text, line, .. } if text.line_text(*line) == needle => {
+                    Some((i, rect.y.0 - 10_000))
+                }
+                _ => None,
+            })
+        })
+    }
+}

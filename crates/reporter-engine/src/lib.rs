@@ -1,0 +1,131 @@
+//! Turns a report definition and its data into a PDF. Does no I/O of its own.
+
+mod barcode;
+mod compile;
+pub mod control;
+pub mod display;
+mod expr;
+pub mod format;
+pub mod image;
+mod layout;
+pub mod model;
+pub mod pdf;
+pub mod text;
+pub mod units;
+pub mod value;
+
+pub use compile::Problem;
+pub use control::{Control, Stop};
+pub use expr::ParamValue;
+pub use layout::{MAX_PAGES, Warning};
+
+use chrono::{DateTime, Utc};
+use display::DisplayList;
+use expr::{Context, DataSets, EvalError, RunInfo, Scripts};
+use format::Locale;
+use model::Report;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use text::{Fonts, Shaper};
+use value::DataTable;
+
+/// Everything a render needs besides the report itself.
+pub struct Input<'a> {
+    pub data: HashMap<String, DataTable>,
+    pub params: BTreeMap<String, ParamValue>,
+    /// Images by name.
+    pub assets: HashMap<String, Arc<Vec<u8>>>,
+    pub fonts: &'a Fonts,
+    pub user: String,
+    pub run_at: DateTime<Utc>,
+    pub control: Arc<Control>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("the report has {} problem(s)", .0.len())]
+    Invalid(Vec<Problem>),
+    #[error(transparent)]
+    Stopped(#[from] Stop),
+    #[error("dataset \"{dataset}\": {message}")]
+    Data { dataset: String, message: String },
+    #[error("the report is longer than {MAX_PAGES} pages")]
+    TooLong,
+    #[error("{0}")]
+    Pdf(String),
+}
+
+#[derive(Debug)]
+pub struct Rendered {
+    pub pdf: Vec<u8>,
+    pub pages: usize,
+    pub warnings: Vec<Warning>,
+}
+
+/// Finds problems without needing any data.
+pub fn check(report: &Report, fonts: &Fonts) -> Vec<Problem> {
+    let started = start(report, BTreeMap::new(), String::new(), Utc::now(), Arc::default());
+    let result = started.and_then(|(mut scripts, _)| compile::compile(report, &mut scripts, fonts));
+    result.err().unwrap_or_default()
+}
+
+pub fn render(report: &Report, input: Input) -> Result<Rendered, RenderError> {
+    let created = input.run_at;
+    let (list, warnings) = layout(report, input)?;
+    let info = pdf::Info { title: &report.name, language: &report.locale.language, created };
+    let pdf = pdf::write(&list, &info).map_err(RenderError::Pdf)?;
+    Ok(Rendered { pdf, pages: list.pages.len(), warnings })
+}
+
+/// Runs everything except writing the PDF.
+pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning>), RenderError> {
+    let Input { mut data, params, assets, fonts, user, run_at, control } = input;
+    let (mut scripts, locale) =
+        start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
+    let compiled = compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?;
+
+    let mut tables = Vec::with_capacity(report.datasets.len());
+    for dataset in &report.datasets {
+        let fail = |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
+        let table = data.remove(&dataset.name).ok_or_else(|| fail("no data was loaded".into()))?;
+        let mut table = table.with_types(&dataset.column_types).map_err(fail)?;
+        if let Some(transform) = &dataset.transform {
+            table = scripts.transform(transform, &table).map_err(|e| match e {
+                EvalError::Stop(stop) => stop.into(),
+                EvalError::Expr(e) => fail(format!("transform: {e}")),
+            })?;
+        }
+        tables.push((dataset.name.clone(), Arc::new(table)));
+    }
+
+    // Components outside a table read the first dataset.
+    let main = report.datasets.first().map(|d| d.name.as_str());
+    let context = Context::new(Arc::new(DataSets::new(tables)), main);
+    let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, Shaper::new(fonts));
+    renderer.run(report, &compiled, &context).map_err(|e| match e {
+        layout::LayoutError::Stop(stop) => stop.into(),
+        layout::LayoutError::TooLong => RenderError::TooLong,
+    })
+}
+
+fn start(
+    report: &Report,
+    params: BTreeMap<String, ParamValue>,
+    user: String,
+    run_at: DateTime<Utc>,
+    control: Arc<Control>,
+) -> Result<(Scripts, Locale), Vec<Problem>> {
+    let problem = |component: &str, message, line, column| {
+        vec![Problem { component: component.into(), message, line, column }]
+    };
+    let locale = Locale::new(&report.locale).map_err(|m| problem("", m, 0, 0))?;
+    let info = RunInfo {
+        report_name: report.name.clone(),
+        user,
+        run_at: format::local(run_at, locale.time_zone),
+        params,
+    };
+    let scripts = Scripts::new(&report.script, info, locale.clone(), control)
+        .map_err(|e| problem("Report script", e.message, e.line, e.column))?;
+    Ok((scripts, locale))
+}

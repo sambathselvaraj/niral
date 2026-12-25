@@ -1,0 +1,27 @@
+[package]
+name = "reporter-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+barcoders = "2"
+base64 = "0.22"
+chrono.workspace = true
+chrono-tz.workspace = true
+krilla = { version = "0.8.2", features = ["raster-images"] }
+parley = "0.14"
+qrcode = { version = "0.15", default-features = false }
+rhai = { version = "1.27", features = ["sync", "decimal", "no_float", "no_module", "no_time", "serde"] }
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+
+[dev-dependencies]
+png = "0.18"
+
+[lints]
+workspace = true

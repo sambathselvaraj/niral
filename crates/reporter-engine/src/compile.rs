@@ -1,0 +1,552 @@
+//! Checks a report definition and compiles its expressions, collecting every problem
+//! rather than stopping at the first.
+
+use crate::display::{Color, Rect};
+use crate::expr::{Expr, Scripts};
+use crate::model::{self, *};
+use crate::text::{Fonts, MONO, SANS, SERIF};
+use crate::units::Um;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Something wrong with a report definition.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Problem {
+    /// The component or dataset at fault. Empty for the report as a whole.
+    pub component: String,
+    pub message: String,
+    /// Position within the expression or script, or 0.
+    pub line: usize,
+    pub column: usize,
+}
+
+pub(crate) enum CProp<T> {
+    Fixed(T),
+    Expr(Expr),
+}
+
+pub(crate) struct CReport {
+    pub header: Vec<CItem>,
+    pub body: Vec<CItem>,
+    pub footer: Vec<CItem>,
+}
+
+pub(crate) struct CItem {
+    pub name: Arc<str>,
+    pub rect: Rect,
+    pub visible: CProp<bool>,
+    pub kind: CKind,
+}
+
+pub(crate) enum CKind {
+    Text(Box<CText>),
+    Line { thickness: Um, color: CProp<Color> },
+    Rectangle(Box<CRectangle>),
+    Image { source: CProp<Arc<str>>, fit: Fit },
+    Barcode { value: CProp<Arc<str>>, symbology: Symbology },
+    Tablix(Box<CTablix>),
+}
+
+pub(crate) struct CText {
+    pub text: CProp<Arc<str>>,
+    pub format: String,
+    pub style: CStyle,
+}
+
+pub(crate) type CBorders = [Option<(Um, CProp<Color>)>; 4];
+
+pub(crate) struct CStyle {
+    pub family: Arc<str>,
+    pub size: CProp<f32>,
+    pub bold: CProp<bool>,
+    pub italic: CProp<bool>,
+    pub color: CProp<Color>,
+    pub background: Option<CProp<Color>>,
+    pub align: Align,
+    pub valign: VAlign,
+    pub padding: Um,
+    pub border: CBorders,
+}
+
+pub(crate) struct CRectangle {
+    pub background: Option<CProp<Color>>,
+    pub border: CBorders,
+    pub items: Vec<CItem>,
+}
+
+pub(crate) struct CTablix {
+    pub dataset: String,
+    pub filter: Option<Expr>,
+    pub columns: Vec<Um>,
+    pub rows: Vec<CRow>,
+    pub row_members: Vec<CMember>,
+    pub column_members: Vec<CMember>,
+    pub row_header_widths: Vec<Um>,
+    pub column_header_heights: Vec<Um>,
+    pub corner: CCell,
+    pub no_rows_text: Option<Arc<str>>,
+    /// Whether a page may start at body column `i`: false inside a column span.
+    pub can_break_before: Vec<bool>,
+}
+
+pub(crate) struct CRow {
+    pub height: Um,
+    pub cells: Vec<CCell>,
+}
+
+pub(crate) struct CCell {
+    pub name: Arc<str>,
+    pub span: usize,
+    pub content: Option<CKind>,
+}
+
+pub(crate) struct CMember {
+    pub name: Arc<str>,
+    pub group: Option<CGroup>,
+    pub header: Option<CCell>,
+    pub children: Vec<CMember>,
+    pub visible: Option<CProp<bool>>,
+    pub repeat: bool,
+    pub keep_together: bool,
+    pub page_break: PageBreak,
+    /// For a leaf, its body row or column.
+    pub leaf: Option<usize>,
+    /// A static row with a group after it: it must not be stranded at the end of a page.
+    pub leads: bool,
+    /// Header levels below this member.
+    pub header_levels_below: usize,
+}
+
+pub(crate) struct CGroup {
+    pub name: String,
+    pub by: Vec<Expr>,
+    pub sort: Vec<(Expr, bool)>,
+}
+
+pub(crate) fn compile(
+    report: &Report,
+    scripts: &mut Scripts,
+    fonts: &Fonts,
+) -> Result<CReport, Vec<Problem>> {
+    let mut c = Compiler {
+        report,
+        scripts,
+        fonts,
+        problems: Vec::new(),
+        names: HashSet::new(),
+        in_page_section: false,
+    };
+    c.report_settings();
+    let body = c.items(&report.body.items, Place::Body);
+    c.in_page_section = true;
+    let header = c.items(&report.page_header.items, Place::Fixed);
+    let footer = c.items(&report.page_footer.items, Place::Fixed);
+    if c.problems.is_empty() { Ok(CReport { header, body, footer }) } else { Err(c.problems) }
+}
+
+/// Decides what may be nested where.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Body,
+    /// Page sections and tablix cells, which cannot hold a tablix.
+    Fixed,
+}
+
+struct Compiler<'a> {
+    report: &'a Report,
+    scripts: &'a mut Scripts,
+    fonts: &'a Fonts,
+    problems: Vec<Problem>,
+    names: HashSet<String>,
+    in_page_section: bool,
+}
+
+impl Compiler<'_> {
+    fn problem(&mut self, component: &str, message: impl Into<String>) {
+        self.problems.push(Problem {
+            component: component.into(),
+            message: message.into(),
+            line: 0,
+            column: 0,
+        });
+    }
+
+    fn report_settings(&mut self) {
+        let r = self.report;
+        if r.schema_version == 0 || r.schema_version > SCHEMA_VERSION {
+            self.problem("", format!("schema version {} is not supported", r.schema_version));
+        }
+        let p = &r.page;
+        let margins = [p.margin_top, p.margin_right, p.margin_bottom, p.margin_left];
+        let sections = [r.page_header.height, r.page_footer.height, r.body.height];
+        if margins.iter().chain(&sections).any(|u| *u < Um::ZERO) {
+            self.problem("", "margins and section heights cannot be negative");
+        }
+        let width = p.width - p.margin_left - p.margin_right;
+        let height =
+            p.height - p.margin_top - p.margin_bottom - r.page_header.height - r.page_footer.height;
+        if width < Um::mm(10) || height < Um::mm(10) {
+            self.problem("", "the margins, header and footer leave no room for the body");
+        }
+        if p.width > Um::mm(5000) || p.height > Um::mm(5000) {
+            self.problem("", "the page is larger than 5 metres");
+        }
+        let mut seen = HashSet::new();
+        for d in &r.datasets {
+            if !seen.insert(&d.name) {
+                self.problem(&d.name, "two datasets have this name");
+            }
+        }
+    }
+
+    fn expr(&mut self, component: &str, property: &str, source: &str) -> Option<Expr> {
+        match self.scripts.compile(source, self.in_page_section) {
+            Ok(expr) => Some(expr),
+            Err(e) => {
+                self.problems.push(Problem {
+                    component: component.into(),
+                    message: format!("{property}: {}", e.message),
+                    line: e.line,
+                    column: e.column,
+                });
+                None
+            }
+        }
+    }
+
+    fn prop<T: Clone>(
+        &mut self,
+        component: &str,
+        property: &str,
+        prop: &Prop<T>,
+        fallback: T,
+    ) -> CProp<T> {
+        match prop {
+            Prop::Literal(value) => CProp::Fixed(value.clone()),
+            Prop::Expr(source) => match source.strip_prefix('=') {
+                Some(source) => self
+                    .expr(component, property, source)
+                    .map_or(CProp::Fixed(fallback), CProp::Expr),
+                None => {
+                    self.problem(component, format!("{property}: \"{source}\" is not valid"));
+                    CProp::Fixed(fallback)
+                }
+            },
+        }
+    }
+
+    fn text_prop(&mut self, component: &str, property: &str, text: &str) -> CProp<Arc<str>> {
+        match text.strip_prefix('=') {
+            Some(source) => self
+                .expr(component, property, source)
+                .map_or_else(|| CProp::Fixed("".into()), CProp::Expr),
+            None => CProp::Fixed(text.into()),
+        }
+    }
+
+    fn color(&mut self, component: &str, property: &str, text: &str) -> CProp<Color> {
+        if let Some(source) = text.strip_prefix('=') {
+            return self
+                .expr(component, property, source)
+                .map_or(CProp::Fixed(Color::default()), CProp::Expr);
+        }
+        CProp::Fixed(Color::parse(text).unwrap_or_else(|| {
+            self.problem(component, format!("{property}: \"{text}\" is not a colour"));
+            Color::default()
+        }))
+    }
+
+    fn borders(&mut self, component: &str, borders: &Borders) -> CBorders {
+        [&borders.top, &borders.right, &borders.bottom, &borders.left].map(|b| {
+            let b = b.as_ref()?;
+            Some((b.width, self.color(component, "border colour", &b.color)))
+        })
+    }
+
+    fn style(&mut self, component: &str, style: &Style) -> CStyle {
+        let family = match &style.font {
+            FontFamily::Sans => SANS,
+            FontFamily::Serif => SERIF,
+            FontFamily::Mono => MONO,
+            FontFamily::Named(name) => {
+                if !self.fonts.has(name) {
+                    self.problem(component, format!("the font \"{name}\" is not installed"));
+                }
+                name
+            }
+        };
+        if matches!(style.size, Prop::Literal(size) if !(1.0..=500.0).contains(&size)) {
+            self.problem(component, "the font size must be between 1 and 500");
+        }
+        CStyle {
+            family: family.into(),
+            size: self.prop(component, "font size", &style.size, 9.0),
+            bold: self.prop(component, "bold", &style.bold, false),
+            italic: self.prop(component, "italic", &style.italic, false),
+            color: self.color(component, "colour", &style.color),
+            background: style.background.as_ref().map(|b| self.color(component, "background", b)),
+            align: style.align,
+            valign: style.valign,
+            padding: style.padding.max(Um::ZERO),
+            border: self.borders(component, &style.border),
+        }
+    }
+
+    fn items(&mut self, items: &[Item], place: Place) -> Vec<CItem> {
+        items.iter().map(|item| self.item(item, place)).collect()
+    }
+
+    fn item(&mut self, item: &Item, place: Place) -> CItem {
+        let name = &item.name;
+        if name.is_empty() {
+            self.problem("", "a component has no name");
+        } else if !self.names.insert(name.clone()) {
+            self.problem(name, "two components have this name");
+        }
+        if [item.x, item.y, item.width, item.height].iter().any(|u| *u < Um::ZERO) {
+            self.problem(name, "position and size cannot be negative");
+        }
+        CItem {
+            name: name.as_str().into(),
+            rect: Rect::new(item.x, item.y, item.width, item.height),
+            visible: self.prop(name, "visible", &item.visible, true),
+            kind: self.kind(name, &item.kind, place),
+        }
+    }
+
+    fn kind(&mut self, name: &str, kind: &ItemKind, place: Place) -> CKind {
+        match kind {
+            ItemKind::Text(t) => CKind::Text(Box::new(CText {
+                text: self.text_prop(name, "text", &t.text),
+                format: t.format.clone().unwrap_or_default(),
+                style: self.style(name, &t.style),
+            })),
+            ItemKind::Line(l) => {
+                CKind::Line { thickness: l.thickness, color: self.color(name, "colour", &l.color) }
+            }
+            ItemKind::Rectangle(r) => CKind::Rectangle(Box::new(CRectangle {
+                background: r.background.as_ref().map(|b| self.color(name, "background", b)),
+                border: self.borders(name, &r.border),
+                items: self.items(&r.items, place),
+            })),
+            ItemKind::Image(i) => {
+                CKind::Image { source: self.text_prop(name, "source", &i.source), fit: i.fit }
+            }
+            ItemKind::Barcode(b) => CKind::Barcode {
+                value: self.text_prop(name, "value", &b.value),
+                symbology: b.symbology,
+            },
+            ItemKind::Tablix(t) => {
+                if place == Place::Fixed {
+                    self.problem(name, "a table cannot be inside a cell, page header or footer");
+                }
+                CKind::Tablix(Box::new(self.tablix(name, t)))
+            }
+        }
+    }
+
+    fn cell(&mut self, name: String, cell: &Cell) -> CCell {
+        if matches!(cell.content, Some(ItemKind::Line(_))) {
+            self.problem(&name, "a cell cannot hold a line; use a border");
+        }
+        CCell {
+            span: cell.col_span.max(1),
+            content: cell.content.as_ref().map(|k| self.kind(&name, k, Place::Fixed)),
+            name: name.into(),
+        }
+    }
+
+    fn tablix(&mut self, name: &str, t: &Tablix) -> CTablix {
+        if !self.report.datasets.iter().any(|d| d.name == t.dataset) {
+            self.problem(name, format!("there is no dataset \"{}\"", t.dataset));
+        }
+        if t.columns.is_empty() || t.rows.is_empty() {
+            self.problem(name, "a table needs at least one row and one column");
+        }
+        if t.columns.iter().chain(&t.row_header_widths).any(|w| *w < Um(1000)) {
+            self.problem(name, "columns must be at least 1 mm wide");
+        }
+        let heights = t.rows.iter().map(|r| &r.height).chain(&t.column_header_heights);
+        if heights.into_iter().any(|h| *h < Um::ZERO) {
+            self.problem(name, "row heights cannot be negative");
+        }
+
+        let static_columns = vec![Member::default(); t.columns.len()];
+        let columns = if t.column_groups.is_empty() { &static_columns } else { &t.column_groups };
+        let mut groups = HashSet::new();
+        let row_members =
+            self.members(name, "row", &t.row_groups, t.row_header_widths.len(), &mut groups);
+        let column_members =
+            self.members(name, "column", columns, t.column_header_heights.len(), &mut groups);
+        for (what, members, expected) in
+            [("row", &row_members, t.rows.len()), ("column", &column_members, t.columns.len())]
+        {
+            let found = leaves(members);
+            if found != expected {
+                self.problem(
+                    name,
+                    format!(
+                        "the {what} groups describe {found} {what}s but the table has {expected}"
+                    ),
+                );
+            }
+        }
+
+        // A span is only meaningful over columns that always sit next to each other.
+        let static_leaf: Vec<bool> = static_leaves(&column_members, false);
+        let mut can_break_before = vec![true; t.columns.len()];
+        let mut rows = Vec::with_capacity(t.rows.len());
+        for (r, row) in t.rows.iter().enumerate() {
+            if row.cells.len() != t.columns.len() {
+                self.problem(
+                    name,
+                    format!(
+                        "row {} has {} cells for {} columns",
+                        r + 1,
+                        row.cells.len(),
+                        t.columns.len()
+                    ),
+                );
+            }
+            let mut cells = Vec::with_capacity(row.cells.len());
+            for (i, cell) in row.cells.iter().enumerate() {
+                let label = format!("{name}, row {}, column {}", r + 1, i + 1);
+                let span = i..(i + cell.col_span.max(1));
+                if span.len() > 1 {
+                    let fits = span.end <= t.columns.len();
+                    if !fits || !span.clone().all(|c| static_leaf.get(c) == Some(&true)) {
+                        self.problem(&label, "a cell can only span ordinary columns of the table");
+                    } else {
+                        can_break_before[i + 1..span.end].fill(false);
+                    }
+                }
+                cells.push(self.cell(label, cell));
+            }
+            rows.push(CRow { height: row.height, cells });
+        }
+
+        CTablix {
+            dataset: t.dataset.clone(),
+            filter: t
+                .filter
+                .as_ref()
+                .and_then(|f| self.expr(name, "filter", f.strip_prefix('=').unwrap_or(f))),
+            columns: t.columns.clone(),
+            rows,
+            row_members,
+            column_members,
+            row_header_widths: t.row_header_widths.clone(),
+            column_header_heights: t.column_header_heights.clone(),
+            corner: self.cell(format!("{name}, corner"), &t.corner),
+            no_rows_text: t.no_rows_text.as_deref().map(Into::into),
+            can_break_before,
+        }
+    }
+
+    fn members(
+        &mut self,
+        tablix: &str,
+        axis: &str,
+        members: &[Member],
+        header_levels: usize,
+        groups: &mut HashSet<String>,
+    ) -> Vec<CMember> {
+        let mut next_leaf = 0;
+        let compiled = self.member_level(tablix, axis, members, groups, &mut next_leaf);
+        if compiled
+            .iter()
+            .any(|m| m.header_levels_below + usize::from(m.header.is_some()) > header_levels)
+        {
+            self.problem(
+                tablix,
+                format!("the {axis} headers need more than {header_levels} levels"),
+            );
+        }
+        compiled
+    }
+
+    fn member_level(
+        &mut self,
+        tablix: &str,
+        axis: &str,
+        members: &[Member],
+        groups: &mut HashSet<String>,
+        next_leaf: &mut usize,
+    ) -> Vec<CMember> {
+        let mut out = Vec::with_capacity(members.len());
+        for (i, m) in members.iter().enumerate() {
+            let label = match &m.group {
+                Some(g) => format!("{tablix}, group {}", g.name),
+                None => format!("{tablix}, {axis} {}", *next_leaf + 1),
+            };
+            let group = m.group.as_ref().map(|g| self.group(&label, g, groups));
+            if m.repeat && (group.is_some() || axis == "column" || !m.children.is_empty()) {
+                self.problem(&label, "only an ordinary row can repeat on each page");
+            }
+            let leaf = m.children.is_empty().then(|| {
+                *next_leaf += 1;
+                *next_leaf - 1
+            });
+            let children = self.member_level(tablix, axis, &m.children, groups, next_leaf);
+            let below = children
+                .iter()
+                .map(|c| c.header_levels_below + usize::from(c.header.is_some()))
+                .max()
+                .unwrap_or(0);
+            out.push(CMember {
+                group,
+                header: m.header.as_ref().map(|h| self.cell(format!("{label}, header"), h)),
+                children,
+                visible: m.visible.as_ref().map(|v| self.prop(&label, "visible", v, true)),
+                repeat: m.repeat,
+                keep_together: m.keep_together,
+                page_break: m.page_break,
+                leaf,
+                leads: m.group.is_none() && members[i + 1..].iter().any(contains_group),
+                header_levels_below: below,
+                name: label.into(),
+            });
+        }
+        out
+    }
+
+    fn group(&mut self, label: &str, g: &model::Group, seen: &mut HashSet<String>) -> CGroup {
+        if g.name.is_empty() || !seen.insert(g.name.clone()) {
+            self.problem(label, "each group needs its own name");
+        }
+        if self.report.datasets.iter().any(|d| d.name == g.name) {
+            self.problem(label, "a group cannot have the same name as a dataset");
+        }
+        let strip = |s: &str| s.strip_prefix('=').unwrap_or(s).to_owned();
+        CGroup {
+            name: g.name.clone(),
+            by: g.by.iter().filter_map(|e| self.expr(label, "group by", &strip(e))).collect(),
+            sort: g
+                .sort
+                .iter()
+                .filter_map(|s| Some((self.expr(label, "sort by", &strip(&s.by))?, s.descending)))
+                .collect(),
+        }
+    }
+}
+
+fn contains_group(m: &Member) -> bool {
+    m.group.is_some() || m.children.iter().any(contains_group)
+}
+
+fn leaves(members: &[CMember]) -> usize {
+    members.iter().map(|m| if m.leaf.is_some() { 1 } else { leaves(&m.children) }).sum()
+}
+
+fn static_leaves(members: &[CMember], inside_group: bool) -> Vec<bool> {
+    let mut out = Vec::new();
+    for m in members {
+        let dynamic = inside_group || m.group.is_some();
+        if m.leaf.is_some() {
+            out.push(!dynamic);
+        } else {
+            out.extend(static_leaves(&m.children, dynamic));
+        }
+    }
+    out
+}

@@ -1,0 +1,535 @@
+{
+ "schema_version": 1,
+ "name": "Sales matrix",
+ "datasets": [
+  {
+   "name": "Sales"
+  }
+ ],
+ "page_footer": {
+  "height": 8000,
+  "items": [
+   {
+    "name": "PageNo",
+    "x": 0,
+    "y": 2000,
+    "width": 180000,
+    "height": 5000,
+    "type": "text",
+    "text": "=`Page ${globals.page} of ${globals.total_pages}`",
+    "style": {
+     "align": "right",
+     "size": 8,
+     "color": "#666666"
+    }
+   }
+  ]
+ },
+ "body": {
+  "height": 50000,
+  "items": [
+   {
+    "name": "Title",
+    "x": 0,
+    "y": 0,
+    "width": 120000,
+    "height": 9000,
+    "type": "text",
+    "text": "Quantity by product and month",
+    "style": {
+     "size": 14,
+     "bold": true
+    }
+   },
+   {
+    "name": "Matrix",
+    "x": 0,
+    "y": 12000,
+    "width": 60000,
+    "height": 20000,
+    "type": "tablix",
+    "dataset": "Sales",
+    "columns": [
+     17000,
+     20000,
+     22000
+    ],
+    "rows": [
+     {
+      "height": 6000,
+      "cells": [
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          }
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          },
+          "bold": true,
+          "background": "#f3f5f8"
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          },
+          "bold": true,
+          "background": "#dfe6ef"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "height": 7000,
+      "cells": [
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          },
+          "bold": true
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          },
+          "bold": true
+         }
+        }
+       },
+       {
+        "content": {
+         "type": "text",
+         "text": "=sum(fields.qty)",
+         "format": "N0",
+         "style": {
+          "border": {
+           "top": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "right": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "bottom": {
+            "width": 150,
+            "color": "#b8c0cc"
+           },
+           "left": {
+            "width": 150,
+            "color": "#b8c0cc"
+           }
+          },
+          "bold": true
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "row_header_widths": [
+     24000,
+     30000
+    ],
+    "column_header_heights": [
+     6000,
+     6000
+    ],
+    "corner": {
+     "content": {
+      "type": "text",
+      "text": "Region / product",
+      "style": {
+       "bold": true,
+       "border": {
+        "top": {
+         "width": 150,
+         "color": "#b8c0cc"
+        },
+        "right": {
+         "width": 150,
+         "color": "#b8c0cc"
+        },
+        "bottom": {
+         "width": 150,
+         "color": "#b8c0cc"
+        },
+        "left": {
+         "width": 150,
+         "color": "#b8c0cc"
+        }
+       },
+       "valign": "bottom"
+      }
+     }
+    },
+    "row_groups": [
+     {
+      "group": {
+       "name": "Region",
+       "by": [
+        "fields.region"
+       ],
+       "sort": [
+        {
+         "by": "fields.region"
+        }
+       ]
+      },
+      "header": {
+       "content": {
+        "type": "text",
+        "text": "=fields.region",
+        "style": {
+         "bold": true,
+         "border": {
+          "top": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "right": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "bottom": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "left": {
+           "width": 150,
+           "color": "#b8c0cc"
+          }
+         }
+        }
+       }
+      },
+      "children": [
+       {
+        "group": {
+         "name": "Product",
+         "by": [
+          "fields.product"
+         ],
+         "sort": [
+          {
+           "by": "fields.product"
+          }
+         ]
+        },
+        "header": {
+         "content": {
+          "type": "text",
+          "text": "=fields.product",
+          "style": {
+           "border": {
+            "top": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "right": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "bottom": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "left": {
+             "width": 150,
+             "color": "#b8c0cc"
+            }
+           }
+          }
+         }
+        }
+       }
+      ]
+     },
+     {
+      "header": {
+       "content": {
+        "type": "text",
+        "text": "Total",
+        "style": {
+         "bold": true,
+         "border": {
+          "top": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "right": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "bottom": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "left": {
+           "width": 150,
+           "color": "#b8c0cc"
+          }
+         }
+        }
+       }
+      }
+     }
+    ],
+    "column_groups": [
+     {
+      "group": {
+       "name": "Year",
+       "by": [
+        "fields.sold.year"
+       ],
+       "sort": [
+        {
+         "by": "fields.sold.year"
+        }
+       ]
+      },
+      "header": {
+       "content": {
+        "type": "text",
+        "text": "=fields.sold.year",
+        "style": {
+         "bold": true,
+         "align": "center",
+         "border": {
+          "top": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "right": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "bottom": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "left": {
+           "width": 150,
+           "color": "#b8c0cc"
+          }
+         }
+        }
+       }
+      },
+      "children": [
+       {
+        "group": {
+         "name": "Month",
+         "by": [
+          "fields.sold.month"
+         ],
+         "sort": [
+          {
+           "by": "fields.sold.month"
+          }
+         ]
+        },
+        "header": {
+         "content": {
+          "type": "text",
+          "text": "=fields.sold",
+          "format": "MMM",
+          "style": {
+           "align": "center",
+           "border": {
+            "top": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "right": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "bottom": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "left": {
+             "width": 150,
+             "color": "#b8c0cc"
+            }
+           }
+          }
+         }
+        }
+       },
+       {
+        "header": {
+         "content": {
+          "type": "text",
+          "text": "Year",
+          "style": {
+           "align": "center",
+           "bold": true,
+           "border": {
+            "top": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "right": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "bottom": {
+             "width": 150,
+             "color": "#b8c0cc"
+            },
+            "left": {
+             "width": 150,
+             "color": "#b8c0cc"
+            }
+           }
+          }
+         }
+        }
+       }
+      ]
+     },
+     {
+      "header": {
+       "content": {
+        "type": "text",
+        "text": "Total",
+        "style": {
+         "align": "center",
+         "bold": true,
+         "border": {
+          "top": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "right": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "bottom": {
+           "width": 150,
+           "color": "#b8c0cc"
+          },
+          "left": {
+           "width": 150,
+           "color": "#b8c0cc"
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

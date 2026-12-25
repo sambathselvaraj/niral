@@ -1,0 +1,805 @@
+//! Tables and matrices. First the groups are expanded into instances and every row is
+//! evaluated and measured, then the rows are dealt out over pages.
+
+use super::fragment::{Cursor, Fragment, Pager, shifted};
+use super::{Boxed, LayoutError, MAX_PAGES, Renderer, Result};
+use crate::compile::{CCell, CGroup, CMember, CTablix};
+use crate::display::Rect;
+use crate::expr::{Context, RowScope};
+use crate::model::PageBreak;
+use crate::text::{HAlign, SANS, TextStyle};
+use crate::units::Um;
+use crate::value::{DataTable, Value};
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+type Rows = Arc<[u32]>;
+
+/// A member expanded over the data: a static member once, a group once per distinct key.
+struct Instance<'t> {
+    member: &'t CMember,
+    /// The first instance of its member under this parent.
+    first: bool,
+    scope: Option<Arc<RowScope>>,
+    children: Vec<Instance<'t>>,
+}
+
+/// One output column of the body.
+struct Column {
+    body: usize,
+    width: Um,
+    /// Column groups around it, outermost first. Empty for an ordinary column.
+    scopes: Vec<Arc<RowScope>>,
+    /// Which rows belong to it, for a column inside a group.
+    members: Option<Arc<Vec<bool>>>,
+}
+
+/// Column groups expanded over the data.
+struct Expanded<'t> {
+    /// How many scopes surround the region. Any beyond that belong to column groups.
+    around: usize,
+    columns: Vec<Column>,
+    headers: Vec<ColumnHeader<'t>>,
+}
+
+struct ColumnHeader<'t> {
+    cell: &'t CCell,
+    levels: Range<usize>,
+    columns: Range<usize>,
+    context: Context,
+}
+
+struct RowCell {
+    column: usize,
+    width: Um,
+    boxed: Boxed,
+}
+
+struct RowData {
+    height: Um,
+    cells: Vec<RowCell>,
+}
+
+enum Node {
+    Row { index: usize, repeat: bool, leads: bool },
+    Group(GroupNode),
+}
+
+struct GroupNode {
+    header: Option<GroupHeader>,
+    children: Vec<Node>,
+    height: Um,
+    keep_together: bool,
+    break_before: bool,
+    break_after: bool,
+}
+
+struct GroupHeader {
+    x: Um,
+    width: Um,
+    boxed: Boxed,
+}
+
+/// A run of body columns that share a sheet.
+struct Segment {
+    columns: Range<usize>,
+    band: Fragment,
+}
+
+impl<'a> Renderer<'a> {
+    pub(super) fn tablix(
+        &mut self,
+        pager: &mut Pager,
+        t: &CTablix,
+        name: &str,
+        context: &Context,
+        at: Cursor,
+        x: Um,
+    ) -> Result<Cursor> {
+        let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(at) };
+        let table = whole.table().clone();
+        let rows = self.filtered(t, name, context, &whole)?;
+
+        if let (true, Some(text)) = (rows.is_empty(), &t.no_rows_text) {
+            let style = TextStyle { family: SANS.into(), size: 900, bold: false, italic: true };
+            let width = t.row_header_widths.iter().chain(&t.columns).copied().sum();
+            let shaped = self.shaper.shape(text, &style, HAlign::Left, width);
+            let mut fragment = Fragment { height: shaped.height(), prims: Vec::new() };
+            for (line, l) in shaped.lines.iter().enumerate() {
+                fragment.prims.push(crate::display::Prim::Text {
+                    rect: Rect::new(Um::ZERO, l.top, width, l.height),
+                    text: shaped.clone(),
+                    line,
+                    color: Default::default(),
+                });
+            }
+            return Ok(pager.place(fragment, x, at).1);
+        }
+
+        let filtered = RowScope::new(Some(&t.dataset), table.clone(), rows.clone(), false);
+        let outer = context.within(filtered);
+        let (column_tree, _) = self.instances(&t.column_members, &rows, &outer)?;
+        let (row_tree, ordered) = self.instances(&t.row_members, &rows, &outer)?;
+        let context = context.within(RowScope::new(Some(&t.dataset), table, ordered, false));
+
+        let mut expanded =
+            Expanded { around: context.scopes.len(), columns: Vec::new(), headers: Vec::new() };
+        self.expand_columns(t, &column_tree, &context, 0, &mut expanded)?;
+        let Expanded { columns, headers, .. } = expanded;
+
+        let header_width: Um = t.row_header_widths.iter().copied().sum();
+        let ranges = segments(t, &columns, pager.width - x - header_width);
+        for range in &ranges {
+            let width: Um = columns[range.clone()].iter().map(|c| c.width).sum();
+            if x + header_width + width > pager.width + Um(100) {
+                self.warn(name, "a column is wider than the page");
+            }
+        }
+        let segments = self.header_bands(t, &context, &columns, &headers, ranges, header_width)?;
+
+        let mut data = Vec::new();
+        let nodes = self.row_nodes(t, &row_tree, &context, 0, &columns, &mut data)?;
+        drop(row_tree);
+
+        let mut placer = Placer {
+            renderer: self,
+            pager,
+            name,
+            columns: &columns,
+            segments: &segments,
+            data,
+            x,
+            header_width,
+            at,
+            fresh: at.y == Um::ZERO,
+            open: vec![Open::default()],
+            break_pending: false,
+        };
+        placer.start(&nodes)?;
+        placer.nodes(&nodes)?;
+        Ok(placer.at)
+    }
+
+    fn filtered(
+        &mut self,
+        t: &CTablix,
+        name: &str,
+        context: &Context,
+        whole: &Arc<RowScope>,
+    ) -> Result<Rows> {
+        let Some(filter) = &t.filter else { return Ok(whole.rows().clone()) };
+        let mut inner = context.within(whole.clone());
+        let mut kept = Vec::new();
+        for &row in whole.rows().iter() {
+            inner.row = Some(row);
+            match self.value(filter, &inner, name)? {
+                Some(Value::Bool(true)) => kept.push(row),
+                Some(Value::Bool(false) | Value::Null) | None => {}
+                Some(_) => self.warn(name, "the filter must give true or false"),
+            }
+        }
+        Ok(kept.into())
+    }
+
+    /// Expands members over `rows`. Also returns the rows in the order they will be shown.
+    fn instances<'t>(
+        &mut self,
+        members: &'t [CMember],
+        rows: &Rows,
+        context: &Context,
+    ) -> Result<(Vec<Instance<'t>>, Rows)> {
+        let mut out = Vec::new();
+        let mut shown: Option<Rows> = None;
+        for member in members {
+            let Some(group) = &member.group else {
+                let (children, ordered) = self.instances(&member.children, rows, context)?;
+                if member.children.iter().any(|c| c.group.is_some()) {
+                    shown.get_or_insert(ordered);
+                }
+                out.push(Instance { member, first: true, scope: None, children });
+                continue;
+            };
+            let detail = group.by.is_empty();
+            let table = context.scopes.last().map(|s| s.table().clone()).unwrap_or_default();
+            let parts = self.partition(group, member, rows, context, &table)?;
+            let mut order: Vec<u32> = Vec::with_capacity(rows.len());
+            for (i, part) in parts.into_iter().enumerate() {
+                self.control.check()?;
+                let (children, ordered) = if member.children.is_empty() {
+                    (Vec::new(), part)
+                } else {
+                    let scope =
+                        RowScope::new(Some(&group.name), table.clone(), part.clone(), detail);
+                    self.instances(&member.children, &part, &context.within(scope))?
+                };
+                order.extend(ordered.iter());
+                let scope = RowScope::new(Some(&group.name), table.clone(), ordered, detail);
+                out.push(Instance { member, first: i == 0, scope: Some(scope), children });
+            }
+            shown.get_or_insert(order.into());
+        }
+        Ok((out, shown.unwrap_or_else(|| rows.clone())))
+    }
+
+    /// Splits rows into groups by key, in sorted order or order of first appearance.
+    fn partition(
+        &mut self,
+        group: &CGroup,
+        member: &CMember,
+        rows: &Rows,
+        context: &Context,
+        table: &Arc<DataTable>,
+    ) -> Result<Vec<Rows>> {
+        let detail = group.by.is_empty();
+        let mut parts: Vec<Vec<u32>> = Vec::new();
+        if detail {
+            parts = rows.iter().map(|r| vec![*r]).collect();
+        } else {
+            let mut found: HashMap<Vec<Value>, usize> = HashMap::new();
+            let mut inner = context.clone();
+            for &row in rows.iter() {
+                inner.row = Some(row);
+                let mut key = Vec::with_capacity(group.by.len());
+                for by in &group.by {
+                    let value = self.value(by, &inner, &member.name)?.unwrap_or(Value::Null);
+                    key.push(value.group_key());
+                }
+                let next = parts.len();
+                let part = *found.entry(key).or_insert(next);
+                if part == next {
+                    parts.push(Vec::new());
+                }
+                parts[part].push(row);
+            }
+        }
+        let mut parts: Vec<Rows> = parts.into_iter().map(Rows::from).collect();
+        if !group.sort.is_empty() {
+            let mut keyed = Vec::with_capacity(parts.len());
+            for part in parts {
+                let scope = RowScope::new(Some(&group.name), table.clone(), part.clone(), detail);
+                let inner = context.within(scope);
+                let mut keys = Vec::with_capacity(group.sort.len());
+                for (by, _) in &group.sort {
+                    keys.push(self.value(by, &inner, &member.name)?.unwrap_or(Value::Null));
+                }
+                keyed.push((keys, part));
+            }
+            keyed.sort_by(|(a, _), (b, _)| {
+                let each = a.iter().zip(b).zip(&group.sort).map(|((a, b), (_, descending))| {
+                    let order = a.sort_cmp(b);
+                    if *descending { order.reverse() } else { order }
+                });
+                each.fold(Ordering::Equal, Ordering::then)
+            });
+            parts = keyed.into_iter().map(|(_, part)| part).collect();
+        }
+        Ok(parts)
+    }
+
+    fn is_visible(&mut self, member: &CMember, context: &Context) -> Result<bool> {
+        match &member.visible {
+            Some(visible) => self.prop(visible, context, &member.name, true),
+            None => Ok(true),
+        }
+    }
+
+    fn expand_columns<'t>(
+        &mut self,
+        t: &CTablix,
+        instances: &[Instance<'t>],
+        context: &Context,
+        level: usize,
+        out: &mut Expanded<'t>,
+    ) -> Result<()> {
+        for instance in instances {
+            let member = instance.member;
+            let inner = match &instance.scope {
+                Some(scope) => context.within(scope.clone()),
+                None => context.clone(),
+            };
+            if !self.is_visible(member, &inner)? {
+                continue;
+            }
+            let start = out.columns.len();
+            let mut below = level;
+            if member.header.is_some() {
+                below += 1;
+            }
+            if let Some(body) = member.leaf {
+                let scopes = inner.scopes[out.around..].to_vec();
+                let members = scopes.last().map(|scope| {
+                    let mut members = vec![false; scope.table().rows().len()];
+                    for row in scope.rows().iter() {
+                        members[*row as usize] = true;
+                    }
+                    Arc::new(members)
+                });
+                out.columns.push(Column { body, width: t.columns[body], scopes, members });
+            } else {
+                self.expand_columns(t, &instance.children, &inner, below, out)?;
+            }
+            if let (Some(cell), true) = (&member.header, out.columns.len() > start) {
+                let end = if member.header_levels_below == 0 {
+                    t.column_header_heights.len()
+                } else {
+                    level + 1
+                };
+                out.headers.push(ColumnHeader {
+                    cell,
+                    levels: level..end,
+                    columns: start..out.columns.len(),
+                    context: inner,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws the corner and column headers for each sheet.
+    fn header_bands(
+        &mut self,
+        t: &CTablix,
+        context: &Context,
+        columns: &[Column],
+        headers: &[ColumnHeader],
+        ranges: Vec<Range<usize>>,
+        header_width: Um,
+    ) -> Result<Vec<Segment>> {
+        let mut heights = t.column_header_heights.clone();
+        if heights.is_empty() {
+            let empty = |columns| Segment { columns, band: Fragment::default() };
+            return Ok(ranges.into_iter().map(empty).collect());
+        }
+        let offsets = offsets(columns);
+        let mut drawn = Vec::new();
+        for (sheet, range) in ranges.iter().enumerate() {
+            for header in headers {
+                // A header over columns on two sheets is drawn on each.
+                let from = header.columns.start.max(range.start);
+                let to = header.columns.end.min(range.end);
+                let Some(content) = &header.cell.content else { continue };
+                if from >= to {
+                    continue;
+                }
+                let x = header_width + offsets[from] - offsets[range.start];
+                let width = offsets[to] - offsets[from];
+                let boxed = self.boxed(content, width, &header.context, &header.cell.name)?;
+                drawn.push((sheet, x, width, header.levels.clone(), boxed));
+            }
+        }
+        if let (Some(corner), true) = (&t.corner.content, header_width > Um::ZERO) {
+            let boxed = self.boxed(corner, header_width, context, &t.corner.name)?;
+            let needed = boxed.min_height();
+            let levels = 0..heights.len();
+            for sheet in 1..ranges.len() {
+                let again = self.boxed(corner, header_width, context, &t.corner.name)?;
+                drawn.push((sheet, Um::ZERO, header_width, levels.clone(), again));
+            }
+            drawn.push((0, Um::ZERO, header_width, levels, boxed));
+            grow_last(&mut heights, 0..t.column_header_heights.len(), needed);
+        }
+        // Cells within one level first, so that taller spans only add what is still missing.
+        drawn.sort_by_key(|(_, _, _, levels, _)| levels.len());
+        for (_, _, _, levels, boxed) in &drawn {
+            grow_last(&mut heights, levels.clone(), boxed.min_height());
+        }
+        let total: Um = heights.iter().copied().sum();
+        let mut segments: Vec<Segment> = ranges
+            .into_iter()
+            .map(|columns| Segment { columns, band: Fragment { height: total, prims: Vec::new() } })
+            .collect();
+        for (sheet, x, width, levels, boxed) in drawn {
+            let y = heights[..levels.start].iter().copied().sum();
+            let height = heights[levels].iter().copied().sum();
+            segments[sheet].band.add(boxed.draw(width, height), x, y);
+        }
+        Ok(segments)
+    }
+
+    /// Evaluates every row under `instances` and describes how they are grouped.
+    fn row_nodes(
+        &mut self,
+        t: &CTablix,
+        instances: &[Instance],
+        context: &Context,
+        level: usize,
+        columns: &[Column],
+        data: &mut Vec<RowData>,
+    ) -> Result<Vec<Node>> {
+        let mut nodes = Vec::with_capacity(instances.len());
+        for instance in instances {
+            self.control.check()?;
+            let member = instance.member;
+            let inner = match &instance.scope {
+                Some(scope) => context.within(scope.clone()),
+                None => context.clone(),
+            };
+            if !self.is_visible(member, &inner)? {
+                continue;
+            }
+            let start = data.len();
+            let below = level + usize::from(member.header.is_some());
+            let children = if let Some(body) = member.leaf {
+                let row = self.row(t, body, &inner, columns)?;
+                data.push(row);
+                vec![Node::Row { index: start, repeat: member.repeat, leads: member.leads }]
+            } else {
+                self.row_nodes(t, &instance.children, &inner, below, columns, data)?
+            };
+            if instance.scope.is_none() && member.header.is_none() && member.leaf.is_some() {
+                nodes.extend(children);
+                continue;
+            }
+            let header = match &member.header {
+                Some(CCell { content: Some(content), name, .. }) if data.len() > start => {
+                    let end = if member.header_levels_below == 0 {
+                        t.row_header_widths.len()
+                    } else {
+                        level + 1
+                    };
+                    let x = t.row_header_widths[..level].iter().copied().sum();
+                    let width = t.row_header_widths[level..end].iter().copied().sum();
+                    let boxed = self.boxed(content, width, &inner, name)?;
+                    // The header needs room even if its rows are short.
+                    let height: Um = data[start..].iter().map(|r| r.height).sum();
+                    if let (missing @ Um(1..), Some(last)) =
+                        (boxed.min_height() - height, data.last_mut())
+                    {
+                        last.height += missing;
+                    }
+                    Some(GroupHeader { x, width, boxed })
+                }
+                _ => None,
+            };
+            nodes.push(Node::Group(GroupNode {
+                header,
+                children,
+                height: data[start..].iter().map(|r| r.height).sum(),
+                keep_together: member.keep_together,
+                break_before: match member.page_break {
+                    PageBreak::Before => true,
+                    PageBreak::Between => !instance.first,
+                    PageBreak::None | PageBreak::After => false,
+                },
+                break_after: member.page_break == PageBreak::After,
+            }));
+        }
+        Ok(nodes)
+    }
+
+    fn row(
+        &mut self,
+        t: &CTablix,
+        body: usize,
+        context: &Context,
+        columns: &[Column],
+    ) -> Result<RowData> {
+        let row = &t.rows[body];
+        let mut out = RowData { height: row.height, cells: Vec::new() };
+        let mut covered = 0;
+        for (i, column) in columns.iter().enumerate() {
+            let cell = &row.cells[column.body];
+            if i < covered {
+                continue;
+            }
+            // A span shrinks when some of the columns it covers are hidden.
+            let last = column.body + cell.span;
+            let spanned =
+                columns[i..].iter().take_while(|c| c.body < last && c.body >= column.body);
+            let count = if cell.span == 1 { 1 } else { spanned.count() };
+            covered = i + count;
+            let Some(content) = &cell.content else { continue };
+            let width = columns[i..covered].iter().map(|c| c.width).sum();
+            let boxed = match &column.members {
+                None => self.boxed(content, width, context, &cell.name)?,
+                Some(members) => {
+                    let mut inner = context.clone();
+                    inner.scopes.extend(column.scopes.iter().cloned());
+                    let around = context.scopes.last();
+                    let rows: Rows = around
+                        .map(|s| {
+                            s.rows().iter().copied().filter(|r| members[*r as usize]).collect()
+                        })
+                        .unwrap_or_default();
+                    let table = around.map(|s| s.table().clone()).unwrap_or_default();
+                    let inner = inner.within(RowScope::new(None, table, rows, false));
+                    self.boxed(content, width, &inner, &cell.name)?
+                }
+            };
+            out.height = out.height.max(boxed.min_height());
+            out.cells.push(RowCell { column: i, width, boxed });
+        }
+        Ok(out)
+    }
+}
+
+/// Left edge of each column, plus the right edge of the last.
+fn offsets(columns: &[Column]) -> Vec<Um> {
+    let mut out = Vec::with_capacity(columns.len() + 1);
+    let mut x = Um::ZERO;
+    out.push(x);
+    for column in columns {
+        x += column.width;
+        out.push(x);
+    }
+    out
+}
+
+/// Deals columns out over sheets, never breaking inside a column span.
+fn segments(t: &CTablix, columns: &[Column], room: Um) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < columns.len() {
+        let mut width = Um::ZERO;
+        let mut end = start;
+        let mut allowed = None;
+        while end < columns.len() {
+            if end > start && t.can_break_before[columns[end].body] {
+                allowed = Some(end);
+            }
+            width += columns[end].width;
+            if width > room + Um(100) && allowed.is_some() {
+                break;
+            }
+            end += 1;
+        }
+        let stop = if end < columns.len() { allowed.unwrap_or(end) } else { end };
+        out.push(start..stop);
+        start = stop;
+    }
+    if out.is_empty() {
+        out.push(0..0);
+    }
+    out
+}
+
+fn grow_last(heights: &mut [Um], levels: Range<usize>, needed: Um) {
+    let height: Um = heights[levels.clone()].iter().copied().sum();
+    if let (missing @ Um(1..), Some(last)) = (needed - height, heights[levels].last_mut()) {
+        *last += missing;
+    }
+}
+
+/// A group whose rows are being placed.
+#[derive(Default)]
+struct Open<'n> {
+    header: Option<&'n GroupHeader>,
+    /// Where its header starts on the current page.
+    top: Um,
+    /// Rows to print again on each new page.
+    repeated: Vec<usize>,
+}
+
+struct Placer<'p, 'n, 'r, 'a> {
+    renderer: &'r mut Renderer<'a>,
+    pager: &'p mut Pager,
+    name: &'n str,
+    columns: &'n [Column],
+    segments: &'n [Segment],
+    data: Vec<RowData>,
+    x: Um,
+    header_width: Um,
+    at: Cursor,
+    /// Nothing but repeated headers on this page yet, so moving on would gain nothing.
+    fresh: bool,
+    open: Vec<Open<'n>>,
+    break_pending: bool,
+}
+
+impl<'n> Placer<'_, 'n, '_, '_> {
+    fn band_height(&self) -> Um {
+        self.segments[0].band.height
+    }
+
+    fn room(&self) -> Um {
+        self.pager.height - self.at.y
+    }
+
+    /// Room for rows on a new page, after the repeated headers.
+    fn capacity(&self) -> Um {
+        let repeated = self.open.iter().flat_map(|o| &o.repeated);
+        self.pager.height - self.band_height() - repeated.map(|r| self.data[*r].height).sum()
+    }
+
+    fn start(&mut self, nodes: &'n [Node]) -> Result<()> {
+        let needed = self.band_height() + self.lead(nodes);
+        if !self.fresh && needed > self.room() {
+            self.at = Cursor { page: self.at.page + 1, y: Um::ZERO };
+            self.fresh = true;
+        }
+        self.band();
+        Ok(())
+    }
+
+    fn band(&mut self) {
+        for (sheet, segment) in self.segments.iter().enumerate() {
+            let prims = segment.band.prims.clone();
+            self.pager.sheet(self.at.page, sheet).extend(shifted(prims, self.x, self.at.y));
+        }
+        self.at.y += self.band_height();
+    }
+
+    /// Height that must fit together for the first of `nodes` to start here.
+    fn lead(&self, nodes: &[Node]) -> Um {
+        let mut height = Um::ZERO;
+        for node in nodes {
+            match node {
+                Node::Row { index, leads, .. } => {
+                    height += self.data[*index].height;
+                    if !leads {
+                        break;
+                    }
+                }
+                Node::Group(g) => {
+                    height += self.lead(&g.children);
+                    break;
+                }
+            }
+        }
+        height
+    }
+
+    fn nodes(&mut self, nodes: &'n [Node]) -> Result<()> {
+        for (i, node) in nodes.iter().enumerate() {
+            match node {
+                Node::Row { index, repeat, leads } => {
+                    let needed =
+                        if *leads { self.lead(&nodes[i..]) } else { self.data[*index].height };
+                    self.row(*index, needed)?;
+                    if *repeat && let Some(open) = self.open.last_mut() {
+                        open.repeated.push(*index);
+                    } else {
+                        // Not needed again, and long tables have many of these.
+                        self.data[*index].cells = Vec::new();
+                    }
+                }
+                Node::Group(group) => self.group(group)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn group(&mut self, group: &'n GroupNode) -> Result<()> {
+        if (group.break_before || self.break_pending) && !self.fresh {
+            self.new_page()?;
+        }
+        let whole = group.keep_together && group.height <= self.capacity();
+        let needed = if whole { group.height } else { self.lead(&group.children) };
+        if !self.fresh && needed > self.room() {
+            self.new_page()?;
+        }
+        self.open.push(Open {
+            header: group.header.as_ref(),
+            top: self.at.y,
+            repeated: Vec::new(),
+        });
+        self.nodes(&group.children)?;
+        if let Some(Open { header: Some(header), top, .. }) = self.open.pop() {
+            self.group_header(header, top);
+        }
+        self.break_pending |= group.break_after;
+        Ok(())
+    }
+
+    /// Draws a row-group header beside its rows on this page.
+    fn group_header(&mut self, header: &GroupHeader, top: Um) {
+        let height = self.at.y - top;
+        if height <= Um::ZERO {
+            return;
+        }
+        for sheet in 0..self.segments.len() {
+            let drawn = header.boxed.draw(header.width, height).clip(height);
+            let x = self.x + header.x;
+            self.pager.sheet(self.at.page, sheet).extend(shifted(drawn.prims, x, top));
+        }
+    }
+
+    fn new_page(&mut self) -> Result<()> {
+        self.renderer.control.check()?;
+        for (header, top) in
+            self.open.iter().filter_map(|o| Some((o.header?, o.top))).collect::<Vec<_>>()
+        {
+            self.group_header(header, top);
+        }
+        self.at = Cursor { page: self.at.page + 1, y: Um::ZERO };
+        if self.at.page >= MAX_PAGES {
+            return Err(LayoutError::TooLong);
+        }
+        self.break_pending = false;
+        self.band();
+        // Headers that leave almost no room for rows would never let the table finish.
+        let repeat = self.capacity() >= Um(self.pager.height.0 / 4);
+        if !repeat {
+            self.renderer.warn(self.name, "the repeated rows are too tall to repeat");
+        }
+        for i in 0..self.open.len() {
+            self.open[i].top = self.at.y;
+            if repeat {
+                for index in self.open[i].repeated.clone() {
+                    self.draw_row(index);
+                }
+            }
+        }
+        self.fresh = true;
+        Ok(())
+    }
+
+    fn draw_row(&mut self, index: usize) {
+        for sheet in 0..self.segments.len() {
+            let fragment = self.row_fragment(index, sheet);
+            self.pager.sheet(self.at.page, sheet).extend(shifted(
+                fragment.prims,
+                self.x,
+                self.at.y,
+            ));
+        }
+        self.at.y += self.data[index].height;
+    }
+
+    fn row_fragment(&self, index: usize, sheet: usize) -> Fragment {
+        let row = &self.data[index];
+        let range = &self.segments[sheet].columns;
+        let mut out = Fragment { height: row.height, prims: Vec::new() };
+        let mut x = self.header_width;
+        let mut next = range.start;
+        for cell in row.cells.iter().filter(|c| range.contains(&c.column)) {
+            x += self.columns[next..cell.column].iter().map(|c| c.width).sum();
+            next = cell.column;
+            out.add(cell.boxed.draw(cell.width, row.height), x, Um::ZERO);
+        }
+        out
+    }
+
+    /// Places a row, on a new page unless `needed` still fits on this one.
+    fn row(&mut self, index: usize, needed: Um) -> Result<()> {
+        let height = self.data[index].height;
+        // Keeping a heading with what follows is not worth it if a whole page is too short.
+        let needed = if needed > self.capacity() { height } else { needed };
+        if (needed > self.room() || self.break_pending) && !self.fresh {
+            self.new_page()?;
+        }
+        self.break_pending = false;
+        if height <= self.room() {
+            self.draw_row(index);
+            self.fresh = false;
+            return Ok(());
+        }
+
+        // Taller than a page: split it where no line of text is cut.
+        let parts: Vec<Fragment> =
+            (0..self.segments.len()).map(|sheet| self.row_fragment(index, sheet)).collect();
+        let mut from = Um::ZERO;
+        loop {
+            let limit = from + self.room();
+            let mut to = height.min(limit);
+            if to < height {
+                loop {
+                    let next = parts.iter().map(|p| p.break_before(from, to)).min().unwrap_or(to);
+                    if next == to {
+                        break;
+                    }
+                    to = next;
+                }
+                if to <= from && self.fresh {
+                    to = limit;
+                }
+            }
+            if to > from {
+                for (sheet, part) in parts.iter().enumerate() {
+                    let part = part.slice(from, to);
+                    let prims = shifted(part.prims, self.x, self.at.y);
+                    self.pager.sheet(self.at.page, sheet).extend(prims);
+                }
+                self.at.y += to - from;
+                self.fresh = false;
+                from = to;
+            }
+            if from >= height {
+                return Ok(());
+            }
+            self.new_page()?;
+        }
+    }
+}
