@@ -23,6 +23,7 @@ import {
   uniqueGroupName,
 } from "./model";
 import { edit, loadFields, useDesigner } from "./store";
+import { renameInFilters } from "./tables";
 import { TableWizard } from "./TableWizard";
 
 /** Whichever dialog was asked for. */
@@ -57,7 +58,7 @@ function DatasetDialog({ name }: { name: string | null }) {
     () =>
       report.datasets.find((d) => d.name === name) ?? {
         name: "",
-        source: newSource(canCode ? "query" : "shared"),
+        source: newSource(canCode ? "tables" : "shared"),
         column_types: [],
         transform: null,
       },
@@ -165,6 +166,7 @@ function ParameterDialog({ name }: { name: string | null }) {
       const at = draft.parameters.findIndex((o) => o.name === name);
       if (at < 0) draft.parameters.push(next);
       else draft.parameters[at] = next;
+      if (name !== null) renameInFilters(draft, name, next.name);
     });
     closeDialog();
   };

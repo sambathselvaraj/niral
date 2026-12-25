@@ -22,9 +22,8 @@ export function SharedDatasetDialog({ id, folderId, onClose }: Props) {
     gcTime: 0,
     staleTime: Infinity,
   });
-  const canCode = canWriteCode(useUser());
   if (id === null) {
-    const blank = { name: "", source: newSource(canCode ? "query" : "file"), column_types: [], transform: null };
+    const blank = { name: "", source: newSource("tables"), column_types: [], transform: null };
     return <Editor id={null} start={blank} folderId={folderId} onClose={onClose} />;
   }
   if (stored.data) return <Editor id={id} start={stored.data} folderId={folderId} onClose={onClose} />;

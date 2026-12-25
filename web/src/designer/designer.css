@@ -179,3 +179,8 @@
   .workspace { display: flex; flex-direction: column; }
   .workspace > main { block-size: 70dvh; order: -1; }
 }
+
+/* Choosing tables */
+.table-use { border: 1px solid var(--line); border-radius: var(--radius-element); padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.filter > select { flex: 0 1 auto; inline-size: auto; min-inline-size: 0; max-inline-size: 100%; }
+.column-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 16px; margin-block: 4px 8px; max-block-size: 260px; overflow: auto; overflow-wrap: anywhere; }

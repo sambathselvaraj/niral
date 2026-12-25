@@ -9,12 +9,15 @@ import { CodeEditor } from "../ui/CodeEditor";
 import { TYPE_OPTIONS } from "./actions";
 import { ContentPicker } from "./ContentPicker";
 import { heading } from "./model";
+import { TableBuilder } from "./TableBuilder";
+import { newQuery, parametersOf } from "./tables";
 
 type SourceType = Source["type"];
 
 const KINDS = [
   ["shared", "Shared dataset"],
-  ["query", "Database query"],
+  ["tables", "Database tables"],
+  ["query", "Database query (SQL)"],
   ["file", "File"],
   ["manual", "Typed in by hand"],
 ] as const satisfies readonly (readonly [SourceType, string])[];
@@ -23,6 +26,8 @@ export function newSource(type: SourceType): Source {
   switch (type) {
     case "shared":
       return { type, id: "" };
+    case "tables":
+      return newQuery();
     case "query":
       return { type, connection: "", sql: "" };
     case "file":
@@ -84,9 +89,17 @@ export function DatasetEditor(props: Props) {
     enabled: sharedId !== "",
     queryFn: () => api.get<string[]>(`/datasets/${sharedId}/parameters`),
   });
-  const names = source?.type === "query" ? queryNames(source.sql) : sharedId ? (sharedNames.data ?? []) : [];
+  // Filters know what they compare with, so nobody has to choose a type for their parameters.
+  const suited = source?.type === "tables" ? parametersOf(source) : null;
+  const names =
+    source?.type === "query"
+      ? queryNames(source.sql)
+      : (suited?.map((p) => p.name) ?? (sharedId ? (sharedNames.data ?? []) : []));
   const parameterOf = (name: string) =>
-    known.find((p) => p.name === name) ?? added.find((p) => p.name === name) ?? newParameter(name);
+    known.find((p) => p.name === name) ??
+    suited?.find((p) => p.name === name) ??
+    added.find((p) => p.name === name) ??
+    newParameter(name);
 
   const trial = async (dataset = value) => {
     setBusy(true);
@@ -102,21 +115,20 @@ export function DatasetEditor(props: Props) {
   };
 
   // Parameters the query names but the report does not have yet are added along with it.
-  const wanted = names.filter((n) => !known.some((p) => p.name === n)).join();
-  const addedNames = added.map((p) => p.name).join();
+  const wanted = JSON.stringify(names.filter((n) => !known.some((p) => p.name === n)).map(parameterOf));
+  const present = JSON.stringify(added);
   const sync = useRef(onAdded);
-  const current = useRef(added);
   useEffect(() => {
     sync.current = onAdded;
-    current.current = added;
   });
   useEffect(() => {
-    if (wanted === addedNames) return;
-    const list = wanted ? wanted.split(",") : [];
-    sync.current(list.map((n) => current.current.find((p) => p.name === n) ?? newParameter(n)));
-  }, [wanted, addedNames]);
+    if (wanted !== present) sync.current(JSON.parse(wanted) as Parameter[]);
+  }, [wanted, present]);
 
-  const kinds = shared ? KINDS.filter(([k]) => k !== "shared") : KINDS;
+  // Someone who may not write queries can still see the one that is there.
+  const kinds = KINDS.filter(
+    ([k]) => k === source?.type || !((k === "shared" && shared) || (k === "query" && !canCode)),
+  );
   const connection = source?.type === "query" ? source.connection : "";
   const dialect = connections.data?.find((c) => c.id === connection)?.kind ?? "postgres";
   return (
@@ -147,6 +159,18 @@ export function DatasetEditor(props: Props) {
           onChange={(id, name) => onChange({ ...value, name: value.name || name, source: { type: "shared", id } })}
         />
       )}
+      {source?.type === "tables" && (
+        <TableBuilder
+          value={source}
+          onChange={(now) => {
+            const [first] = now.tables;
+            const name = value.name || (source.tables.length === 0 && first ? heading(first.name) : "");
+            onChange({ ...value, name, source: now });
+          }}
+          connections={connections.data}
+          parameters={known}
+        />
+      )}
       {source?.type === "query" && (
         <>
           <Field label="Connection">
@@ -171,7 +195,7 @@ export function DatasetEditor(props: Props) {
           />
           {!canCode && (
             <p className="error-note">
-              Your account may not write queries. Use a shared dataset, or ask an administrator.
+              Your account may not write queries. Choose database tables or a shared dataset instead.
             </p>
           )}
         </>
@@ -227,7 +251,7 @@ export function DatasetEditor(props: Props) {
                       onChange={(v) => onValues({ ...values, [name]: v })}
                     />
                   </div>
-                  {isNew && (
+                  {isNew && !suited && (
                     <Select
                       aria-label={`Type of ${name}`}
                       value={p.type}

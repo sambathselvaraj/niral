@@ -51,6 +51,26 @@ Requests that change something are refused from any other address.
 4. *Preview* shows the real PDF. *Publish* makes that version available to viewers. Later saves stay
    private until you publish again.
 
+### Choose data without SQL
+
+Choose *Database tables* as the source of a dataset, and pick a table to start from. Niral then offers the tables
+that are linked to it by a foreign key. For other tables, choose which columns belong together.
+
+- **Rows without a match stay**, with empty columns, unless you choose to leave them out.
+- **Niral warns when a linked table can have several matching rows**, such as the lines of an order. The order is then
+  repeated for each line, so adding up its amount would count it several times.
+- **Filters** compare a column with a value you type or with a parameter, which is added to the report for you.
+  A filter can be left out when nobody fills in its parameter.
+- **A day covers all of its times**, in the report's time zone. *Is on or before 31 January* includes that evening.
+- ***Is not* and *is none of* also find rows where the column is empty.**
+- ***Contains* and *starts with* ignore capital letters** in PostgreSQL and, for the letters A to Z, in SQLite. In the
+  other databases that depends on the column's collation, and so does *is*.
+- **Leave out repeated rows** makes a list for a parameter to choose from.
+
+Add up amounts and group rows in the report itself. Anything else needs SQL.
+
+### Write SQL
+
 SQL refers to the report's parameters as `:name`. They are always passed separately from the SQL and
 never pasted into it. How to use a parameter with several values depends on the database:
 
@@ -66,11 +86,15 @@ never pasted into it. How to use a parameter with several values depends on the 
 | --- | --- | --- | --- |
 | Run published reports in shared folders | yes | yes | yes |
 | Design reports in folders shared for editing | | yes | yes |
+| Choose tables of the connections they were given | | yes | yes |
 | Write SQL, report scripts and dataset scripts | | with *write code* | yes |
 | Manage people and connections | | | yes |
 
-Designers without *write code* can still use database data through **shared datasets**, which someone
-with the permission writes once.
+An admin gives designers a connection under *Connections*, *Who can use it*. That lets them see **every table the
+connection's login can read**, also without *write code*, so give the login no more than that. Taking *write code* away
+does not take the connection away.
+
+Designers without a connection can still use database data through **shared datasets**, which someone else makes once.
 
 ### Single sign-on
 
@@ -352,7 +376,8 @@ cd web && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
 The tests need the `db` service, and create and drop databases named `reporter_test_*` in it. The tests for
-MySQL, MariaDB and SQL Server are ignored unless asked for. `crates/reporter-data/tests/databases.rs` says how.
+MySQL, MariaDB and SQL Server are ignored unless asked for. `databases.rs` and `tables.rs` in
+`crates/reporter-data/tests` say how.
 
 | Folder | Contents |
 | --- | --- |

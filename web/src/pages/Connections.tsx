@@ -290,7 +290,7 @@ function GrantsDialog({ entry, onClose }: { entry: ConnectionEntry; onClose: () 
   const [changed, setChanged] = useState<string[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const chosen = changed ?? grants.data ?? [];
-  const people = (users.data ?? []).filter((u) => u.role === "designer" && u.can_write_code && !u.disabled);
+  const people = (users.data ?? []).filter((u) => u.role === "designer" && !u.disabled);
   return (
     <Dialog
       title={`Who can use ${entry.name}`}
@@ -306,11 +306,11 @@ function GrantsDialog({ entry, onClose }: { entry: ConnectionEntry; onClose: () 
       }
     >
       <p className="muted">
-        These people can write their own queries against it. Others can still use it through shared datasets and
-        reports.
+        These people can use everything the connection's login can read. With permission to write code they can also
+        write SQL. Others can still use it through shared datasets and reports.
       </p>
       <ErrorNote error={users.error ?? grants.error ?? error} />
-      {users.isSuccess && people.length === 0 && <p>No designer has permission to write code yet.</p>}
+      {users.isSuccess && people.length === 0 && <p>There are no designers yet.</p>}
       <div>
         {people.map((p) => (
           <Checkbox
