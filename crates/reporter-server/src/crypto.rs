@@ -93,12 +93,16 @@ mod tests {
         let hash = hash_password("x").unwrap();
         let time = |hash: Option<&str>| {
             let started = std::time::Instant::now();
-            for _ in 0..3 {
-                verify_password("y", hash);
-            }
+            verify_password("y", hash);
             started.elapsed().as_secs_f64()
         };
-        let ratio = time(None) / time(Some(&hash));
+        // Taking turns and keeping the fastest leaves out delays by other programs.
+        let (mut unknown, mut known) = (f64::MAX, f64::MAX);
+        for _ in 0..8 {
+            unknown = unknown.min(time(None));
+            known = known.min(time(Some(&hash)));
+        }
+        let ratio = unknown / known;
         assert!((0.4..2.5).contains(&ratio), "{ratio}");
     }
 }
