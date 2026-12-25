@@ -1,13 +1,12 @@
+use crate::read::{describe, exact, float, text};
 use crate::sql::bind;
-use crate::{
-    CONNECT_TIMEOUT, DataError, Dialect, Limits, MAX_TEXT, Param, Params, Server, Tls, count_text,
-};
+use crate::{CONNECT_TIMEOUT, DataError, Dialect, Limits, Param, Params, Server, Tls, count_text};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
 use futures_util::TryStreamExt;
 use reporter_engine::ParamValue;
 use reporter_engine::model::DataType;
-use reporter_engine::value::{Column, DataTable, Value, parse_decimal};
+use reporter_engine::value::{Column, DataTable, Value};
 use rust_decimal::Decimal;
 use sqlx::postgres::{
     PgArguments, PgConnectOptions, PgConnection, PgHasArrayType, PgRow, PgSslMode, PgTypeInfo,
@@ -210,20 +209,6 @@ fn read(row: &PgRow, index: usize, time_zone: Tz) -> Result<Value, String> {
     })
 }
 
-fn text(text: String) -> Result<Value, String> {
-    if text.len() > MAX_TEXT {
-        Err("the text is too long".into())
-    } else {
-        Ok(Value::Text(text.into()))
-    }
-}
-
-/// `text` is the shortest form that identifies the float, so 0.1 stays 0.1.
-fn float(text: String) -> Result<Value, String> {
-    let value = text.parse::<f64>().ok().filter(|f| f.is_finite()).and(parse_decimal(&text));
-    value.map(Value::Decimal).ok_or_else(|| format!("{text} cannot be used in a report"))
-}
-
 /// Decodes PostgreSQL's binary NUMERIC exactly. The decoder in sqlx adds the digits up with
 /// arithmetic that rounds once a number passes 28 digits.
 fn numeric(bytes: &[u8]) -> Result<Decimal, String> {
@@ -261,17 +246,7 @@ fn numeric(bytes: &[u8]) -> Result<Decimal, String> {
         d if d.starts_with('.') => format!("0{d}"),
         d => d.to_owned(),
     };
-    let value = Decimal::from_str_exact(&digits)
-        .or_else(|_| {
-            // Trailing zeros carry no value, so they must not make a number too long.
-            let short = digits.trim_end_matches('0');
-            if digits.contains('.') {
-                Decimal::from_str_exact(short)
-            } else {
-                Err(rust_decimal::Error::ExceedsMaximumPossibleValue)
-            }
-        })
-        .map_err(|_| "the number has more than 28 digits; round it in the query".to_owned())?;
+    let value = exact(&digits)?;
     Ok(if sign == 0x4000 { -value } else { value })
 }
 
@@ -326,16 +301,6 @@ fn database_error(error: &sqlx::Error, limits: Limits) -> DataError {
         return DataError::TimedOut(limits.timeout);
     }
     DataError::Database(describe(error))
-}
-
-/// The server's message only. Other errors can include connection details.
-fn describe(error: &sqlx::Error) -> String {
-    match error {
-        sqlx::Error::Database(e) => e.message().to_owned(),
-        sqlx::Error::Io(e) => e.kind().to_string(),
-        sqlx::Error::Tls(_) => "a secure connection could not be set up".into(),
-        _ => "the connection failed".into(),
-    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! Loads report datasets from databases, uploaded files and hand-entered rows.
 
 pub mod files;
+pub mod mysql;
 pub mod postgres;
+mod read;
 mod sql;
 pub mod sqlite;
 
@@ -21,6 +23,9 @@ use std::time::Duration;
 pub enum Dialect {
     Postgres,
     Sqlite,
+    /// Also MariaDB.
+    Mysql,
+    Sqlserver,
 }
 
 /// Where a database server is and who signs in.

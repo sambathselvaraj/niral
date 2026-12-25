@@ -2,7 +2,9 @@
 //! REPORTER_TEST_DB_PORT and REPORTER_DB_PASSWORD.
 
 use chrono::NaiveDate;
-use reporter_data::{DataError, Limits, Param, Params, Server, Tls, files, postgres, sqlite};
+use reporter_data::{
+    DataError, Limits, Param, Params, Server, Tls, files, mysql, postgres, sqlite,
+};
 use reporter_engine::model::DataType;
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Control, ParamValue};
@@ -330,4 +332,225 @@ fn excel() {
     assert!(read(Some("Nope")).unwrap_err().to_string().contains("found Intro, Data"));
     let text = files::read(files::FileKind::Xlsx, b"nope", None, None, Limits::default());
     assert!(text.is_err());
+}
+
+/// `cargo test -- --include-ignored` runs these on the servers at REPORTER_TEST_MYSQL_PORT and
+/// REPORTER_TEST_MARIADB_PORT. Each needs a database `reporter` with a user `reporter`, whose
+/// password is REPORTER_DB_PASSWORD.
+mod my {
+    use super::*;
+
+    const PORTS: [&str; 2] = ["REPORTER_TEST_MYSQL_PORT", "REPORTER_TEST_MARIADB_PORT"];
+
+    fn servers() -> Vec<Server> {
+        let ports = PORTS.iter().filter_map(|name| std::env::var(name).ok());
+        let servers: Vec<_> = ports
+            .map(|port| Server {
+                host: "127.0.0.1".into(),
+                port: port.parse().unwrap(),
+                database: "reporter".into(),
+                user: "reporter".into(),
+                tls: Tls::Prefer,
+            })
+            .collect();
+        assert!(!servers.is_empty(), "set one of {PORTS:?}");
+        servers
+    }
+
+    fn password() -> String {
+        std::env::var("REPORTER_DB_PASSWORD").unwrap_or_else(|_| "reporter-dev".into())
+    }
+
+    async fn run_with(s: &Server, sql: &str, limits: Limits) -> Result<DataTable, DataError> {
+        mysql::query(s, &password(), sql, &params(), limits, chrono_tz::Asia::Kolkata).await
+    }
+
+    async fn run(s: &Server, sql: &str) -> Result<DataTable, DataError> {
+        run_with(s, sql, Limits::default()).await
+    }
+
+    /// Reports cannot write, so the tests prepare their tables directly.
+    async fn prepare(s: &Server, statements: &[&str]) {
+        use sqlx::Connection;
+        let url = format!("mysql://reporter:{}@127.0.0.1:{}/reporter", password(), s.port);
+        let mut db = sqlx::MySqlConnection::connect(&url).await.unwrap();
+        for sql in statements {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(*sql)).execute(&mut db).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn types() {
+        for s in servers() {
+            prepare(
+                &s,
+                &[
+                    "DROP TABLE IF EXISTS kinds",
+                    "CREATE TABLE kinds (yes TINYINT(1), small TINYINT, big BIGINT, \
+                     whole BIGINT UNSIGNED, f FLOAT, d DOUBLE, n DECIMAL(10,2), \
+                     v VARCHAR(20), exact VARCHAR(20) COLLATE utf8mb4_bin, t TEXT, \
+                     e ENUM('a','b'), day DATE, at DATETIME, stamp TIMESTAMP NULL, \
+                     clock TIME, y YEAR, flags BIT(4), j JSON, nothing INT)",
+                    "SET time_zone = '+00:00'",
+                ],
+            )
+            .await;
+            prepare(
+                &s,
+                &["SET time_zone = '+00:00'; INSERT INTO kinds VALUES (1, -5, \
+                   9223372036854775807, 7, 0.1, 0.1, 1234.50, 'x', 'Größe', 'long', 'b', \
+                   '2026-01-02', '2026-01-02 03:00', '2026-01-02 03:30', '-30:05:06', 2026, \
+                   b'101', '{\"a\": 1}', NULL)"],
+            )
+            .await;
+            let table = run(&s, "SELECT * FROM kinds").await.unwrap();
+            let expected = [
+                Value::Bool(true),
+                Value::Int(-5),
+                Value::Int(i64::MAX),
+                Value::Int(7),
+                dec("0.1"),
+                dec("0.1"),
+                dec("1234.50"),
+                text("x"),
+                text("Größe"),
+                text("long"),
+                text("b"),
+                day(2),
+                at(2, 3),
+                at(2, 9), // 03:30 UTC is 09:00 in India.
+                text("-30:05:06"),
+                Value::Int(2026),
+                Value::Int(5),
+                table.rows()[0][17].clone(),
+                Value::Null,
+            ];
+            assert_eq!(table.rows()[0], expected, "port {}", s.port);
+            assert_eq!(table.rows()[0][17].to_plain_text().replace(' ', ""), "{\"a\":1}");
+            // Column types are known even without rows, and the same.
+            let empty = run(&s, "SELECT * FROM kinds WHERE FALSE").await.unwrap();
+            assert_eq!(empty.columns(), table.columns());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn nothing_is_lost_silently() {
+        for s in servers() {
+            for number in ["0", "-0.05", "12345678901234567890.12345678", "1.10", "100000000"] {
+                let table = run(&s, &format!("SELECT {number} + 0.0 AS n, {number} AS m")).await;
+                let table = table.unwrap();
+                assert_eq!(table.rows()[0][1].to_plain_text(), number, "{number}");
+            }
+            for value in [
+                "1234567890.12345678901234567890123",
+                "CAST(18446744073709551615 AS UNSIGNED)",
+                "1e40",
+            ] {
+                let error = run(&s, &format!("SELECT {value} AS n")).await.unwrap_err();
+                assert!(error.to_string().starts_with("row 1, column \"n\""), "{value}: {error}");
+            }
+            prepare(
+                &s,
+                &[
+                    "DROP TABLE IF EXISTS odd",
+                    "CREATE TABLE odd (id INT, flag TINYINT(1), day DATE, bytes BLOB)",
+                    "SET sql_mode = ''; INSERT INTO odd VALUES (1, 5, NULL, 'x'), \
+                     (2, 0, '0000-00-00', 'x'), (3, 0, '2026-00-00', 'x')",
+                ],
+            )
+            .await;
+            let error = run(&s, "SELECT flag FROM odd").await.unwrap_err().to_string();
+            assert!(error.contains("5 is not true or false"), "{error}");
+            let table = run(&s, "SELECT day FROM odd WHERE id = 2").await.unwrap();
+            assert_eq!(table.rows()[0][0], Value::Null);
+            assert!(run(&s, "SELECT day FROM odd WHERE id = 3").await.is_err());
+            let error = run(&s, "SELECT bytes FROM odd").await.unwrap_err().to_string();
+            assert!(error.contains("\"bytes\" has the type BLOB"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn parameters() {
+        let list = "(SELECT 1 AS id, 'a' AS name UNION ALL SELECT 2, 'b' \
+                    UNION ALL SELECT 3, 'it''s') t";
+        for s in servers() {
+            for (condition, expected) in [
+                ("id = :id", vec![2]),
+                ("id = :none", vec![]),
+                // MySQL 8.4 finds nothing here with its usual optimizer settings.
+                (":id = 2 AND id * :rate = 0.2", vec![2]),
+                (":none IS NULL AND id = :id AND id = :id", vec![2]),
+                ("id IN (:ids)", vec![1, 3]),
+                ("id IN (:empty)", vec![]),
+                ("id NOT IN (:empty)", vec![1, 2, 3]),
+                ("name IN (:names)", vec![1, 3]),
+                ("name = :evil", vec![]),
+                ("DATE '2026-01-02' = :day AND id * :rate = 0.2", vec![2]),
+                ("name <> ':id' AND \"\\\":id\" <> name AND id = :id -- :id", vec![2]),
+            ] {
+                let sql = format!("SELECT id FROM {list} WHERE {condition}\nORDER BY id");
+                let found = rows(run(&s, &sql).await.unwrap_or_else(|e| panic!("{sql}: {e}")));
+                let expected: Vec<_> = expected.iter().map(|n| vec![Value::Int(*n)]).collect();
+                assert_eq!(found, expected, "{condition}");
+            }
+            let table = run(&s, "SELECT :id AS i, :evil AS t, :rate AS r, :day AS d").await;
+            assert_eq!(table.unwrap().rows()[0][..2], [Value::Int(2), text("x' OR '1'='1")]);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn only_reads() {
+        for s in servers() {
+            prepare(&s, &["CREATE TABLE IF NOT EXISTS kept (id INT)"]).await;
+            for sql in [
+                "INSERT INTO kept VALUES (1)",
+                "DELETE FROM kept",
+                "DROP TABLE kept",
+                "CREATE TABLE another (id INT)",
+                "SELECT 1; DELETE FROM kept",
+                "SET @x = 1",
+            ] {
+                assert!(run(&s, sql).await.is_err(), "{sql}");
+            }
+            assert!(run(&s, "SELECT * FROM kept").await.unwrap().rows().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn limits() {
+        for s in servers() {
+            let limits = Limits { rows: 2, timeout: Duration::from_secs(1), ..Limits::default() };
+            let three = "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3";
+            let error = run_with(&s, three, limits).await.unwrap_err();
+            assert!(matches!(error, DataError::TooManyRows(2)), "{error}");
+            let start = Instant::now();
+            let slow = "SELECT t.id FROM (SELECT 1 AS id UNION ALL SELECT 2) t \
+                        WHERE SLEEP(20) = 0 AND t.id > 0";
+            let error = run_with(&s, slow, limits).await.unwrap_err();
+            assert!(matches!(error, DataError::TimedOut(_)), "{error}");
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn connecting() {
+        for s in servers() {
+            mysql::test(&s, &password()).await.unwrap();
+            let required = Server { tls: Tls::Require, ..s.clone() };
+            mysql::test(&required, &password()).await.unwrap();
+            // The test servers sign their own certificates.
+            let verified = Server { tls: Tls::Verify, ..s.clone() };
+            assert!(mysql::test(&verified, &password()).await.is_err());
+            let wrong = mysql::test(&s, "wrong-password").await.unwrap_err().to_string();
+            assert!(wrong.contains("Access denied") && !wrong.contains("wrong-password"));
+            let closed = Server { port: 1, ..s.clone() };
+            assert!(matches!(mysql::test(&closed, "x").await, Err(DataError::Connection(_))));
+        }
+    }
 }

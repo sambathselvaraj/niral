@@ -7,7 +7,7 @@ use crate::connections::{self, Target};
 use crate::error::{ApiError, ApiResult};
 use chrono::{DateTime, Utc};
 use reporter_data::files::FileKind;
-use reporter_data::{Limits, files, postgres, sqlite};
+use reporter_data::{Limits, files, mysql, postgres, sqlite};
 use reporter_engine::model::{Dataset, Options, Report, Source};
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Control, ParamValue, Problem, RenderError, resolve_params};
@@ -271,15 +271,17 @@ impl Loader {
             }
             Some(Source::Manual { columns, rows }) => Ok(reporter_data::manual(columns, rows)?),
             Some(Source::Query { connection, sql }) => {
+                let zone = &self.report.locale.time_zone;
+                let zone = zone
+                    .parse()
+                    .map_err(|_| ApiError::Invalid(format!("\"{zone}\" is not a time zone")))?;
                 match connections::target(&self.app, parse_id(connection)?).await? {
                     Target::Postgres { settings, password } => {
-                        let zone = &self.report.locale.time_zone;
-                        let zone = zone.parse().map_err(|_| {
-                            ApiError::Invalid(format!("\"{zone}\" is not a time zone"))
-                        })?;
-                        let query =
-                            postgres::query(&settings, &password, sql, &params, limits, zone);
-                        Ok(query.await?)
+                        Ok(postgres::query(&settings, &password, sql, &params, limits, zone)
+                            .await?)
+                    }
+                    Target::Mysql { settings, password } => {
+                        Ok(mysql::query(&settings, &password, sql, &params, limits, zone).await?)
                     }
                     Target::Sqlite(path) => {
                         let (sql, control) = (sql.clone(), self.control.clone());
