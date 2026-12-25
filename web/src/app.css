@@ -9,8 +9,9 @@
 @font-face { font-family: "Noto Sans Mono"; src: url("../../assets/fonts/NotoSansMono-Regular.ttf"); }
 @font-face { font-family: "Noto Sans Mono"; font-weight: 700; src: url("../../assets/fonts/NotoSansMono-Bold.ttf"); }
 
-/* Names for the theme's tokens, set where the theme sets them. */
-[data-astryx-theme] {
+/* Names for the theme's tokens, set where the theme sets them: on the page and again on
+   dark areas, because a name keeps the color it had where it was set. */
+[data-astryx-theme], [data-astryx-media] {
   --text: var(--color-text-primary);
   --muted: var(--color-text-secondary);
   --page: var(--color-background-body);
