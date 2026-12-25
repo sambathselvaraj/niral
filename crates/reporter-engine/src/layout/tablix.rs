@@ -3,7 +3,7 @@
 
 use super::fragment::{Cursor, Fragment, Pager, shifted};
 use super::{Boxed, LayoutError, MAX_PAGES, Renderer, Result};
-use crate::compile::{CCell, CGroup, CMember, CTablix};
+use crate::compile::{CCell, CGroup, CMember, CRow, CTablix};
 use crate::display::Rect;
 use crate::expr::{Context, Expr, RowScope};
 use crate::model::PageBreak;
@@ -18,37 +18,43 @@ use std::sync::Arc;
 pub(super) type Rows = Arc<[u32]>;
 
 /// A member expanded over the data: a static member once, a group once per distinct key.
-struct Instance<'t> {
-    member: &'t CMember,
+pub(super) struct Instance<'t> {
+    pub(super) member: &'t CMember,
     /// The first instance of its member under this parent.
-    first: bool,
-    scope: Option<Arc<RowScope>>,
-    children: Vec<Instance<'t>>,
+    pub(super) first: bool,
+    pub(super) scope: Option<Arc<RowScope>>,
+    pub(super) children: Vec<Instance<'t>>,
 }
 
 /// One output column of the body.
-struct Column {
-    body: usize,
-    width: Um,
+pub(super) struct Column {
+    pub(super) body: usize,
+    pub(super) width: Um,
     /// Column groups around it, outermost first. Empty for an ordinary column.
-    scopes: Vec<Arc<RowScope>>,
+    pub(super) scopes: Vec<Arc<RowScope>>,
     /// Which rows belong to it, for a column inside a group.
-    members: Option<Arc<Vec<bool>>>,
+    pub(super) members: Option<Arc<Vec<bool>>>,
 }
 
 /// Column groups expanded over the data.
-struct Expanded<'t> {
+pub(super) struct Expanded<'t> {
     /// How many scopes surround the region. Any beyond that belong to column groups.
-    around: usize,
-    columns: Vec<Column>,
-    headers: Vec<ColumnHeader<'t>>,
+    pub(super) around: usize,
+    pub(super) columns: Vec<Column>,
+    pub(super) headers: Vec<ColumnHeader<'t>>,
 }
 
-struct ColumnHeader<'t> {
-    cell: &'t CCell,
-    levels: Range<usize>,
-    columns: Range<usize>,
-    context: Context,
+impl Expanded<'_> {
+    pub(super) fn around(around: usize) -> Self {
+        Expanded { around, columns: Vec::new(), headers: Vec::new() }
+    }
+}
+
+pub(super) struct ColumnHeader<'t> {
+    pub(super) cell: &'t CCell,
+    pub(super) levels: Range<usize>,
+    pub(super) columns: Range<usize>,
+    pub(super) context: Context,
 }
 
 struct RowCell {
@@ -124,8 +130,7 @@ impl<'a> Renderer<'a> {
         let (row_tree, ordered) = self.instances(&t.row_members, &rows, &outer)?;
         let context = context.within(RowScope::new(Some(&t.dataset), table, ordered, false));
 
-        let mut expanded =
-            Expanded { around: context.scopes.len(), columns: Vec::new(), headers: Vec::new() };
+        let mut expanded = Expanded::around(context.scopes.len());
         self.expand_columns(t, &column_tree, &context, 0, &mut expanded)?;
         let Expanded { columns, headers, .. } = expanded;
 
@@ -184,7 +189,7 @@ impl<'a> Renderer<'a> {
     }
 
     /// Expands members over `rows`. Also returns the rows in the order they will be shown.
-    fn instances<'t>(
+    pub(super) fn instances<'t>(
         &mut self,
         members: &'t [CMember],
         rows: &Rows,
@@ -278,14 +283,14 @@ impl<'a> Renderer<'a> {
         Ok(parts)
     }
 
-    fn is_visible(&mut self, member: &CMember, context: &Context) -> Result<bool> {
+    pub(super) fn is_visible(&mut self, member: &CMember, context: &Context) -> Result<bool> {
         match &member.visible {
             Some(visible) => self.prop(visible, context, &member.name, true),
             None => Ok(true),
         }
     }
 
-    fn expand_columns<'t>(
+    pub(super) fn expand_columns<'t>(
         &mut self,
         t: &CTablix,
         instances: &[Instance<'t>],
@@ -478,40 +483,41 @@ impl<'a> Renderer<'a> {
     ) -> Result<RowData> {
         let row = &t.rows[body];
         let mut out = RowData { height: row.height, cells: Vec::new() };
-        let mut covered = 0;
-        for (i, column) in columns.iter().enumerate() {
-            let cell = &row.cells[column.body];
-            if i < covered {
-                continue;
-            }
-            // A span shrinks when some of the columns it covers are hidden.
-            let last = column.body + cell.span;
-            let spanned =
-                columns[i..].iter().take_while(|c| c.body < last && c.body >= column.body);
-            let count = if cell.span == 1 { 1 } else { spanned.count() };
-            covered = i + count;
+        for (covered, cell) in row.covering(columns) {
             let Some(content) = &cell.content else { continue };
-            let width = columns[i..covered].iter().map(|c| c.width).sum();
-            let boxed = match &column.members {
+            let width = columns[covered.clone()].iter().map(|c| c.width).sum();
+            let column = covered.start;
+            let boxed = match &columns[column].members {
                 None => self.boxed(content, width, context, &cell.name)?,
-                Some(members) => {
-                    let mut inner = context.clone();
-                    inner.scopes.extend(column.scopes.iter().cloned());
-                    let around = context.scopes.last();
-                    let rows: Rows = around
-                        .map(|s| {
-                            s.rows().iter().copied().filter(|r| members[*r as usize]).collect()
-                        })
-                        .unwrap_or_default();
-                    let table = around.map(|s| s.table().clone()).unwrap_or_default();
-                    let inner = inner.within(RowScope::new(None, table, rows, false));
-                    self.boxed(content, width, &inner, &cell.name)?
+                Some(_) => {
+                    self.boxed(content, width, &columns[column].context(context), &cell.name)?
                 }
             };
             out.height = out.height.max(boxed.min_height());
-            out.cells.push(RowCell { column: i, width, boxed });
+            out.cells.push(RowCell { column, width, boxed });
         }
         Ok(out)
+    }
+}
+
+impl CRow {
+    /// The cells of a row with the output columns each one covers.
+    pub(super) fn covering<'c>(
+        &'c self,
+        columns: &[Column],
+    ) -> impl Iterator<Item = (Range<usize>, &'c CCell)> {
+        let mut next = 0;
+        std::iter::from_fn(move || {
+            let start = next;
+            let cell = &self.cells[columns.get(start)?.body];
+            let first = columns[start].body;
+            // A span shrinks when some of the columns it covers are hidden.
+            let spanned = columns[start..]
+                .iter()
+                .take_while(|c| (first..first + cell.span).contains(&c.body));
+            next += if cell.span == 1 { 1 } else { spanned.count() };
+            Some((start..next, cell))
+        })
     }
 }
 

@@ -5,6 +5,8 @@ use crate::value::Value;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use chrono_tz::Tz;
 use rust_decimal::{Decimal, RoundingStrategy};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 struct Language {
     tag: &'static str,
@@ -306,21 +308,22 @@ impl Locale {
         out
     }
 
+    fn date_pattern<'f>(&self, format: &'f str) -> Cow<'f, str> {
+        let l = self.language;
+        match format {
+            "d" => l.short_date.into(),
+            "D" => l.long_date.into(),
+            "t" => l.time.into(),
+            "g" => format!("{} {}", l.short_date, l.time).into(),
+            custom => custom.into(),
+        }
+    }
+
     fn format_date(&self, t: NaiveDateTime, format: &str) -> String {
         let l = self.language;
-        let combined;
-        let pattern = match format {
-            "d" => l.short_date,
-            "D" => l.long_date,
-            "t" => l.time,
-            "g" => {
-                combined = format!("{} {}", l.short_date, l.time);
-                &combined
-            }
-            custom => custom,
-        };
+        let pattern = self.date_pattern(format);
         let mut out = String::new();
-        let mut rest = pattern;
+        let mut rest = &*pattern;
         while let Some(c) = rest.chars().next() {
             if c == '\'' {
                 let quoted = &rest[1..];
@@ -358,6 +361,113 @@ impl Locale {
         }
         out
     }
+}
+
+impl Locale {
+    /// The part of a value that its format shows. A date shown as "Feb" is only that: the day
+    /// behind it belongs to whichever record came first, and readers of the pages never see it.
+    pub fn shown(&self, value: Value, format: &str, text: &Arc<str>) -> Value {
+        let date = match &value {
+            Value::Date(d) => *d,
+            Value::DateTime(t) => t.date(),
+            _ => return value,
+        };
+        if format.is_empty() {
+            return value;
+        }
+        let pattern = self.date_pattern(format);
+        // Every second part is quoted text.
+        let letters: String = pattern.split('\'').step_by(2).collect::<Vec<_>>().join(" ");
+        let weekday = letters.replace("dddd", "").replace("ddd", "");
+        if !(weekday.contains('d') && letters.contains('M') && letters.contains('y')) {
+            return Value::Text(text.clone());
+        }
+        if letters.contains(['H', 'h']) { value } else { Value::Date(date) }
+    }
+
+    /// The number format that makes Excel show a value the same way.
+    pub fn excel_format(&self, value: &Value, format: &str) -> String {
+        match value {
+            Value::Int(_) | Value::Decimal(_) => self.excel_number(format),
+            Value::Date(_) => {
+                excel_date(self.date_pattern(if format.is_empty() { "d" } else { format }).as_ref())
+            }
+            Value::DateTime(_) => {
+                excel_date(self.date_pattern(if format.is_empty() { "g" } else { format }).as_ref())
+            }
+            Value::Null | Value::Bool(_) | Value::Text(_) => String::new(),
+        }
+    }
+
+    fn excel_number(&self, format: &str) -> String {
+        let Some(kind) = format.chars().next() else { return String::new() };
+        if !matches!(kind, 'N' | 'C' | 'P' | 'F') {
+            let start = format.find(['0', '#']).unwrap_or(0);
+            let end = format.rfind(['0', '#']).map_or(0, |i| i + 1).max(start);
+            let (before, after) = (excel_text(&format[..start]), excel_text(&format[end..]));
+            return format!("{before}{}{after}", &format[start..end]);
+        }
+        let places = if format.len() == 1 { 2 } else { format[1..].parse().unwrap_or(2) };
+        let mut number = String::from(if kind == 'F' { "0" } else { "#,##0" });
+        if places > 0 {
+            number.push('.');
+            number.push_str(&"0".repeat(places));
+        }
+        let around = match kind {
+            'C' => self.language.currency,
+            'P' => self.language.percent,
+            _ => "n",
+        };
+        let part = |c: char| match c {
+            'n' => number.clone(),
+            // Excel multiplies by a hundred itself when it sees this sign.
+            '%' => "%".to_owned(),
+            '¤' => excel_text(&self.symbol),
+            other => excel_text(other.encode_utf8(&mut [0; 4])),
+        };
+        around.chars().map(part).collect()
+    }
+}
+
+/// Text that Excel shows as it is.
+fn excel_text(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    // A quote cannot be escaped inside quotes.
+    let parts =
+        text.split('"').map(|p| if p.is_empty() { String::new() } else { format!("\"{p}\"") });
+    parts.collect::<Vec<_>>().join("\\\"")
+}
+
+fn excel_date(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        if c == '\'' {
+            let quoted = &rest[1..];
+            let end = quoted.find('\'').unwrap_or(quoted.len());
+            out.push_str(&excel_text(&quoted[..end]));
+            rest = quoted.get(end + 1..).unwrap_or("");
+            continue;
+        }
+        let run = rest.len() - rest.trim_start_matches(c).len();
+        let count = run / c.len_utf8();
+        let part = |letter: &str, most: usize| letter.repeat(count.min(most));
+        match c {
+            'y' => out.push_str(if count == 2 { "yy" } else { "yyyy" }),
+            'M' => out.push_str(&part("m", 4)),
+            'd' => out.push_str(&part("d", 4)),
+            'H' | 'h' => out.push_str(&part("h", 2)),
+            'm' => out.push_str(&part("m", 2)),
+            's' => out.push_str(&part("s", 2)),
+            't' => out.push_str("AM/PM"),
+            ' ' | '/' | '-' | ':' | '.' | ',' => out.push_str(&rest[..run]),
+            _ => out.push_str(&excel_text(&rest[..run])),
+        }
+        rest = &rest[run..];
+    }
+    out
 }
 
 fn round(number: Decimal, places: u32) -> Decimal {

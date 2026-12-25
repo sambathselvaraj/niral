@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: reporter-cli <report.json> <data.json> <out.pdf> \
+const USAGE: &str = "usage: reporter-cli <report.json> <data.json> <out.pdf|out.xlsx|out.csv> \
 [--param name=json]... [--run-at 2026-01-31T09:00:00Z]
 
 data.json maps each dataset name to {\"columns\": [{\"name\", \"type\"}], \"rows\": [[...]]}.
@@ -76,18 +76,26 @@ fn run() -> Result<(), String> {
         run_at,
         control: Arc::default(),
     };
-    let rendered = reporter_engine::render(&report, input).map_err(|e| match e {
+    let kind = out.extension().and_then(|e| e.to_str()).unwrap_or("pdf");
+    let result = if matches!(kind, "xlsx" | "csv") {
+        reporter_engine::export(&report, input, kind == "csv")
+            .map(|e| (e.bytes, e.warnings, format!("{} row(s)", e.rows)))
+    } else {
+        reporter_engine::render(&report, input)
+            .map(|r| (r.pdf, r.warnings, format!("{} page(s)", r.pages)))
+    };
+    let (bytes, warnings, size) = result.map_err(|e| match e {
         RenderError::Invalid(problems) => {
             let lines = problems.iter().map(|p| format!("{}: {}", p.component, p.message));
             lines.collect::<Vec<_>>().join("\n")
         }
         other => other.to_string(),
     })?;
-    for w in &rendered.warnings {
+    for w in &warnings {
         eprintln!("warning: {}: {} (x{})", w.component, w.message, w.count);
     }
-    std::fs::write(out, &rendered.pdf).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{} page(s) written to {}", rendered.pages, out.display());
+    std::fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{size} written to {}", out.display());
     Ok(())
 }
 

@@ -14,12 +14,14 @@ barcoders = "2"
 base64 = "0.22"
 chrono.workspace = true
 chrono-tz.workspace = true
+csv = "1"
 krilla = { version = "0.8.2", features = ["raster-images"] }
 # Without "system", which would need fontconfig on the server for fonts that are never used.
 parley = { version = "0.14", default-features = false, features = ["std"] }
 qrcode = { version = "0.15", default-features = false }
 rhai = { version = "1.27", features = ["sync", "decimal", "no_float", "no_module", "no_time", "serde", "internals"] }
 rust_decimal.workspace = true
+rust_xlsxwriter = "0.107"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -27,6 +29,7 @@ ts-rs = { version = "12", features = ["chrono-impl", "serde-json-impl", "uuid-im
 
 
 [dev-dependencies]
+calamine = { version = "0.40", features = ["chrono"] }
 png = "0.18"
 
 [lints]

@@ -1,5 +1,6 @@
 //! Milestone check: renders fixtures/grouped.json with many rows. Run in release mode:
 //! `/usr/bin/time -v cargo run --release -p reporter-engine --example large_table -- 50000`
+//! Add `xlsx` or `csv` to measure an export instead of a PDF.
 
 use reporter_engine::model::{DataType, Report};
 use reporter_engine::text::Fonts;
@@ -45,6 +46,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let started = Instant::now();
+    if let Some(format) = std::env::args().nth(2) {
+        let exported = reporter_engine::export(&report, input, format == "csv")?;
+        println!(
+            "{rows} rows, {} written, {} warnings, {:.1} MB of {format}: {:.2?}",
+            exported.rows,
+            exported.warnings.len(),
+            exported.bytes.len() as f64 / 1e6,
+            started.elapsed()
+        );
+        return Ok(());
+    }
     let (list, warnings) = layout(&report, input)?;
     let laid_out = started.elapsed();
     let info = pdf::Info { title: "Large", language: "en-US", created: Default::default() };

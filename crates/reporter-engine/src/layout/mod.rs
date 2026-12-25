@@ -1,6 +1,7 @@
 //! Evaluates a compiled report against its data and arranges the result on pages.
 
 mod chart;
+mod export;
 mod fragment;
 mod tablix;
 
@@ -35,11 +36,14 @@ pub(crate) enum LayoutError {
     Stop(#[from] Stop),
     #[error("the report is longer than {MAX_PAGES} pages")]
     TooLong,
+    #[error("the tables have too many cells")]
+    TooManyCells,
 }
 
 type Result<T> = std::result::Result<T, LayoutError>;
 
 pub(crate) use chart::MAX_SERIES;
+pub(crate) use export::{Cell, Look, MAX_CELLS, Sheet};
 
 pub const MAX_PAGES: usize = 20_000;
 
@@ -54,6 +58,8 @@ pub(crate) struct Renderer<'a> {
     warning_index: HashMap<(String, String), usize>,
     /// By the address of the chart in the compiled report.
     chart_plans: HashMap<*const CChart, Arc<chart::Plan>>,
+    /// How many cells an export holds so far.
+    cells: usize,
 }
 
 /// Content together with the box drawn around it. The final height comes later, because a
@@ -223,6 +229,7 @@ impl<'a> Renderer<'a> {
             shaper,
             images: HashMap::new(),
             warnings: Vec::new(),
+            cells: 0,
             warning_index: HashMap::new(),
             chart_plans: HashMap::new(),
         }
@@ -377,24 +384,35 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn text(&mut self, t: &CText, width: Um, context: &Context, component: &str) -> Result<Boxed> {
-        let (text, is_number): (Arc<str>, bool) = match &t.text {
-            CProp::Fixed(text) => (text.clone(), false),
-            CProp::Expr(expr) => match self.value(expr, context, component)? {
-                None => ("#Error".into(), false),
-                Some(Value::Text(text)) if t.format.is_empty() => (text, false),
-                Some(value) => {
-                    let right = matches!(value, Value::Int(_) | Value::Decimal(_));
-                    match self.locale.format(&value, &t.format) {
-                        Ok(text) => (text.into(), right),
-                        Err(message) => {
-                            self.warn(component, &message);
-                            ("#Error".into(), false)
-                        }
-                    }
-                }
-            },
+    /// The value of a text and how it reads. No value means that something failed.
+    fn text_value(
+        &mut self,
+        t: &CText,
+        context: &Context,
+        component: &str,
+    ) -> Result<(Option<Value>, Arc<str>)> {
+        let expr = match &t.text {
+            CProp::Fixed(text) => return Ok((Some(Value::Text(text.clone())), text.clone())),
+            CProp::Expr(expr) => expr,
         };
+        let failed = (None, "#Error".into());
+        let Some(value) = self.value(expr, context, component)? else { return Ok(failed) };
+        if let (Value::Text(text), true) = (&value, t.format.is_empty()) {
+            let text = text.clone();
+            return Ok((Some(value), text));
+        }
+        match self.locale.format(&value, &t.format) {
+            Ok(text) => Ok((Some(value), text.into())),
+            Err(message) => {
+                self.warn(component, &message);
+                Ok(failed)
+            }
+        }
+    }
+
+    fn text(&mut self, t: &CText, width: Um, context: &Context, component: &str) -> Result<Boxed> {
+        let (value, text) = self.text_value(t, context, component)?;
+        let is_number = matches!(value, Some(Value::Int(_) | Value::Decimal(_)));
         let s: &CStyle = &t.style;
         let align = match s.align {
             Align::Auto if is_number => HAlign::Right,

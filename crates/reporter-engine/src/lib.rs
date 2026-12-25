@@ -4,6 +4,7 @@ mod barcode;
 mod compile;
 pub mod control;
 pub mod display;
+mod export;
 mod expr;
 pub mod format;
 pub mod image;
@@ -17,6 +18,7 @@ pub mod value;
 
 pub use compile::Problem;
 pub use control::{Control, Stop};
+pub use export::OutputFormat;
 pub use expr::ParamValue;
 pub use layout::{MAX_PAGES, Warning};
 pub use params::resolve as resolve_params;
@@ -55,6 +57,8 @@ pub enum RenderError {
     TooLong,
     #[error("{0}")]
     Pdf(String),
+    #[error("{0}")]
+    Export(String),
 }
 
 #[derive(Debug)]
@@ -79,8 +83,44 @@ pub fn render(report: &Report, input: Input) -> Result<Rendered, RenderError> {
     Ok(Rendered { pdf, pages: list.pages.len(), warnings })
 }
 
+#[derive(Debug)]
+pub struct Exported {
+    pub bytes: Vec<u8>,
+    /// Rows written, headings included.
+    pub rows: usize,
+    pub warnings: Vec<Warning>,
+}
+
+/// Writes the tables of a report, as the pages would show them, to a spreadsheet.
+pub fn export(report: &Report, input: Input, as_csv: bool) -> Result<Exported, RenderError> {
+    let (created, control) = (input.run_at, input.control.clone());
+    let locale = Locale::new(&report.locale).map_err(RenderError::Export)?;
+    let (sheets, mut warnings) = evaluate(report, input, |r, compiled, c| r.export(compiled, c))?;
+    if sheets.is_empty() {
+        return Err(RenderError::Export(
+            "this report shows no table that could be exported".into(),
+        ));
+    }
+    let rows = sheets.iter().map(|s| s.rows.len()).sum();
+    let bytes = if as_csv {
+        export::csv(&sheets, &control)?
+    } else {
+        let info = export::Info { title: &report.name, created, locale: &locale };
+        export::xlsx(&sheets, &info, &control, &mut warnings)?
+    };
+    Ok(Exported { bytes, rows, warnings })
+}
+
 /// Runs everything except writing the PDF.
 pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning>), RenderError> {
+    evaluate(report, input, |renderer, compiled, context| renderer.run(report, compiled, context))
+}
+
+fn evaluate<T>(
+    report: &Report,
+    input: Input,
+    work: impl FnOnce(layout::Renderer, &compile::CReport, &Context) -> Result<T, layout::LayoutError>,
+) -> Result<T, RenderError> {
     let Input { mut data, params, assets, fonts, user, run_at, control } = input;
     let (mut scripts, locale) =
         start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
@@ -98,9 +138,13 @@ pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning
     let main = report.datasets.first().map(|d| d.name.as_str());
     let context = Context::new(Arc::new(DataSets::new(tables)), main);
     let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, Shaper::new(fonts));
-    renderer.run(report, &compiled, &context).map_err(|e| match e {
+    work(renderer, &compiled, &context).map_err(|e| match e {
         layout::LayoutError::Stop(stop) => stop.into(),
         layout::LayoutError::TooLong => RenderError::TooLong,
+        layout::LayoutError::TooManyCells => RenderError::Export(format!(
+            "the tables have more than {} million cells; filter the data or use fewer columns",
+            layout::MAX_CELLS / 1_000_000
+        )),
     })
 }
 

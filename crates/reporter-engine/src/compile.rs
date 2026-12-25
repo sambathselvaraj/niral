@@ -52,7 +52,7 @@ pub(crate) enum CKind {
 
 pub(crate) struct CText {
     pub text: CProp<Arc<str>>,
-    pub format: String,
+    pub format: Arc<str>,
     pub style: CStyle,
 }
 
@@ -352,7 +352,7 @@ impl Compiler<'_> {
         match kind {
             ItemKind::Text(t) => CKind::Text(Box::new(CText {
                 text: self.text_prop(name, "text", &t.text),
-                format: t.format.clone().unwrap_or_default(),
+                format: t.format.as_deref().unwrap_or_default().into(),
                 style: self.style(name, &t.style),
             })),
             ItemKind::Line(l) => {
