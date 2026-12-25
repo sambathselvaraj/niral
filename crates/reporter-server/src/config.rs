@@ -1,3 +1,4 @@
+use crate::mail;
 use base64::Engine;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -22,6 +23,8 @@ pub struct Config {
     pub run_timeout: Duration,
     pub keep_output: Duration,
     pub max_rows: usize,
+    /// Nothing means that this server cannot send email.
+    pub mail: Option<mail::Settings>,
 }
 
 impl Config {
@@ -55,6 +58,7 @@ impl Config {
             run_timeout: Duration::from_secs(read("REPORTER_RUN_TIMEOUT_SECONDS", 120)?.max(1)),
             keep_output: Duration::from_secs(read("REPORTER_KEEP_OUTPUT_HOURS", 24)?.max(1) * 3600),
             max_rows: read("REPORTER_MAX_ROWS", 100_000)?.max(1) as usize,
+            mail: mail::Settings::from_env(get)?,
         })
     }
 

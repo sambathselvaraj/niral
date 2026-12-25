@@ -23,15 +23,21 @@ use tokio::sync::Notify;
 
 const MAX_PER_USER: usize = 5;
 
-/// Runs that are waiting or working, so that they can be cancelled.
+/// Runs that are waiting or working, so that they can be cancelled. Those of a schedule
+/// belong to nobody here, because they do not count towards what a person may start.
 #[derive(Default)]
-pub struct Active(Mutex<HashMap<Uuid, (Uuid, Arc<Notify>)>>);
+pub struct Active(Mutex<HashMap<Uuid, Underway>>);
+
+struct Underway {
+    user: Option<Uuid>,
+    cancel: Arc<Notify>,
+}
 
 impl Active {
-    fn add(&self, run: Uuid, user: Uuid) -> Arc<Notify> {
+    fn add(&self, run: Uuid, user: Option<Uuid>) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
         let mut runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        runs.insert(run, (user, notify.clone()));
+        runs.insert(run, Underway { user, cancel: notify.clone() });
         notify
     }
 
@@ -40,15 +46,15 @@ impl Active {
     }
 
     fn cancel(&self, run: Uuid) {
-        if let Some((_, notify)) = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&run) {
+        if let Some(run) = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&run) {
             // Remembered if the run is not listening yet.
-            notify.notify_one();
+            run.cancel.notify_one();
         }
     }
 
     fn count(&self, user: Uuid) -> usize {
         let runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        runs.values().filter(|(u, _)| *u == user).count()
+        runs.values().filter(|r| r.user == Some(user)).count()
     }
 }
 
@@ -70,17 +76,22 @@ struct Output {
     warnings: Vec<Warning>,
 }
 
-/// Records a run and starts it in the background.
-async fn start(
-    app: Arc<App>,
+/// A run that is in the database but not started.
+struct Recorded {
+    id: Uuid,
+    order: Order,
+    user: String,
+    cancelled: Arc<Notify>,
+}
+
+/// `counts` is whether the run uses up one of the few that a person may have at once.
+async fn record(
+    app: &App,
     user: &User,
     report_id: Option<Uuid>,
     order: Order,
-) -> ApiResult<Uuid> {
-    let format = order.format;
-    if app.active.count(user.id) >= MAX_PER_USER {
-        return Err(ApiError::TooMany("wait for your other reports to finish".into()));
-    }
+    counts: bool,
+) -> ApiResult<Recorded> {
     let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format)
         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5) RETURNING id";
     let id: Uuid = sqlx::query_scalar(sql)
@@ -88,23 +99,66 @@ async fn start(
         .bind(report_id)
         .bind(&order.report.name)
         .bind(app.config.keep_output.as_secs_f64())
-        .bind(format.name())
+        .bind(order.format.name())
         .fetch_one(&app.db)
         .await?;
-    let cancelled = app.active.add(id, user.id);
-    let user = user.display_name.clone();
-    tokio::spawn(async move {
-        // A task of its own, so that even a panic ends with the run marked as failed.
-        let work = tokio::spawn(work(app.clone(), id, order, user, cancelled));
-        let result = work
-            .await
-            .unwrap_or_else(|e| Err(ApiError::Internal(format!("run {id} stopped: {e}"))));
-        if let Err(e) = finish(&app, id, format, result).await {
-            tracing::error!("the result of run {id} was not recorded: {e}");
-        }
-        app.active.remove(id);
-    });
+    let cancelled = app.active.add(id, counts.then_some(user.id));
+    Ok(Recorded { id, order, user: user.display_name.clone(), cancelled })
+}
+
+async fn perform(app: Arc<App>, run: Recorded) {
+    let Recorded { id, order, user, cancelled } = run;
+    let format = order.format;
+    // A task of its own, so that even a panic ends with the run marked as failed.
+    let work = tokio::spawn(work(app.clone(), id, order, user, cancelled));
+    let result =
+        work.await.unwrap_or_else(|e| Err(ApiError::Internal(format!("run {id} stopped: {e}"))));
+    if let Err(e) = finish(&app, id, format, result).await {
+        tracing::error!("the result of run {id} was not recorded: {e}");
+    }
+    app.active.remove(id);
+}
+
+/// Records a run and starts it in the background.
+async fn start(
+    app: Arc<App>,
+    user: &User,
+    report_id: Option<Uuid>,
+    order: Order,
+) -> ApiResult<Uuid> {
+    if app.active.count(user.id) >= MAX_PER_USER {
+        return Err(ApiError::TooMany("wait for your other reports to finish".into()));
+    }
+    let run = record(&app, user, report_id, order, true).await?;
+    let id = run.id;
+    tokio::spawn(perform(app, run));
     Ok(id)
+}
+
+/// Runs a report for a schedule and waits for its file. The inner error is one for the owner.
+pub async fn scheduled(
+    app: &Arc<App>,
+    owner: &User,
+    report_id: Uuid,
+    report: Report,
+    params: Supplied,
+    format: OutputFormat,
+) -> ApiResult<Result<PathBuf, String>> {
+    let order = Order { report, params, format };
+    // Several schedules are often due together. The workers take them one after another.
+    let run = record(app, owner, Some(report_id), order, false).await?;
+    let id = run.id;
+    perform(app.clone(), run).await;
+    let run = own(app, owner, id).await?;
+    if run.status == "done" {
+        return Ok(Ok(output_path(app, id, format)));
+    }
+    let problems = run.problems.0.as_array().into_iter().flatten().map(|p| {
+        let part = |name: &str| p[name].as_str().unwrap_or_default().to_owned();
+        format!("{}: {}", part("component"), part("message"))
+    });
+    let first = run.error.unwrap_or_else(|| "the run was stopped".into());
+    Ok(Err(std::iter::once(first).chain(problems).collect::<Vec<_>>().join("\n")))
 }
 
 /// `None` means the run was cancelled.
@@ -222,7 +276,7 @@ pub struct RunForm {
     format: OutputFormat,
 }
 
-async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
+pub async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
     need_report(app, user, id, Access::View).await?;
     let version: Option<i32> =
         sqlx::query_scalar("SELECT published_version FROM reports WHERE id = $1")
@@ -245,7 +299,7 @@ pub async fn run_report(
 }
 
 /// Loads something small while the caller waits.
-async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loader> {
+pub async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loader> {
     let timeout = app.config.run_timeout;
     let permit = tokio::time::timeout(timeout, app.workers.clone().acquire_owned())
         .await

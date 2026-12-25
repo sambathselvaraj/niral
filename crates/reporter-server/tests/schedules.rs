@@ -1,0 +1,327 @@
+//! Scheduled reports, sent to a mail server that lives inside the test.
+
+mod common;
+
+use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use chrono::{DateTime, TimeDelta, Utc};
+use common::*;
+use reporter_server::auth::Role;
+use reporter_server::mail::{Security, Settings};
+use reporter_server::schedules::tick;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+#[derive(Default)]
+struct Inbox {
+    /// Who each message was for, and the message.
+    mails: Mutex<Vec<(String, String)>>,
+    delayed: Mutex<HashSet<String>>,
+}
+
+impl Inbox {
+    fn to(&self) -> Vec<String> {
+        let mut to: Vec<_> = self.mails.lock().unwrap().iter().map(|(to, _)| to.clone()).collect();
+        to.sort();
+        to
+    }
+
+    fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.mails.lock().unwrap())
+    }
+}
+
+/// Refuses `bad@` for good, and `busy@` the first time.
+async fn talk(stream: TcpStream, inbox: Arc<Inbox>) -> std::io::Result<()> {
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    write.write_all(b"220 test\r\n").await?;
+    let mut to = String::new();
+    while let Some(line) = lines.next_line().await? {
+        let command = line.to_uppercase();
+        let reply = if command.starts_with("EHLO") {
+            "250-test\r\n250 8BITMIME"
+        } else if command.starts_with("RCPT TO:") {
+            to = line[9..].split('>').next().unwrap().to_owned();
+            if to.starts_with("bad@") {
+                "550 no such person"
+            } else if to.starts_with("busy@") && inbox.delayed.lock().unwrap().insert(to.clone()) {
+                "451 come back later"
+            } else {
+                "250 ok"
+            }
+        } else if command == "DATA" {
+            write.write_all(b"354 go on\r\n").await?;
+            let mut mail = String::new();
+            while let Some(line) = lines.next_line().await?.filter(|l| l != ".") {
+                mail.push_str(&line);
+                mail.push('\n');
+            }
+            inbox.mails.lock().unwrap().push((to.clone(), mail));
+            "250 ok"
+        } else if command == "QUIT" {
+            write.write_all(b"221 bye\r\n").await?;
+            break;
+        } else {
+            "250 ok"
+        };
+        write.write_all(format!("{reply}\r\n").as_bytes()).await?;
+    }
+    Ok(())
+}
+
+struct Setup {
+    server: Server,
+    inbox: Arc<Inbox>,
+    admin: Client,
+    owner: Client,
+    folder: String,
+    report: String,
+}
+
+async fn setup(name: &str) -> Setup {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let inbox = Arc::new(Inbox::default());
+    let received = inbox.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(talk(stream, received.clone()));
+        }
+    });
+    let server = Server::with(name, |config| {
+        config.mail = Some(Settings {
+            host: "127.0.0.1".into(),
+            port,
+            security: Security::None,
+            login: None,
+            ca_file: None,
+            from: "Reports <reports@example.com>".parse().unwrap(),
+            domains: vec!["example.com".into()],
+            max_bytes: 1_000_000,
+            retry_after: Duration::from_millis(50),
+        });
+    })
+    .await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let owner = server.user("owner", Role::Designer, false).await;
+    let folder = folder(&admin, "Shared", &[(&owner, "edit")]).await;
+    let mut definition = report("Umsätze Süd", json!([]));
+    definition["parameters"] = json!([
+        {"name": "day", "type": "date", "required": true, "default": "=today()"},
+        {"name": "top", "type": "integer", "default": 3}]);
+    let new = json!({"folder_id": folder, "definition": definition});
+    let report = text(&owner.post("/reports", new).await.ok());
+    owner.put(&format!("/reports/{report}/published"), json!({"version": 1})).await.ok();
+    Setup { server, inbox, admin, owner, folder, report }
+}
+
+fn form(recipients: Value) -> Value {
+    json!({"timing": {"on": {"every": "day"}, "time": "07:00", "time_zone": "UTC"},
+           "format": "pdf", "recipients": recipients})
+}
+
+impl Setup {
+    async fn add(&self, form: Value) -> String {
+        text(&self.owner.post(&format!("/reports/{}/schedules", self.report), form).await.ok())
+    }
+
+    async fn state(&self) -> Value {
+        self.owner.get("/schedules").await.ok()[0].clone()
+    }
+
+    async fn due(&self) -> DateTime<Utc> {
+        text(&self.state().await["next_run_at"]).parse().unwrap()
+    }
+
+    /// Starts what is due and waits for it. Returns how many that were.
+    async fn tick(&self, now: DateTime<Utc>) -> usize {
+        let started = tick(&self.server.app, now).await.unwrap();
+        let count = started.len();
+        for work in started {
+            work.await.unwrap();
+        }
+        count
+    }
+}
+
+#[tokio::test]
+async fn a_report_arrives_when_it_is_due() {
+    let s = setup("due").await;
+    let mut order = form(json!(["one@example.com", " Two@example.com ", "one@EXAMPLE.com"]));
+    order["message"] = "Good morning".into();
+    s.add(order).await;
+    let due = s.due().await;
+    assert_eq!(s.tick(due - TimeDelta::seconds(1)).await, 0);
+
+    // Two servers, or two looks at the same time, must not send it twice.
+    let app = &s.server.app;
+    let (a, b) = tokio::join!(tick(app, due), tick(app, due));
+    let started: Vec<_> = a.unwrap().into_iter().chain(b.unwrap()).collect();
+    assert_eq!(started.len(), 1);
+    for work in started {
+        work.await.unwrap();
+    }
+    assert_eq!(s.inbox.to(), ["Two@example.com", "one@example.com"]);
+    let state = s.state().await;
+    assert_eq!((&state["last_status"], &state["last_error"]), (&json!("sent"), &json!(null)));
+    assert_eq!(s.due().await, due + TimeDelta::days(1));
+
+    let mails = s.inbox.take();
+    let mail = &mails[0].1;
+    assert!(!mail.contains(&mails[1].0), "nobody sees who else got it");
+    let subject = mail.lines().find_map(|l| l.strip_prefix("Subject: ")).unwrap();
+    let word = subject.strip_prefix("=?utf-8?b?").unwrap().strip_suffix("?=").unwrap();
+    assert_eq!(STANDARD.decode(word).unwrap(), "Umsätze Süd".as_bytes());
+    assert!(mail.contains("Good morning"));
+    assert!(mail.contains("Ums%C3%A4tze%20S%C3%BCd.pdf"), "{}", &mail[..900]);
+    let attached = mail.split("Content-Type: application/pdf").nth(1).unwrap();
+    let encoded: String =
+        attached.split("\n\n").nth(1).unwrap().split("--").next().unwrap().split('\n').collect();
+    let run = s.owner.get("/runs").await.ok()[0].clone();
+    let file = s.owner.get(&format!("/runs/{}/file", text(&run["id"]))).await.bytes;
+    assert!(STANDARD.decode(encoded).unwrap() == file, "the attachment is the file of the run");
+
+    // Ten days without the server are made up for once.
+    assert_eq!(s.tick(due + TimeDelta::days(10)).await, 1);
+    assert_eq!(s.due().await, due + TimeDelta::days(11));
+    assert_eq!(s.inbox.take().len(), 2);
+}
+
+#[tokio::test]
+async fn many_at_once_and_problems_with_mail() {
+    let s = setup("many").await;
+    for i in 0..7 {
+        s.add(form(json!([format!("p{i}@example.com")]))).await;
+    }
+    let due = s.due().await;
+    assert_eq!(s.tick(due).await, 7);
+    assert_eq!(s.inbox.take().len(), 7);
+    for schedule in s.owner.get("/schedules").await.ok().as_array().unwrap() {
+        s.owner
+            .call("DELETE", &format!("/schedules/{}", text(&schedule["id"])), json!(null))
+            .await
+            .ok();
+    }
+
+    // A passing problem is tried again, and a refused address does not stop the others.
+    let people = json!(["bad@example.com", "busy@example.com", "ok@example.com"]);
+    let id = s.add(form(people)).await;
+    s.tick(due).await;
+    assert_eq!(s.inbox.to(), ["busy@example.com", "ok@example.com"]);
+    let state = s.state().await;
+    assert_eq!(state["last_status"], "partial");
+    let error = text(&state["last_error"]);
+    assert!(error.contains("bad@example.com") && error.contains("no such person"), "{error}");
+    assert!(!error.contains("busy"), "{error}");
+    s.inbox.take();
+
+    // It gives up on a schedule that never works.
+    s.owner.put(&format!("/schedules/{id}"), form(json!(["bad@example.com"]))).await.ok();
+    for day in 0..7 {
+        assert_eq!(s.tick(due + TimeDelta::days(day)).await, usize::from(day < 5), "{day}");
+    }
+    let state = s.state().await;
+    assert_eq!((&state["last_status"], &state["enabled"]), (&json!("failed"), &json!(false)));
+    s.owner.put(&format!("/schedules/{id}/enabled"), json!(true)).await.ok();
+    assert_eq!(s.state().await["enabled"], true);
+}
+
+#[tokio::test]
+async fn rights_are_checked_every_time() {
+    let s = setup("rights").await;
+    let id = s.add(form(json!(["one@example.com"]))).await;
+    let mut now = s.due().await;
+    let mut fails = async |why: &str| {
+        s.tick(now).await;
+        now += TimeDelta::days(1);
+        let state = s.admin.get("/schedules").await.ok()[0].clone();
+        assert_eq!((&state["last_status"], &state["mine"]), (&json!("failed"), &json!(false)));
+        assert!(text(&state["last_error"]).contains(why), "{state}");
+        assert_eq!(s.inbox.take().len(), 0);
+    };
+    let grants = format!("/folders/{}/grants", s.folder);
+    s.admin.put(&grants, json!([{"user_id": s.owner.id, "access": "view"}])).await.ok();
+    fails("no longer change").await;
+    s.admin.put(&grants, json!([])).await.ok();
+    fails("no longer change").await;
+    s.admin.put(&grants, json!([{"user_id": s.owner.id, "access": "edit"}])).await.ok();
+    s.admin.put(&format!("/reports/{}/published", s.report), json!({"version": null})).await.ok();
+    fails("not published").await;
+    s.admin.put(&format!("/reports/{}/published", s.report), json!({"version": 1})).await.ok();
+    sqlx::query("UPDATE users SET disabled = true WHERE username = 'owner'")
+        .execute(&s.server.app.db)
+        .await
+        .unwrap();
+    fails("turned off").await;
+
+    // An admin may stop it, but not run it in someone else's name.
+    let path = format!("/schedules/{id}");
+    let change = s.admin.put(&path, form(json!(["admin@example.com"]))).await;
+    assert_eq!(change.status, StatusCode::NOT_FOUND);
+    let send = s.admin.post(&format!("{path}/send"), json!(null)).await;
+    assert_eq!(send.status, StatusCode::NOT_FOUND);
+    s.admin.put(&format!("{path}/enabled"), json!(false)).await.ok();
+    let start = s.admin.put(&format!("{path}/enabled"), json!(true)).await;
+    assert_eq!(start.status, StatusCode::NOT_FOUND);
+    s.admin.call("DELETE", &path, json!(null)).await.ok();
+}
+
+#[tokio::test]
+async fn mistakes_are_refused_when_saving() {
+    let s = setup("mistakes").await;
+    let path = format!("/reports/{}/schedules", s.report);
+    let with = |field: &str, value: Value| {
+        let mut form = form(json!(["one@example.com"]));
+        form[field] = value;
+        form
+    };
+    let weekly = json!({"on": {"every": "week", "days": []}, "time": "07:00", "time_zone": "UTC"});
+    for (form, message) in [
+        (with("recipients", json!([])), "1 to 20"),
+        (with("recipients", json!(["one"])), "not an email address"),
+        (with("recipients", json!(["one@example.com\r\nBcc: x@evil.org"])), "not an email address"),
+        (with("recipients", json!(["x@evil.org"])), "may not be sent to evil.org"),
+        (with("timing", weekly), "at least one day"),
+        (with("params", json!({"top": "many"})), "not a whole number"),
+        (with("params", json!({"other": 1})), "no parameter with this name"),
+        (with("subject", json!("x".repeat(201))), "too long"),
+    ] {
+        let reply = s.owner.post(&path, form).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{message}");
+        assert!(String::from_utf8_lossy(&reply.bytes).contains(message), "{}", reply.json());
+    }
+    // A line break cannot start a new header.
+    let id = s.add(with("subject", json!("Hello\r\nBcc: x@evil.org"))).await;
+    s.owner.post(&format!("/schedules/{id}/send"), json!(null)).await.ok();
+    for _ in 0..200 {
+        if s.state().await["last_status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(s.state().await["last_status"], "sent", "{}", s.state().await);
+    let mails = s.inbox.take();
+    assert!(!mails[0].1.lines().any(|l| l.starts_with("Bcc")), "{}", &mails[0].1[..600]);
+    // Sending by hand leaves the plan alone.
+    assert_eq!(s.state().await["enabled"], true);
+
+    // What was under way when the server stopped is not sent again.
+    sqlx::query("UPDATE schedules SET last_status = 'running'")
+        .execute(&s.server.app.db)
+        .await
+        .unwrap();
+    s.server.app.fail_interrupted_runs().await.unwrap();
+    assert!(text(&s.state().await["last_error"]).contains("server stopped"));
+
+    let draft = json!({"folder_id": s.folder, "definition": report("Draft", json!([]))});
+    let draft = text(&s.owner.post("/reports", draft).await.ok());
+    let path = format!("/reports/{draft}/schedules");
+    let reply = s.owner.post(&path, form(json!(["one@example.com"]))).await;
+    reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "publish the report");
+}

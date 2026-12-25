@@ -41,6 +41,13 @@ pub struct User {
     pub disabled: bool,
 }
 
+/// For work done while nobody is signed in. Check `disabled` before acting for them.
+pub async fn find_user(app: &App, id: Uuid) -> ApiResult<User> {
+    let sql = "SELECT id, username, display_name, role, can_write_code, disabled
+               FROM users WHERE id = $1";
+    Ok(sqlx::query_as(sql).bind(id).fetch_one(&app.db).await?)
+}
+
 const USER_COLUMNS: &str = "id, username, display_name, role, can_write_code, disabled";
 
 impl User {

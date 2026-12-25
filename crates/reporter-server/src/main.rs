@@ -1,6 +1,6 @@
 use reporter_server::auth::{NewUser, Role, insert_user};
 use reporter_server::config::Config;
-use reporter_server::{App, crypto, router, runs};
+use reporter_server::{App, crypto, router, runs, schedules};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +55,8 @@ async fn serve() -> Result<(), String> {
     let app = App::new(Config::from_env()?).await?;
     app.fail_interrupted_runs().await.map_err(|e| e.to_string())?;
     tokio::spawn(clean_regularly(app.clone()));
+    // Only now, because the step above marks everything in progress as failed.
+    tokio::spawn(schedules::run_regularly(app.clone()));
     let listen = app.config.listen;
     let listener =
         tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;

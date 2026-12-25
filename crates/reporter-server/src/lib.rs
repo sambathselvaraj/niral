@@ -8,7 +8,10 @@ mod content;
 pub mod crypto;
 mod error;
 mod load;
+pub mod mail;
 pub mod runs;
+pub mod schedules;
+pub mod timing;
 
 pub use error::{ApiError, ApiResult};
 
@@ -35,6 +38,8 @@ pub struct App {
     hashing: Semaphore,
     failures: auth::Failures,
     active: runs::Active,
+    /// How many emails with their files may be under way at once.
+    mailing: Semaphore,
 }
 
 impl App {
@@ -64,6 +69,7 @@ impl App {
             hashing: Semaphore::new(4),
             failures: auth::Failures::default(),
             active: runs::Active::default(),
+            mailing: Semaphore::new(4),
             config,
         }))
     }
@@ -72,6 +78,11 @@ impl App {
     pub async fn fail_interrupted_runs(&self) -> ApiResult<()> {
         let sql = "UPDATE runs SET status = 'failed', finished_at = now(),
             error = 'the server restarted' WHERE status IN ('queued', 'running')";
+        sqlx::query(sql).execute(&self.db).await?;
+        // Some people may have got it already, so it is not sent again.
+        let sql = "UPDATE schedules SET last_status = 'failed',
+            last_error = 'the server stopped while the report was being sent'
+            WHERE last_status = 'running'";
         sqlx::query(sql).execute(&self.db).await?;
         Ok(())
     }
@@ -149,6 +160,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/reports/{id}/published", put(content::publish_report))
         .route("/reports/{id}/prompts", get(runs::report_prompts))
         .route("/reports/{id}/runs", post(runs::run_report))
+        .route("/reports/{id}/schedules", post(schedules::create))
+        .route("/schedules", get(schedules::list))
+        .route("/schedules/{id}", put(schedules::update).delete(schedules::delete))
+        .route("/schedules/{id}/enabled", put(schedules::set_enabled))
+        .route("/schedules/{id}/send", post(schedules::send_now))
+        .route("/mail", get(schedules::mail_info))
         .route("/draft/check", post(runs::check))
         .route("/draft/prompts", post(runs::preview_prompts))
         .route("/draft/data", post(runs::sample_data))
@@ -203,5 +220,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     content::Version::export_all(&config)?;
     load::Prompt::export_all(&config)?;
     runs::Sample::export_all(&config)?;
-    runs::Run::export_all(&config)
+    runs::Run::export_all(&config)?;
+    schedules::MailInfo::export_all(&config)?;
+    schedules::Schedule::export_all(&config)
 }
