@@ -56,7 +56,7 @@ pub fn write(list: &DisplayList, info: &Info) -> Result<Vec<u8>, String> {
         krilla::metadata::Metadata::new()
             .title(info.title.to_owned())
             .language(info.language.to_owned())
-            .creator("Reporter".to_owned())
+            .creator("Niral".to_owned())
             .creation_date(created),
     );
     document.finish().map_err(|e| format!("the PDF could not be written: {e:?}"))
