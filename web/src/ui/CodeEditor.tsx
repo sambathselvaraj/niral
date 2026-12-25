@@ -1,5 +1,5 @@
 import { autocompletion, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
-import { PostgreSQL, SQLDialect, SQLite, sql } from "@codemirror/lang-sql";
+import { MSSQL, MySQL, PostgreSQL, SQLDialect, SQLite, sql } from "@codemirror/lang-sql";
 import { rustLanguage } from "@codemirror/lang-rust";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
@@ -10,7 +10,12 @@ import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import type { Dialect, Problem } from "../types";
 
-const DIALECTS: Record<Dialect, SQLDialect> = { postgres: PostgreSQL, sqlite: SQLite };
+const DIALECTS: Record<Dialect, SQLDialect> = {
+  postgres: PostgreSQL,
+  mysql: MySQL,
+  sqlserver: MSSQL,
+  sqlite: SQLite,
+};
 
 export interface Suggestion {
   label: string;

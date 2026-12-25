@@ -25,14 +25,18 @@ type Kind = ConnectionSettings["type"];
 
 const KINDS = [
   ["postgres", "PostgreSQL"],
+  ["mysql", "MySQL or MariaDB"],
+  ["sqlserver", "SQL Server"],
   ["sqlite_file", "SQLite, uploaded file"],
   ["sqlite", "SQLite, file on the server"],
 ] as const satisfies readonly (readonly [Kind, string])[];
 
+const PORTS = { postgres: 5432, mysql: 3306, sqlserver: 1433 };
+
 function blank(kind: Kind): ConnectionSettings {
   if (kind === "sqlite") return { type: kind, path: "" };
   if (kind === "sqlite_file") return { type: kind, file: "" };
-  return { type: kind, host: "", port: 5432, database: "", user: "", tls: "prefer" };
+  return { type: kind, host: "", port: PORTS[kind], database: "", user: "", tls: "prefer" };
 }
 
 type Asking = { what: "edit" | "grants" | "delete"; entry: ConnectionEntry } | { what: "new" };
@@ -210,6 +214,12 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
             required
             spellCheck={false}
           />
+          {settings.type === "sqlserver" && (
+            <p>
+              Use a login that can only read. SQL Server cannot limit a single query to reading, so a query can change
+              whatever this login may change.
+            </p>
+          )}
           <div className="columns">
             <TextField
               label="Database user"

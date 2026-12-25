@@ -3,7 +3,7 @@
 *Niral* (நிரல்) is Tamil for a row, a column, an order, and a computer program.
 
 A self-hosted web app for designing reports by drag and drop and producing PDFs from them.
-Data comes from PostgreSQL, SQLite, uploaded files (CSV, XLSX, JSON) or rows typed in by hand.
+Data comes from PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, uploaded files (CSV, XLSX, JSON) or rows typed in by hand.
 Any property can be an expression, and people with permission can write scripts and SQL.
 
 The code, settings and Docker names use the plain name `reporter`.
@@ -52,8 +52,13 @@ Requests that change something are refused from any other address.
    private until you publish again.
 
 SQL refers to the report's parameters as `:name`. They are always passed separately from the SQL and
-never pasted into it. For a parameter with several values use `= ANY(:ids)` in PostgreSQL and
-`IN (SELECT value FROM json_each(:ids))` in SQLite.
+never pasted into it. How to use a parameter with several values depends on the database:
+
+| Database | Condition |
+| --- | --- |
+| PostgreSQL | `id = ANY(:ids)` |
+| MySQL, MariaDB, SQL Server | `id IN (:ids)` |
+| SQLite | `id IN (SELECT value FROM json_each(:ids))` |
 
 ### Who may do what
 
@@ -69,8 +74,10 @@ with the permission writes once.
 
 ### Connect a database safely
 
-Niral runs queries in a read-only transaction with a time limit. The real protection is a database
-role that can only read what reports need:
+The real protection is a database user that can only read what reports need. Niral also sets a time
+limit and, except on SQL Server, runs queries in a read-only transaction.
+
+In PostgreSQL:
 
 ```sql
 CREATE ROLE report_reader LOGIN PASSWORD '...';
@@ -78,6 +85,27 @@ GRANT CONNECT ON DATABASE sales TO report_reader;
 GRANT USAGE ON SCHEMA public TO report_reader;
 GRANT SELECT ON orders, customers TO report_reader;
 ```
+
+In MySQL and MariaDB:
+
+```sql
+CREATE USER report_reader IDENTIFIED BY '...';
+GRANT SELECT ON sales.* TO report_reader;
+```
+
+In SQL Server, where **the user's rights are the only thing that stops a query from changing data**:
+
+```sql
+CREATE LOGIN report_reader WITH PASSWORD = '...';
+USE sales;
+CREATE USER report_reader FOR LOGIN report_reader;
+GRANT SELECT ON SCHEMA::dbo TO report_reader;
+```
+
+- **MySQL and MariaDB:** `NOW()` and `CURDATE()` give the time in UTC. For the date where the report is read,
+  use a parameter with the default `=today()`.
+- **SQL Server:** sign in with a SQL Server login, not a Windows or Microsoft Entra account. Give the port
+  of a named instance instead of its name. A query returns the result of a single `SELECT`.
 
 From inside Docker, `localhost` is the container itself. Use the database server's own name.
 
@@ -206,8 +234,9 @@ REPORTER_MAIL_DOMAINS=example.com
 | `REPORTER_MAIL_DOMAINS` | any | domains reports may be sent to, separated by commas |
 | `REPORTER_MAIL_MAX_MB` | `15` | largest file to send |
 
-With Docker, Compose sets the first six, taking the secret key and public address from `.env`. To use more fonts or SQLite folders with Docker, add the variable
-and a volume to the `app` service.
+With Docker, Compose sets the first six and passes on the limits and mail settings from `.env`, where the secret
+key and public address are set too. For more fonts, SQLite folders or a certificate for the mail server, add
+the variable and a volume to the `app` service.
 
 ## Limits
 
@@ -240,12 +269,13 @@ cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && ca
 cd web && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-The tests need the `db` service, and create and drop databases named `reporter_test_*` in it.
+The tests need the `db` service, and create and drop databases named `reporter_test_*` in it. The tests for
+MySQL, MariaDB and SQL Server are ignored unless asked for. `crates/reporter-data/tests/databases.rs` says how.
 
 | Folder | Contents |
 | --- | --- |
 | `crates/reporter-engine` | report format, expressions, layout, PDF and spreadsheets. No input or output |
-| `crates/reporter-data` | reading PostgreSQL, SQLite, files and typed-in rows |
+| `crates/reporter-data` | reading databases, files and typed-in rows |
 | `crates/reporter-server` | API, accounts, permissions, versions and runs |
 | `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv` |
 | `web` | designer, viewer and admin screens |

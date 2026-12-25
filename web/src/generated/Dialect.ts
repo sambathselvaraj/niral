@@ -3,4 +3,4 @@
 /**
  * The kinds of database, each with its own SQL.
  */
-export type Dialect = "postgres" | "sqlite";
+export type Dialect = "postgres" | "sqlite" | "mysql" | "sqlserver";
