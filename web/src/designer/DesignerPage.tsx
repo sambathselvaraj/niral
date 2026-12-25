@@ -201,6 +201,8 @@ function Designer() {
       }
       return;
     }
+    // The view switch in the bar has its own use for the arrow keys.
+    if (target.closest(".designer-bar")) return;
     if (key === "escape") {
       if (selection.cell) select({ items: [selection.cell.table] });
       else select({});

@@ -9,6 +9,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type Ref,
+  type SyntheticEvent,
   type SelectHTMLAttributes,
   useEffect,
   useId,
@@ -53,6 +54,15 @@ export function Button({ kind, label, hint, disabled, describedBy, children, ...
       {children}
     </AstryxButton>
   );
+}
+
+/**
+ * Whether the button behind a submission is turned on. Buttons that are off can still have the focus,
+ * so the browser lets Enter submit their form.
+ */
+export function canSubmit(e: SyntheticEvent<HTMLFormElement>) {
+  const { submitter } = e.nativeEvent as SubmitEvent;
+  return submitter?.getAttribute("aria-disabled") !== "true";
 }
 
 interface IconButtonProps {
@@ -330,9 +340,7 @@ export function Dialog({ title, onClose, children, footer, size, dirty, onSubmit
         onSubmit={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          // Enter also gets here while the button is turned off, because it stays focusable.
-          const { submitter } = e.nativeEvent as SubmitEvent;
-          if (submitter?.getAttribute("aria-disabled") !== "true") onSubmit?.();
+          if (canSubmit(e)) onSubmit?.();
         }}
       >
         <header>

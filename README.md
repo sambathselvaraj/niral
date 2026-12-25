@@ -198,7 +198,8 @@ The web app uses [Astryx](https://github.com/meta/astryx) components. Its colors
 cd web && npm run theme
 ```
 
-The name people see is in `web/src/brand.ts` and the title of `web/index.html`. The icon is `web/public/icon.svg`.
+The name people see is in `web/src/brand.ts` and the title of `web/index.html`. The logo is drawn by
+`Registration` in `web/src/ui/index.tsx`, and the browser icon is `web/public/icon.svg`.
 
 After changing a Rust type that the web app uses, update `web/src/generated`:
 

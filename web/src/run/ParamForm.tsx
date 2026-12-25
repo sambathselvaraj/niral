@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { JsonValue, Prompt } from "../types";
-import { Button, Checkbox, Field } from "../ui";
+import { Button, canSubmit, Checkbox, Field } from "../ui";
 
 export type Values = Record<string, JsonValue>;
 
@@ -125,7 +125,7 @@ export function ParamForm({ prompts, initial, busy, onRun }: Props) {
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        onRun(cleaned(values));
+        if (canSubmit(e)) onRun(cleaned(values));
       }}
     >
       {prompts.map((p) => (

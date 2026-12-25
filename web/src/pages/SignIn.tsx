@@ -4,7 +4,7 @@ import { api } from "../api";
 import { BRAND } from "../brand";
 import { setMe } from "../session";
 import type { User } from "../types";
-import { Button, Checkbox, ErrorNote, Field, Registration, useTitle } from "../ui";
+import { Button, canSubmit, Checkbox, ErrorNote, Field, Registration, useTitle } from "../ui";
 
 export function SignIn() {
   const queries = useQueryClient();
@@ -22,6 +22,7 @@ export function SignIn() {
           className="stack"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!canSubmit(e)) return;
             const form = new FormData(e.currentTarget);
             setBusy(true);
             setError(null);
