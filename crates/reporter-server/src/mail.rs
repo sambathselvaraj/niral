@@ -7,6 +7,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -157,14 +158,19 @@ pub async fn send(
                 .from(settings.from.clone())
                 .to(Mailbox::new(None, address.clone()))
                 .subject(subject.clone())
+                // Mail without one looks like spam.
+                .message_id(Some(format!(
+                    "<{}@{}>",
+                    uuid::Uuid::new_v4(),
+                    settings.from.email.domain()
+                )))
                 .multipart(body.clone())
                 .map_err(|e| e.to_string())?;
             let envelope = Envelope::new(Some(settings.from.email.clone()), vec![address.clone()])
                 .map_err(|e| e.to_string())?;
             match transport.send_raw(&envelope, &message.formatted()).await {
                 Ok(_) => {}
-                // A wrong password or address stays wrong.
-                Err(e) if e.is_permanent() || e.is_tls() || attempt == ATTEMPTS => {
+                Err(e) if is_final(&e) || attempt == ATTEMPTS => {
                     refused.push((address, describe(&e)));
                 }
                 Err(_) => again.push(address),
@@ -177,6 +183,19 @@ pub async fn send(
         tokio::time::sleep(settings.retry_after * attempt).await;
     }
     Ok(refused)
+}
+
+/// A wrong password, address or certificate stays wrong. Anything else may pass.
+fn is_final(error: &lettre::transport::smtp::Error) -> bool {
+    let mut causes = std::iter::successors(std::error::Error::source(error), |e| e.source());
+    error.is_permanent()
+        || error.is_tls()
+        // Such as a server that does not offer encryption.
+        || error.is_client()
+        // How a failed certificate check is reported.
+        || causes.any(|e| {
+            e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::InvalidData)
+        })
 }
 
 /// The library's own message leaves out the cause.

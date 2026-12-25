@@ -178,6 +178,7 @@ async fn a_report_arrives_when_it_is_due() {
     let subject = mail.lines().find_map(|l| l.strip_prefix("Subject: ")).unwrap();
     let word = subject.strip_prefix("=?utf-8?b?").unwrap().strip_suffix("?=").unwrap();
     assert_eq!(STANDARD.decode(word).unwrap(), "Umsätze Süd".as_bytes());
+    assert!(mail.contains("Message-ID: <") && mail.contains("@example.com>"));
     assert!(mail.contains("Good morning"));
     assert!(mail.contains("Ums%C3%A4tze%20S%C3%BCd.pdf"), "{}", &mail[..900]);
     let attached = mail.split("Content-Type: application/pdf").nth(1).unwrap();
