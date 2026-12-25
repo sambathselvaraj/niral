@@ -62,7 +62,7 @@ fn small(items: &str, more: &str) -> Imported {
            <ReportSections><ReportSection><Body><ReportItems>{items}</ReportItems>
            <Height>5in</Height></Body><Width>6in</Width><Page /></ReportSection></ReportSections>{more}</Report>"#
     );
-    import(&rdl, "Small").unwrap()
+    import(rdl.as_bytes(), "Small").unwrap()
 }
 
 const DATA: &str = r#"<DataSets><DataSet Name="D"><Fields>
@@ -102,10 +102,11 @@ fn has(notes: &[Note], must_fix: bool, text: &str) -> bool {
 
 #[test]
 fn grouped_table() {
-    let imported = import(&fixture("rdl/sales.rdl"), "Sales").unwrap();
+    let imported = import(fixture("rdl/sales.rdl").as_bytes(), "Sales").unwrap();
     let report = &imported.report;
     assert_eq!(problems(report), "");
-    assert!(imported.notes.iter().all(|n| !n.must_fix), "{:?}", imported.notes);
+    let [note] = &imported.notes[..] else { panic!("{:?}", imported.notes) };
+    assert_eq!((note.must_fix, &note.items[..]), (false, &["D4 (in Tablix1)".to_string()][..]));
 
     let Some(Source::Query { sql, .. }) = &report.datasets[0].source else { panic!() };
     assert!(sql.contains("-- not @From here"), "{sql}");
@@ -141,7 +142,7 @@ fn grouped_table() {
 
 #[test]
 fn matrix_and_chart_of_2008() {
-    let imported = import(&fixture("rdl/matrix.rdl"), "Matrix").unwrap();
+    let imported = import(fixture("rdl/matrix.rdl").as_bytes(), "Matrix").unwrap();
     assert_eq!(problems(&imported.report), "");
     assert!(has(&imported.notes, true, "A subreport was not imported"));
     assert!(has(&imported.notes, false, "stored procedure"));
@@ -160,7 +161,7 @@ fn matrix_and_chart_of_2008() {
 #[test]
 fn passwords_stay_in_the_file() {
     for name in ["rdl/sales.rdl", "rdl/matrix.rdl"] {
-        let imported = import(&fixture(name), "R").unwrap();
+        let imported = import(fixture(name).as_bytes(), "R").unwrap();
         let out = serde_json::to_string(&imported).unwrap();
         assert!(!out.contains("do-not-show") && !out.contains("Initial Catalog"), "{name}");
     }
@@ -308,7 +309,7 @@ fn hidden_parameters_and_choices_are_pointed_out() {
 
 #[test]
 fn other_files_are_refused() {
-    let error = |text: &str| import(text, "X").unwrap_err();
+    let error = |text: &str| import(text.as_bytes(), "X").unwrap_err();
     assert!(matches!(error("not xml"), ImportError::Xml(_)));
     assert!(matches!(error("<html />"), ImportError::NotAReport));
     let old = r#"<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2005/01/reportdefinition" />"#;
@@ -355,7 +356,10 @@ fn strange_files() {
             "<Report xmlns=\"http://schemas.microsoft.com/sqlserver/reporting/2008/01/reportdefinition\">\
              <Body><ReportItems>{items}</ReportItems></Body>{DATA}</Report>"
         );
-        assert!(matches!(import(&rdl.replace("rd:", ""), "Deep"), Err(ImportError::TooDeep)));
+        assert!(matches!(
+            import(rdl.replace("rd:", "").as_bytes(), "Deep"),
+            Err(ImportError::TooDeep)
+        ));
     }
     let whole = fixture("rdl/sales.rdl");
     for value in ["", "=", "=(", "é", "=\"", "-1in", "99999999999in", "=Fields!qty", "0"] {
@@ -363,7 +367,32 @@ fn strange_files() {
             .replace("=Fields!region.Value", value)
             .replace("0.25in", value)
             .replace("<Width>2in</Width>", &format!("<Width>{value}</Width>"));
-        let imported = import(&broken, "Broken").unwrap();
+        let imported = import(broken.as_bytes(), "Broken").unwrap();
         reporter_engine::check(&imported.report, &Fonts::bundled());
     }
+}
+
+#[test]
+fn other_encodings() {
+    let text = fixture("rdl/sales.rdl");
+    let plain = import(text.as_bytes(), "Sales").unwrap().report;
+    let wide = |bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(bytes).collect()
+    };
+    for file in [wide(u16::to_le_bytes), wide(u16::to_be_bytes), format!("\u{feff}{text}").into()] {
+        assert_eq!(import(&file, "Sales").unwrap().report, plain);
+    }
+    assert!(matches!(import(b"<Report>\xe9</Report>", "X"), Err(ImportError::Xml(_))));
+}
+
+/// The time grows with the size of the file, not with its square.
+#[test]
+fn many_components() {
+    let one = text_box("Same", "=Code.X()", "<Visibility><ToggleItem>A</ToggleItem></Visibility>");
+    let start = std::time::Instant::now();
+    let imported = small(&one.repeat(30_000), "");
+    assert_eq!(imported.report.body.items.len(), 30_000);
+    assert_eq!(imported.report.body.items[29_999].name, "Same_30000");
+    assert_eq!(imported.notes[0].items.len(), 30_000);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }

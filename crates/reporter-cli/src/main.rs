@@ -47,9 +47,9 @@ fn param(text: &str) -> Result<(String, ParamValue), String> {
 
 /// Writes the converted report and prints what is different from the original.
 fn import(from: &Path, to: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let file = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
     let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("Report");
-    let imported = reporter_rdl::import(&text, name).map_err(|e| e.to_string())?;
+    let imported = reporter_rdl::import(&file, name).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(&imported.report).map_err(|e| e.to_string())?;
     std::fs::write(to, json).map_err(|e| format!("{}: {e}", to.display()))?;
     for note in &imported.notes {

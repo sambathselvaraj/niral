@@ -326,8 +326,11 @@ impl<'a> Importer<'a> {
     ) -> Option<ItemKind> {
         for node in contents.children().filter(|n| n.is_element()) {
             let item = self.unique(name(node));
-            let Some(kind) = self.kind(node, &item, place, 1) else { continue };
-            let visible = self.visible(node, &item, place);
+            // What is directly in a cell has no name in Niral, so notes name the table too.
+            let table = place.table.as_ref().map_or("", |t| &t.name);
+            let label = format!("{item} (in {table})");
+            let Some(kind) = self.kind(node, &label, place, 1) else { continue };
+            let visible = self.visible(node, &label, place);
             let direct =
                 matches!(kind, ItemKind::Text(_) | ItemKind::Image(_) | ItemKind::Rectangle(_));
             if direct && visible == true.into() {

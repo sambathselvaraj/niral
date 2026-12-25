@@ -14,6 +14,7 @@ mod vb;
 mod xml;
 
 use reporter_engine::model::Report;
+use std::borrow::Cow;
 
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -67,8 +68,23 @@ pub enum ImportError {
     TooOld,
 }
 
+/// The text of a file in UTF-8 or UTF-16.
+fn decode(file: &[u8]) -> Result<Cow<'_, str>, ImportError> {
+    let wide = |read: fn([u8; 2]) -> u16| {
+        let units: Vec<_> = file.as_chunks::<2>().0.iter().map(|pair| read(*pair)).collect();
+        String::from_utf16(&units).map(Cow::Owned).ok()
+    };
+    match file {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => str::from_utf8(file).map(Cow::Borrowed).ok(),
+    }
+    .ok_or_else(|| ImportError::Xml("its text is neither UTF-8 nor UTF-16".into()))
+}
+
 /// `name` is what to call the report, as the file does not say.
-pub fn import(rdl: &str, name: &str) -> Result<Imported, ImportError> {
+pub fn import(file: &[u8], name: &str) -> Result<Imported, ImportError> {
+    let rdl = decode(file)?;
     let rdl = rdl.trim_start_matches('\u{feff}');
     // Document types, and with them entities, are refused by default.
     let document = roxmltree::Document::parse(rdl).map_err(|e| ImportError::Xml(e.to_string()))?;

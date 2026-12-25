@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # Generates TypeScript types for the web app.
-types = ["dep:ts-rs", "reporter-engine/types", "reporter-data/types"]
+types = ["dep:ts-rs", "reporter-engine/types", "reporter-data/types", "reporter-rdl/types"]
 
 [dependencies]
 argon2 = "0.6.0"
@@ -19,6 +19,7 @@ chrono-tz.workspace = true
 getrandom = "0.4.4"
 reporter-data.workspace = true
 reporter-engine.workspace = true
+reporter-rdl.workspace = true
 rpassword = "8.0.0"
 serde.workspace = true
 serde_json.workspace = true

@@ -2306,6 +2306,7 @@ dependencies = [
  "lettre",
  "reporter-data",
  "reporter-engine",
+ "reporter-rdl",
  "rpassword",
  "rusqlite",
  "serde",

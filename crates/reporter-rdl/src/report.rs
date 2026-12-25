@@ -23,6 +23,10 @@ pub(crate) struct Importer<'a> {
     notes: Vec<Note>,
     guessed: Vec<String>,
     used_names: HashSet<String>,
+    /// The number to try next for a name that is taken.
+    next_number: HashMap<String, usize>,
+    /// Where each remark is in `notes`.
+    known_notes: HashMap<(String, Option<String>), usize>,
 }
 
 pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
@@ -32,6 +36,8 @@ pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
         notes: Vec::new(),
         guessed: Vec::new(),
         used_names: HashSet::new(),
+        next_number: HashMap::new(),
+        known_notes: HashMap::new(),
     };
     i.read_names(root);
     i.read_images(root);
@@ -166,19 +172,15 @@ impl<'a> Importer<'a> {
     fn note(&mut self, must_fix: bool, item: &str, message: &str, original: Option<&str>) {
         let original = original.map(|o| o.trim().to_owned());
         // The same remark about many components is one note.
-        let same = self.notes.iter_mut().find(|n| n.message == message && n.original == original);
-        match same {
-            Some(note) => {
-                if !item.is_empty() && !note.items.iter().any(|i| i == item) {
-                    note.items.push(item.into());
-                }
-            }
-            None => self.notes.push(Note {
-                must_fix,
-                items: (!item.is_empty()).then(|| item.to_owned()).into_iter().collect(),
-                message: message.into(),
-                original,
-            }),
+        let key = (message.to_owned(), original.clone());
+        let at = *self.known_notes.entry(key).or_insert_with(|| {
+            let message = message.into();
+            self.notes.push(Note { must_fix, items: Vec::new(), message, original });
+            self.notes.len() - 1
+        });
+        let items = &mut self.notes[at].items;
+        if !item.is_empty() && items.last().is_none_or(|last| last != item) {
+            items.push(item.into());
         }
     }
 
@@ -650,10 +652,10 @@ impl<'a> Importer<'a> {
     pub fn unique(&mut self, wanted: &str) -> String {
         let wanted = if wanted.is_empty() { "Item" } else { wanted };
         let mut name = wanted.to_owned();
-        let mut n = 2;
         while !self.used_names.insert(name.clone()) {
+            let n = self.next_number.entry(wanted.to_owned()).or_insert(1);
+            *n += 1;
             name = format!("{wanted}_{n}");
-            n += 1;
         }
         name
     }

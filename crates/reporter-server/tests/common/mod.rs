@@ -159,6 +159,16 @@ impl Client {
         self.call("PUT", path, body).await
     }
 
+    pub async fn import(&self, name: &str, content: &[u8]) -> Reply {
+        let mut body = format!(
+            "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n--XX--\r\n");
+        self.send(Method::POST, "/draft/import", "multipart/form-data; boundary=XX", body).await
+    }
+
     pub async fn upload(&self, folder: &str, name: &str, content: &[u8]) -> Reply {
         let mut body = format!(
             "--XX\r\nContent-Disposition: form-data; name=\"folder_id\"\r\n\r\n{folder}\r\n\

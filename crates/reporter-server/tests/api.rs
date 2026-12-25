@@ -692,3 +692,53 @@ async fn connections_and_files() {
     admin.call("DELETE", &format!("/files/{csv}"), Value::Null).await.ok();
     assert!(!server.dir.join("data/files").join(&csv).exists());
 }
+
+#[tokio::test]
+async fn importing_from_ssrs() {
+    let server = Server::new("importing").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let designer = server.user("designer", Role::Designer, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[(&coder, "edit")]).await;
+    let rdl = include_bytes!("../../../fixtures/rdl/sales.rdl");
+
+    assert_eq!(viewer.import("a.rdl", rdl).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(designer.import("a.rdl", rdl).await.status, StatusCode::FORBIDDEN);
+    let refused = coder.import("a.rdl", b"<html />").await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.bytes.starts_with(b"{\"error\":\"this is not a report"));
+
+    let made = coder.import("Sales by region.rdl", rdl).await.ok();
+    assert_eq!(made["report"]["name"], "Sales by region");
+    assert_eq!(
+        made["data_sources"],
+        json!([{"name": "Shop", "provider": "SQL", "datasets": ["Sales"]}])
+    );
+    assert!(!made.to_string().contains("do-not-show"));
+    assert!(admin.get(&format!("/folders/{folder}")).await.ok()["reports"] == json!([]));
+
+    // It can be kept before a connection is chosen, but shows no data.
+    let mut definition = made["report"].clone();
+    let form = json!({"folder_id": folder, "definition": definition});
+    let id = text(&coder.post("/reports", form).await.ok());
+    let params = json!({"From": "2026-01-01", "Region": ["North", "South"]});
+    let draft = json!({"report_id": id, "definition": definition, "params": params});
+    let run = text(&coder.post("/draft/runs", draft).await.ok());
+    let ended = coder.wait(json!(run)).await;
+    assert!(ended.to_string().contains("no connection has been chosen"), "{ended}");
+
+    // The same with a connection, and a query for PostgreSQL.
+    let allowed = connection(&admin, &[&coder]).await;
+    definition["datasets"][0]["source"] = json!({"type": "query", "connection": allowed, "sql":
+        "SELECT r AS region, :From::date + n AS sold, 'Lamp' AS product, n AS qty, 1.50 AS price
+         FROM unnest(ARRAY['North', 'East']) r, generate_series(1, 3) n WHERE r = ANY(:Region)"});
+    let draft =
+        json!({"report_id": id, "definition": definition, "params": params, "format": "csv"});
+    let run = text(&coder.post("/draft/runs", draft).await.ok());
+    let ended = coder.wait(json!(run)).await;
+    assert_eq!(ended["status"], "done", "{ended}");
+    let file = coder.get(&format!("/runs/{run}/file")).await;
+    let csv = String::from_utf8(file.bytes).unwrap();
+    assert!(csv.contains("2026-01-04") && csv.contains("9.00") && !csv.contains("East"), "{csv}");
+}

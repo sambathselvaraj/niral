@@ -7,6 +7,7 @@ mod connections;
 mod content;
 pub mod crypto;
 mod error;
+mod import;
 mod load;
 pub mod mail;
 pub mod runs;
@@ -170,6 +171,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/draft/prompts", post(runs::preview_prompts))
         .route("/draft/data", post(runs::sample_data))
         .route("/draft/runs", post(runs::preview))
+        .route("/draft/import", post(import::import))
         .route("/runs", get(runs::list))
         .route("/runs/{id}", get(runs::status))
         .route("/runs/{id}/cancel", post(runs::cancel))
@@ -221,6 +223,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     load::Prompt::export_all(&config)?;
     runs::Sample::export_all(&config)?;
     runs::Run::export_all(&config)?;
+    reporter_rdl::Imported::export_all(&config)?;
     schedules::MailInfo::export_all(&config)?;
     schedules::Schedule::export_all(&config)
 }

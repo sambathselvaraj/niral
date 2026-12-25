@@ -270,6 +270,9 @@ impl Loader {
                 Err(ApiError::Invalid("a shared dataset cannot use another one".into()))
             }
             Some(Source::Manual { columns, rows }) => Ok(reporter_data::manual(columns, rows)?),
+            Some(Source::Query { connection, .. }) if connection.is_empty() => {
+                Err(ApiError::Invalid("no connection has been chosen".into()))
+            }
             Some(Source::Query { connection, sql }) => {
                 let zone = &self.report.locale.time_zone;
                 let zone = zone

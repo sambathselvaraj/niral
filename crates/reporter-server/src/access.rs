@@ -143,7 +143,8 @@ async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>
     }
     // Rewriting the SQL of an old connection needs access to that connection too.
     let connections: HashSet<&str> = now.queries.difference(&before.queries).map(|q| q.0).collect();
-    for id in connections {
+    // A query without a connection cannot run, so it may be kept until one is chosen.
+    for id in connections.into_iter().filter(|id| !id.is_empty()) {
         let granted: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM connection_grants WHERE connection_id = $1 AND user_id = $2)",
         )
