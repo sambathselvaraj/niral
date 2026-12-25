@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
+import { CalendarClock, FolderPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, errorText } from "../api";
@@ -20,6 +20,7 @@ import {
   useTitle,
 } from "../ui";
 import { notify } from "../ui/announce";
+import { ScheduleDialog, useMail } from "./ScheduleDialog";
 
 // Brings the code editor, which the rest of the page does without.
 const SharedDatasetDialog = lazy(() =>
@@ -31,6 +32,7 @@ type Asking =
   | { what: "rename-folder" }
   | { what: "share" }
   | { what: "dataset"; id: string | null }
+  | { what: "schedule"; report: { id: string; name: string } }
   | { what: "delete"; path: string; name: string; leave?: boolean };
 
 export function Library() {
@@ -40,6 +42,7 @@ export function Library() {
   const queries = useQueryClient();
   const navigate = useNavigate();
   const [asking, setAsking] = useState<Asking | null>(null);
+  const mail = useMail();
   const upload = useRef<HTMLInputElement>(null);
   const list = folders.data ?? [];
   const folder = id ? list.find((f) => f.id === id) : list[0];
@@ -143,6 +146,14 @@ export function Library() {
                         <Button kind="quiet" href={`/design/${r.id}`} label={`Design ${r.name}`}>
                           Design
                         </Button>
+                        {r.published_version && mail.data?.available && (
+                          <IconButton
+                            label={`Send ${r.name} on a schedule`}
+                            onClick={() => setAsking({ what: "schedule", report: r })}
+                          >
+                            <CalendarClock size={16} aria-hidden />
+                          </IconButton>
+                        )}
                         {remove(`/reports/${r.id}`, r.name)}
                       </>
                     )
@@ -240,6 +251,7 @@ export function Library() {
           />
         </Suspense>
       )}
+      {asking?.what === "schedule" && <ScheduleDialog report={asking.report} onClose={close} />}
       {asking?.what === "delete" && (
         <ConfirmDialog
           title={`Delete ${asking.name}?`}

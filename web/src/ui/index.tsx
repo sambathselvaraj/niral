@@ -352,7 +352,7 @@ export function Dialog({ title, onClose, children, footer, size, dirty, onSubmit
         </header>
         <div className="dialog-body">{children}</div>
         <footer>
-          <span className="unsaved" id={`${id}-unsaved`} style={{ visibility: asking ? "visible" : "hidden" }}>
+          <span className={`unsaved ${asking ? "" : "idle"}`} id={`${id}-unsaved`}>
             Your changes are not saved.
           </span>
           {asking && (

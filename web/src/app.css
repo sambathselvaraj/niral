@@ -55,6 +55,9 @@
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .stack.tight { gap: 8px; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; align-items: end; }
+.part + .part { border-block-start: 1px solid var(--line); padding-block-start: 16px; }
+.part > legend { float: inline-start; inline-size: 100%; font-size: 1.0625rem; font-weight: 700; }
+.weekdays { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 .error-note { color: var(--danger); background: var(--danger-soft); padding: 8px 12px; border-radius: var(--radius-element); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -139,3 +142,10 @@ legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 .data-grid.editable input, .data-grid.editable select { border: 0; border-radius: 0; background: transparent; min-inline-size: 110px; }
 .data-grid.editable .row-number { padding: 0 8px; color: var(--muted); font-weight: 400; text-align: end; }
 .data-grid td.null { color: var(--muted); font-style: italic; }
+
+.unsaved.idle { visibility: hidden; }
+@media (max-width: 720px) {
+  .dialog > form > footer { flex-wrap: wrap; justify-content: end; }
+  .unsaved { flex: 1 0 100%; }
+  .unsaved.idle { display: none; }
+}

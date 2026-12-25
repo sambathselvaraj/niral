@@ -11,6 +11,7 @@ import { Layout } from "./pages/Layout";
 import { Library } from "./pages/Library";
 import { People } from "./pages/People";
 import { Runs } from "./pages/Runs";
+import { Schedules } from "./pages/Schedules";
 import { SignIn } from "./pages/SignIn";
 import { setMe, useMe } from "./session";
 import { reporterTheme } from "./theme/built/reporter";
@@ -85,6 +86,7 @@ const router = createBrowserRouter([
           { path: "/folders/:id", element: <Library /> },
           { path: "/reports/:id", element: <ReportPage /> },
           { path: "/runs", element: <Runs /> },
+          { path: "/schedules", element: <Schedules /> },
           { path: "/admin/connections", element: <Connections /> },
           { path: "/admin/users", element: <People /> },
           { path: "*", element: <NotFound /> },

@@ -2,7 +2,7 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
-import { FolderClosed, History, Plug, Plus, Users } from "lucide-react";
+import { CalendarClock, FolderClosed, History, Plug, Plus, Users } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
@@ -59,7 +59,10 @@ export function Layout() {
         >
           <Folders />
         </SideNavSection>
-        <SideNavSection title="Activity">{page("/runs", "My runs", History)}</SideNavSection>
+        <SideNavSection title="Activity">
+          {page("/runs", "My runs", History)}
+          {user.role !== "viewer" && page("/schedules", "Schedules", CalendarClock)}
+        </SideNavSection>
         {admin && (
           <SideNavSection title="Manage">
             {page("/admin/connections", "Connections", Plug)}

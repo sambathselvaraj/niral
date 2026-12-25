@@ -158,6 +158,29 @@ People who run a report can also save its tables as Excel or CSV, from the bar a
   is written as that text.
 - Names of row groups are repeated on every row, so the rows can be sorted and filtered.
 
+## Schedules
+
+People who can design in a folder can have its published reports sent by email: every day, on some weekdays
+or once a month. Choose the clock next to a report. *Schedules* in the menu shows when each was last sent.
+
+- A schedule runs with its owner's rights. They are checked again every time, so it stops when the owner
+  loses access or the report is withdrawn. Admins see all schedules and can pause or delete them.
+- Values nobody set follow the report. With a default such as `=today()`, each run gets the current date.
+- Times follow the clock of the chosen time zone, also when it changes to summer time.
+- After five failures in a row a schedule pauses. If the server was off, a missed report is sent once.
+
+To set it up, give the server a mail account:
+
+```sh
+REPORTER_SMTP_HOST=smtp.example.com
+REPORTER_SMTP_USER=reports@example.com
+REPORTER_SMTP_PASSWORD=...
+REPORTER_MAIL_FROM="Reports <reports@example.com>"
+REPORTER_MAIL_DOMAINS=example.com
+```
+
+**Set `REPORTER_MAIL_DOMAINS`.** Without it, designers can send reports to any address in the world.
+
 ## Settings
 
 | Variable | Default | Meaning |
@@ -174,13 +197,21 @@ People who run a report can also save its tables as Excel or CSV, from the bar a
 | `REPORTER_RUN_TIMEOUT_SECONDS` | `120` | longest time for one report |
 | `REPORTER_KEEP_OUTPUT_HOURS` | `24` | how long finished reports are kept |
 | `REPORTER_MAX_ROWS` | `100000` | most rows in one dataset |
+| `REPORTER_SMTP_HOST` | | mail server; without it there are no schedules |
+| `REPORTER_SMTP_SECURITY` | `starttls` | `starttls`, `tls`, or `none` for a server on the same machine |
+| `REPORTER_SMTP_PORT` | `587`, `465`, `25` | depends on the security |
+| `REPORTER_SMTP_USER`, `REPORTER_SMTP_PASSWORD` | | the mail account, if the server needs one |
+| `REPORTER_SMTP_CA_FILE` | | certificate of a private authority the mail server uses, as PEM |
+| `REPORTER_MAIL_FROM` | required for mail | the sender |
+| `REPORTER_MAIL_DOMAINS` | any | domains reports may be sent to, separated by commas |
+| `REPORTER_MAIL_MAX_MB` | `15` | largest file to send |
 
 With Docker, Compose sets the first six, taking the secret key and public address from `.env`. To use more fonts or SQLite folders with Docker, add the variable
 and a volume to the `app` service.
 
 ## Limits
 
-- No scheduled or emailed reports, `.rdl` import or single sign-on.
+- No `.rdl` import or single sign-on.
 - A table cannot contain another table. Many invoices can be printed in one run by grouping one table
   by invoice with a page break, but not when each invoice needs two separate tables.
 - Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.
