@@ -72,12 +72,13 @@ function PersonDialog({ user, onClose }: { user: User | null; onClose: () => voi
   const [role, setRole] = useState<Role>(user?.role ?? "viewer");
   const [code, setCode] = useState(user?.can_write_code ?? false);
   const [disabled, setDisabled] = useState(user?.disabled ?? false);
+  const [unlink, setUnlink] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const save = async () => {
     const shared = { display_name: displayName.trim(), role, can_write_code: role === "designer" && code };
     try {
-      if (user) await api.put(`/users/${user.id}`, { ...shared, disabled, ...(password ? { password } : {}) });
+      if (user) await api.put(`/users/${user.id}`, { ...shared, disabled, unlink, ...(password ? { password } : {}) });
       else await api.post("/users", { ...shared, username: username.trim(), password });
       onClose();
     } catch (e) {
@@ -118,19 +119,28 @@ function PersonDialog({ user, onClose }: { user: User | null; onClose: () => voi
         <Checkbox label="Can write database queries and scripts" checked={code} onChange={setCode} />
       )}
       <TextField
-        label={user ? "New password" : "Password"}
+        label={user?.has_password ? "New password" : "Password"}
         hint={
-          user
-            ? "Leave empty to keep the current one. A new one signs them out everywhere."
-            : "At least 10 characters. They can change it later."
+          !user
+            ? "At least 10 characters. They can change it later."
+            : user.has_password
+              ? "Leave empty to keep the current one. A new one signs them out everywhere."
+              : "This person uses single sign-on. Leave empty to keep it that way."
         }
         type="password"
         minLength={10}
-        required={!user}
+        required={!user || (unlink && !user.has_password)}
         autoComplete="new-password"
         value={password}
         onChange={setPassword}
       />
+      {user?.linked && (
+        <Checkbox
+          label={user.has_password ? "Remove single sign-on" : "Remove single sign-on, which needs a password instead"}
+          checked={unlink}
+          onChange={setUnlink}
+        />
+      )}
       {user && user.id !== me.id && (
         <Checkbox label="Turned off: cannot sign in" checked={disabled} onChange={setDisabled} />
       )}

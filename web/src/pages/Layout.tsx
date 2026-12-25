@@ -3,11 +3,13 @@ import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdes
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, FolderClosed, History, Plug, Plus, Users } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
 import { BRAND } from "../brand";
 import { setMe, useFolders, useUser } from "../session";
+import { clearResult, lastResult, useSso } from "../sso";
+import type { User } from "../types";
 import { Button, Dialog, ErrorNote, Field, IconButton, Registration } from "../ui";
 import { notify } from "../ui/announce";
 import { NameDialog } from "./Library";
@@ -18,7 +20,13 @@ export function Layout() {
   const queries = useQueryClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const [asking, setAsking] = useState<"password" | "folder" | null>(null);
+  const [asking, setAsking] = useState<"account" | "password" | "connect" | "folder" | null>(null);
+  const sso = useSso();
+  useEffect(() => {
+    const result = lastResult();
+    if (result) notify(result.text, result.error);
+    clearResult();
+  }, []);
   const admin = user.role === "admin";
   const signOut = async () => {
     try {
@@ -38,7 +46,11 @@ export function Layout() {
         header={<SideNavHeading heading={BRAND} headingHref="/" icon={<Registration size={24} />} />}
         footer={
           <div className="rail-footer">
-            <Button kind="quiet" onClick={() => setAsking("password")} hint="Change your password">
+            <Button
+              kind="quiet"
+              onClick={() => setAsking(sso || !user.has_password ? "account" : "password")}
+              hint={sso ? "Your account" : "Change your password"}
+            >
               {user.display_name}
             </Button>
             <Button kind="quiet" onClick={() => void signOut()}>
@@ -75,6 +87,12 @@ export function Layout() {
   return (
     <AppShell sideNav={nav} variant="section">
       <Outlet />
+      {asking === "account" && (
+        <AccountDialog user={user} sso={sso} onChoose={setAsking} onClose={() => setAsking(null)} />
+      )}
+      {asking === "connect" && sso && (
+        <ConnectDialog sso={sso} onClose={() => setAsking(null)} username={user.username} />
+      )}
       {asking === "password" && <PasswordDialog onClose={() => setAsking(null)} username={user.username} />}
       {asking === "folder" && (
         <NameDialog
@@ -117,6 +135,105 @@ function Folders() {
       });
   if (isSuccess && data.length === 0) return <p className="rail-note">None yet</p>;
   return level(null);
+}
+
+/** The ways someone can sign in. */
+function AccountDialog({
+  user,
+  sso,
+  onChoose,
+  onClose,
+}: {
+  user: User;
+  sso: string | null;
+  onChoose: (next: "password" | "connect") => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog
+      title="Your account"
+      size="small"
+      onClose={onClose}
+      onSubmit={onClose}
+      footer={
+        <Button type="submit" kind="primary">
+          Done
+        </Button>
+      }
+    >
+      <p>
+        You are signed in as <strong>{user.username}</strong>.
+      </p>
+      <div className="ways">
+        <div>
+          <span>Password</span>
+          {user.has_password ? (
+            <Button onClick={() => onChoose("password")} label="Change your password">
+              Change
+            </Button>
+          ) : (
+            <span className="hint">Not used</span>
+          )}
+        </div>
+        {(sso ?? user.linked) && (
+          <div>
+            <span>{sso ?? "Single sign-on"}</span>
+            {user.linked ? (
+              <span className="hint">Connected</span>
+            ) : (
+              <Button onClick={() => onChoose("connect")} label={`Connect ${sso ?? ""}`}>
+                Connect
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function ConnectDialog({ sso, onClose, username }: { sso: string; onClose: () => void; username: string }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const connect = async () => {
+    try {
+      location.assign(await api.post<string>("/sso/link", { password }));
+    } catch (e) {
+      setError(e);
+    }
+  };
+  return (
+    <Dialog
+      title={`Connect ${sso}`}
+      size="small"
+      onClose={onClose}
+      onSubmit={() => void connect()}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" kind="primary">
+            Continue
+          </Button>
+        </>
+      }
+    >
+      <p>You sign in there once, and can then use it to open this account.</p>
+      <input type="text" hidden readOnly autoComplete="username" value={username} />
+      <Field label="Current password" hint="To make sure that it is you">
+        {(ids) => (
+          <input
+            {...ids}
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
+      </Field>
+      <ErrorNote error={error} />
+    </Dialog>
+  );
 }
 
 function PasswordDialog({ onClose, username }: { onClose: () => void; username: string }) {

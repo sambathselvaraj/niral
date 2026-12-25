@@ -3,14 +3,19 @@ import { useState } from "react";
 import { api } from "../api";
 import { BRAND } from "../brand";
 import { setMe } from "../session";
+import { clearResult, lastResult, startAddress, useSso } from "../sso";
 import type { User } from "../types";
 import { Button, canSubmit, Checkbox, ErrorNote, Field, Registration, useTitle } from "../ui";
 
 export function SignIn() {
   const queries = useQueryClient();
-  const [error, setError] = useState<unknown>(null);
+  const [error, setError] = useState<unknown>(() => {
+    const result = lastResult();
+    return result?.error ? new Error(result.text) : null;
+  });
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState(false);
+  const sso = useSso();
   useTitle("Sign in");
   return (
     <main className="sign-in">
@@ -26,6 +31,7 @@ export function SignIn() {
             const form = new FormData(e.currentTarget);
             setBusy(true);
             setError(null);
+            clearResult();
             try {
               await api.post("/session", {
                 username: form.get("username"),
@@ -45,6 +51,7 @@ export function SignIn() {
                 name="username"
                 autoComplete="username"
                 autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
                 required
                 autoFocus
@@ -68,6 +75,12 @@ export function SignIn() {
             {busy ? "Signing in…" : "Sign in"}
           </Button>
         </form>
+        {sso && (
+          <>
+            <p className="or">or</p>
+            <Button href={startAddress(location.pathname + location.search)}>{`Sign in with ${sso}`}</Button>
+          </>
+        )}
       </div>
     </main>
   );

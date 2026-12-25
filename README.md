@@ -72,6 +72,31 @@ never pasted into it. How to use a parameter with several values depends on the 
 Designers without *write code* can still use database data through **shared datasets**, which someone
 with the permission writes once.
 
+### Single sign-on
+
+People can sign in through any provider that supports OpenID Connect, such as Microsoft Entra, Google Workspace,
+Okta or Keycloak.
+
+1. Register Niral there as a *web application* with this redirect address:
+   `https://reports.example.com/api/sso/callback`, with your own `REPORTER_PUBLIC_URL` in front.
+2. Choose there who may use it. Everyone the provider lets through gets an account.
+3. Put the issuer, client ID and client secret in `.env`, with a name for the button, and restart Niral:
+
+| Provider | `REPORTER_OIDC_ISSUER` |
+| --- | --- |
+| Microsoft Entra | `https://login.microsoftonline.com/TENANT-ID/v2.0`, with your own tenant ID and not `common` |
+| Google Workspace | `https://accounts.google.com`, and set `REPORTER_OIDC_GOOGLE_DOMAINS` |
+| Okta | `https://YOUR-COMPANY.okta.com` |
+| Keycloak | `https://KEYCLOAK/realms/YOUR-REALM` |
+
+- **New people** become viewers who see no folders until someone shares one. An admin can change their role under
+  *People*.
+- **People who already have a password** sign in with it once, choose their name in the menu, and then *Connect*.
+  Niral never matches accounts by name or email address, because those can be changed at some providers.
+- **Passwords keep working** for those who have one. Keep an admin with a password for when the provider is down.
+- **When someone leaves**, also turn them off under *People*. Blocking them at the provider ends their access within
+  12 hours, but not if they have a password, and their schedules go on sending reports.
+
 ### Connect a database safely
 
 The real protection is a database user that can only read what reports need. Niral also sets a time
@@ -281,14 +306,19 @@ REPORTER_MAIL_DOMAINS=example.com
 | `REPORTER_MAIL_FROM` | required for mail | the sender |
 | `REPORTER_MAIL_DOMAINS` | any | domains reports may be sent to, separated by commas |
 | `REPORTER_MAIL_MAX_MB` | `15` | largest file to send |
+| `REPORTER_OIDC_ISSUER` | | the identity provider; without it people sign in with a password only |
+| `REPORTER_OIDC_CLIENT_ID`, `REPORTER_OIDC_CLIENT_SECRET` | required with an issuer | how the provider knows Niral |
+| `REPORTER_OIDC_NAME` | `single sign-on` | what the sign-in button calls it |
+| `REPORTER_OIDC_GOOGLE_DOMAINS` | required with Google | Workspace domains that may sign in, separated by commas |
+| `REPORTER_OIDC_CA_FILE` | | certificate of a private authority the provider uses, as PEM |
 
-With Docker, Compose sets the first six and passes on the limits and mail settings from `.env`, where the secret
-key and public address are set too. For more fonts, SQLite folders or a certificate for the mail server, add
+With Docker, Compose sets the first six and passes on the limits, mail and sign-on settings from `.env`, where the secret
+key and public address are set too. For more fonts, SQLite folders or a private certificate, add
 the variable and a volume to the `app` service.
 
 ## Limits
 
-- No single sign-on.
+- One identity provider for single sign-on. Its groups do not set roles here.
 - A table cannot contain another table. Many invoices can be printed in one run by grouping one table
   by invoice with a page break, but not when each invoice needs two separate tables.
 - Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.

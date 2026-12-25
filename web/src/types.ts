@@ -44,6 +44,7 @@ export type { SampleColumn } from "./generated/SampleColumn";
 export type { Schedule } from "./generated/Schedule";
 export type { Section } from "./generated/Section";
 export type { Source } from "./generated/Source";
+export type { SsoResult } from "./generated/SsoResult";
 export type { Style } from "./generated/Style";
 export type { Symbology } from "./generated/Symbology";
 export type { Tablix } from "./generated/Tablix";
