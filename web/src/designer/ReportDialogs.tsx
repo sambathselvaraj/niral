@@ -7,6 +7,7 @@ import { Button, Checkbox, Dialog, Field, Select, TextField } from "../ui";
 import { CodeEditor } from "../ui/CodeEditor";
 import { TYPE_OPTIONS } from "./actions";
 import { DatasetEditor, newParameter, newSource } from "./DatasetEditor";
+import { ChartWizard } from "./ChartWizard";
 import { closeDialog, type DialogRequest, useDialog } from "./dialogs";
 import { ExpressionDialog } from "./ExpressionDialog";
 import {
@@ -32,6 +33,8 @@ export function ReportDialogs() {
       return <ExpressionDialog {...request} onClose={closeDialog} />;
     case "table":
       return <TableWizard request={request} onClose={closeDialog} />;
+    case "chart":
+      return <ChartWizard request={request} onClose={closeDialog} />;
     case "dataset":
       return <DatasetDialog name={request.name} />;
     case "parameter":

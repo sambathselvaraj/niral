@@ -5,6 +5,7 @@ import { api, errorText } from "../api";
 import type { Contents, Item, ItemKind, Member, Report, Style, Tablix } from "../types";
 import { Button, Checkbox, DraftInput, IconButton, Select } from "../ui";
 import { notify } from "../ui/announce";
+import { ChartProperties } from "./ChartProperties";
 import { BorderControl, Color, ExpressionButton, ExpressionText, Flag, Length, Prop } from "./controls";
 import { openDialog } from "./dialogs";
 import {
@@ -233,6 +234,7 @@ function ItemProperties({ item }: { item: Item }) {
       </div>
       <SharedProperties names={[item.name]} report={report} />
       {item.type === "tablix" && <TableProperties item={item} />}
+      {item.type === "chart" && <ChartProperties item={item} />}
     </div>
   );
 }
@@ -260,7 +262,7 @@ function SharedProperties({ names, report }: { names: string[]; report: Report }
         apply={setVisible}
         onChange={(v) => edit((draft) => setVisible(draft, v))}
       />
-      {same && first.type !== "tablix" && (
+      {same && first.type !== "tablix" && first.type !== "chart" && (
         <KindProperties kind={first} dataset={dataset} change={(draft, fn) => all(draft, (i) => fn(i))} />
       )}
     </>
@@ -414,6 +416,8 @@ function KindProperties({ kind, dataset, change }: KindProps) {
         </>
       );
     case "tablix":
+    case "chart":
+      // These have a panel of their own.
       return null;
   }
 }

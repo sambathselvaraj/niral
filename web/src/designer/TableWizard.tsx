@@ -4,7 +4,7 @@ import { Button, Checkbox, Dialog, Field, Select } from "../ui";
 import { addTable, type TableRequest, TYPE_NAMES } from "./actions";
 import { loadFields, useDesigner } from "./store";
 
-const AGGREGATES = [
+export const AGGREGATES = [
   ["sum", "Total"],
   ["avg", "Average"],
   ["count", "Count"],

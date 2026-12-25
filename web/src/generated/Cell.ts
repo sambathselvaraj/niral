@@ -7,6 +7,7 @@ export type Cell = {
  */
 col_span: number, 
 /**
- * Fills the cell. Lines and nested tablixes are not allowed.
+ * Fills the cell. Lines, charts and nested tablixes are not allowed. A rectangle in a
+ * cell can hold a line or a chart.
  */
 content: ItemKind | null, };

@@ -2,7 +2,9 @@ import { notify } from "../ui/announce";
 import type { DataType, SampleColumn } from "../types";
 import { type Payload, targetAt, type Target } from "./drag";
 import { PX_PER_UM } from "./ItemView";
+import { addChart, type ChartKind, type ChartPlace, isBlank } from "./chart";
 import {
+  acceptsChart,
   acceptsTable,
   type CellRef,
   type ContainerId,
@@ -11,6 +13,8 @@ import {
   defaultFormat,
   fieldText,
   findItem,
+  findTable,
+  fitTable,
   getCell,
   mm,
   newItem,
@@ -103,9 +107,31 @@ export interface TableRequest {
   dataset?: string;
 }
 
+export interface ChartRequest {
+  place: ChartPlace;
+}
+
+/** Charts that cannot stay where they were asked for go below everything in the body. */
+export function chartPlace(place: Place): ChartPlace {
+  return acceptsChart(useDesigner.getState().report, place.container) ? place : bodyPlace();
+}
+
+export function insertChart(chart: ChartKind, place: ChartPlace) {
+  let name: string | null = null;
+  edit((draft) => {
+    name = addChart(draft, chart, place);
+    const table = place.cell && findTable(draft, place.cell.table);
+    if (table) fitTable(table);
+  });
+  if (name) select({ items: [name] });
+}
+
 /** Tables always end up in the body, wherever they were asked for. */
 export function tablePlace(place: Place): Place {
-  if (acceptsTable(useDesigner.getState().report, place.container)) return place;
+  return acceptsTable(useDesigner.getState().report, place.container) ? place : bodyPlace();
+}
+
+function bodyPlace(): Place {
   const items = useDesigner.getState().report.body.items;
   const bottom = Math.max(0, ...items.map((i) => i.y + i.height));
   return { container: "body", x: 0, y: items.length ? bottom + mm(2) : 0 };
@@ -116,21 +142,26 @@ export function dropPayload(
   payload: Payload,
   clientX: number,
   clientY: number,
-  askTable: (request: TableRequest) => void,
+  ask: { table: (request: TableRequest) => void; chart: (request: ChartRequest) => void },
 ) {
   const target = targetAt(clientX, clientY, PX_PER_UM * useDesigner.getState().zoom);
   if (!target) return;
   const { cell } = target;
   const place = placeOf(target);
   if (payload.kind === "dataset") {
-    askTable({ kind: "table", place: tablePlace(place), dataset: payload.dataset });
+    ask.table({ kind: "table", place: tablePlace(place), dataset: payload.dataset });
   } else if (payload.kind === "field") {
     if (cell) {
       edit((draft) => putField(draft, cell, payload.dataset, payload.field));
       select({ cell });
     } else addField(payload.dataset, payload.field, place);
   } else if (payload.type === "table" || payload.type === "matrix") {
-    askTable({ kind: payload.type, place: tablePlace(place) });
+    ask.table({ kind: payload.type, place: tablePlace(place) });
+  } else if (payload.type === "chart") {
+    const target = cell && getCell(useDesigner.getState().report, cell);
+    if (target && !isBlank(target))
+      notify("This cell already has something in it. Empty it first, or set it to free layout.", true);
+    else ask.chart({ place: cell ? { ...place, cell } : chartPlace(place) });
   } else if (cell) fillCell(cell, payload.type);
   else addComponent(payload.type, place);
 }

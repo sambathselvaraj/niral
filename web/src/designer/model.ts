@@ -82,14 +82,16 @@ export function newReport(name: string): Report {
   };
 }
 
-export type SimpleType = Exclude<ItemKind["type"], "tablix">;
+/** Components that need no questions before they are added. */
+export type SimpleType = Exclude<ItemKind["type"], "tablix" | "chart">;
 
-const SIZES: Record<SimpleType, [number, number]> = {
+const SIZES: Record<Exclude<ItemKind["type"], "tablix">, [number, number]> = {
   text: [50, 6],
   line: [60, 0],
   rectangle: [60, 30],
   image: [40, 20],
   barcode: [50, 15],
+  chart: [110, 65],
 };
 
 const BASE_NAMES: Record<ItemKind["type"], string> = {
@@ -98,6 +100,7 @@ const BASE_NAMES: Record<ItemKind["type"], string> = {
   rectangle: "Rectangle",
   image: "Image",
   barcode: "Barcode",
+  chart: "Chart",
   tablix: "Table",
 };
 
@@ -227,6 +230,21 @@ export function acceptsTable(report: Report, id: ContainerId) {
   return !nestedInCell && inBody.some(({ item }) => item.type === "rectangle" && item.items === list);
 }
 
+/** Charts fit anywhere except in page headers and footers, which are printed on every page. */
+export function acceptsChart(report: Report, id: ContainerId) {
+  if (id === "page_header" || id === "page_footer") return false;
+  const list = containerItems(report, id);
+  return ![...itemsIn(report.page_header.items), ...itemsIn(report.page_footer.items)].some(
+    ({ item }) => item.type === "rectangle" && item.items === list,
+  );
+}
+
+/** Whether a component, with everything in it, may be put in a container. */
+function accepts(report: Report, id: ContainerId, item: Item) {
+  const types = new Set([...itemsIn([item])].map((found) => found.item.type));
+  return (!types.has("tablix") || acceptsTable(report, id)) && (!types.has("chart") || acceptsChart(report, id));
+}
+
 export function uniqueName(report: Report, base: string) {
   const taken = new Set([...allItems(report)].map(({ item }) => item.name));
   if (!/\d$/.test(base) && !taken.has(base)) return base;
@@ -248,7 +266,7 @@ export function placeItem(report: Report, name: string, to: ContainerId, x: numb
   const found = findItem(report, name);
   const target = containerItems(report, to);
   if (!found || !target) return;
-  if (found.item.type === "tablix" && target !== found.siblings && !acceptsTable(report, to)) return;
+  if (target !== found.siblings && !accepts(report, to, found.item)) return;
   if (target !== found.siblings) {
     found.siblings.splice(found.siblings.indexOf(found.item), 1);
     target.push(found.item);
@@ -263,7 +281,7 @@ export function insertCopies(report: Report, items: Item[], into: ContainerId, o
   if (!target) return [];
   const names: string[] = [];
   for (const original of items) {
-    if (original.type === "tablix" && !acceptsTable(report, into)) continue;
+    if (!accepts(report, into, original)) continue;
     const copy = clone(original);
     copy.x += offset;
     copy.y += offset;
@@ -856,7 +874,7 @@ export function renameDataset(report: Report, from: string, to: string) {
   if (!dataset) return;
   dataset.name = to;
   for (const { item } of allItems(report)) {
-    if (item.type === "tablix" && item.dataset === from) item.dataset = to;
+    if ((item.type === "tablix" || item.type === "chart") && item.dataset === from) item.dataset = to;
   }
   const follow = (options: Options | null) => {
     if (options?.from === "dataset" && options.dataset === from) options.dataset = to;

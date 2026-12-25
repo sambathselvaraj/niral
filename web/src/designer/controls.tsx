@@ -110,8 +110,13 @@ const isHex = (color: string) => /^#[0-9a-f]{6}$/i.test(color);
 /** A color, an expression giving one, or nothing where that is allowed. */
 export function Color({
   optional,
+  plain,
   ...props
-}: Omit<ExpressionProps, "value"> & { value: string | null; optional?: boolean }) {
+}: Omit<ExpressionProps, "value"> & {
+  value: string | null;
+  optional?: boolean;
+  /** No expressions. */ plain?: boolean;
+}) {
   const { label, value, onChange } = props;
   return (
     <Prop label={label}>
@@ -132,7 +137,7 @@ export function Color({
             onCommit={(text) => {
               const color = text.trim();
               const hex = /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : color;
-              if (isHex(hex) || color.startsWith("=") || (optional && color === "")) onChange(hex);
+              if (isHex(hex) || (!plain && color.startsWith("=")) || (optional && color === "")) onChange(hex);
               else notify(`"${text}" is not a color. Use a value such as #3142c4.`, true);
             }}
           />
@@ -141,7 +146,7 @@ export function Color({
               <X size={14} aria-hidden />
             </IconButton>
           )}
-          <ExpressionButton {...props} value={value ?? ""} />
+          {!plain && <ExpressionButton {...props} value={value ?? ""} />}
         </>
       )}
     </Prop>

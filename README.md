@@ -46,7 +46,8 @@ Requests that change something are refused from any other address.
 1. **Connections** (admins): add a database and choose who may use it.
 2. **Reports**: make a folder, share it, then choose *New report*.
 3. Add a dataset, and drag it onto the page to get a table. Drag single fields into cells or onto
-   the page. *Matrix* builds a table whose columns come from the data.
+   the page. *Matrix* builds a table whose columns come from the data, and *Chart* draws columns, bars,
+   lines or a pie.
 4. *Preview* shows the real PDF. *Publish* makes that version available to viewers. Later saves stay
    private until you publish again.
 
@@ -106,7 +107,7 @@ A value that starts with `=` is an expression, written in [Rhai](https://rhai.rs
 | `format(x, "N2")` | text in the report's language |
 | `round(x, 2)`, `int_div(a, b)` | rounding, and division without the remainder |
 | `today()`, `now()`, `date("2026-01-31")`, `date_of(x)` | dates |
-| `add_days(d, 30)`, `add_months(d, 1)`, `days_between(a, b)` | date arithmetic |
+| `add_days(d, 30)`, `add_months(d, 1)`, `start_of_month(d)`, `days_between(a, b)` | date arithmetic |
 | `d.year`, `.quarter`, `.month`, `.day`, `.weekday` | parts of a date |
 
 Numbers are exact decimals, so `1 / 4` is `0.25`. Arithmetic with an empty value stays empty, and
@@ -129,6 +130,18 @@ rows.filter(|r| r.status != "cancelled")
 ```
 
 Scripts cannot reach files, the network or other scripts, and are stopped when they run too long.
+
+## Charts
+
+A chart has one mark for each *category* and prints a *value* for it, usually a summary such as
+`sum(fields.amount)`. Give it several values, or one color for each value of a field, to compare series.
+
+- Inside a table, a chart covers the rows of the group it is in. Drop it into an empty cell.
+- Seven series or six slices get a color. The smallest of the rest are combined into *Other*, worked out
+  from their rows, so averages stay right.
+- The same value has the same color in every chart of that field, and in every group.
+- Months without data leave a gap in a line instead of dropping to zero.
+- Long names fit best next to horizontal bars. The run shows a warning when names or values were left out.
 
 ## Settings
 

@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import type { TableRequest } from "./actions";
+import type { ChartRequest, TableRequest } from "./actions";
 import type { ExpressionRequest } from "./ExpressionDialog";
 import type { Axis } from "./model";
 
 export type DialogRequest =
   | ({ open: "expression" } & ExpressionRequest)
   | ({ open: "table" } & TableRequest)
+  | ({ open: "chart" } & ChartRequest)
   | { open: "dataset"; name: string | null }
   | { open: "parameter"; name: string | null }
   | { open: "script" }

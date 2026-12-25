@@ -4,7 +4,7 @@ import type { SampleColumn } from "../types";
 import type { CellRef, ContainerId, SimpleType } from "./model";
 
 export type Payload =
-  | { kind: "component"; type: SimpleType | "table" | "matrix"; label: string }
+  | { kind: "component"; type: SimpleType | "table" | "matrix" | "chart"; label: string }
   | { kind: "field"; dataset: string; field: SampleColumn; label: string }
   | { kind: "dataset"; dataset: string; label: string };
 

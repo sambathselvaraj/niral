@@ -1,5 +1,6 @@
 import {
   Barcode,
+  ChartColumn,
   Database,
   Grid3x3,
   Image,
@@ -17,6 +18,8 @@ import type { DataType } from "../types";
 import { IconButton } from "../ui";
 import {
   addComponent,
+  chartPlace,
+  type ChartRequest,
   dropPayload,
   freePlace,
   insertField,
@@ -33,14 +36,17 @@ const COMPONENTS = [
   ["text", "Text", Type],
   ["table", "Table", Table2],
   ["matrix", "Matrix", Grid3x3],
+  ["chart", "Chart", ChartColumn],
   ["image", "Image", Image],
   ["barcode", "Barcode", Barcode],
   ["rectangle", "Rectangle", Square],
   ["line", "Line", Minus],
-] as const satisfies readonly (readonly [SimpleType | "table" | "matrix", string, typeof Type])[];
+] as const satisfies readonly (readonly [SimpleType | "table" | "matrix" | "chart", string, typeof Type])[];
 
 const askTable = (request: TableRequest) => openDialog({ open: "table", ...request });
-const drop = (payload: Payload, x: number, y: number) => dropPayload(payload, x, y, askTable);
+const askChart = (request: ChartRequest) => openDialog({ open: "chart", ...request });
+const drop = (payload: Payload, x: number, y: number) =>
+  dropPayload(payload, x, y, { table: askTable, chart: askChart });
 
 const TYPE_MARKS: Record<DataType, string> = {
   text: "Abc",
@@ -67,6 +73,7 @@ export function SidePanel() {
               onPointerDown={(e) => startPayloadDrag(e, { kind: "component", type, label }, drop)}
               onClick={() => {
                 if (type === "table" || type === "matrix") askTable({ kind: type, place: tablePlace(freePlace()) });
+                else if (type === "chart") askChart({ place: chartPlace(freePlace()) });
                 else addComponent(type);
               }}
             >
@@ -84,7 +91,9 @@ export function SidePanel() {
           </IconButton>
         </header>
         {datasets.length === 0 && (
-          <p className="muted">Add a dataset from a database, a file or typed-in rows. Then drag its fields onto the page.</p>
+          <p className="muted">
+            Add a dataset from a database, a file or typed-in rows. Then drag its fields onto the page.
+          </p>
         )}
         {datasets.map((d) => (
           <DatasetFields key={d.name} name={d.name} hasSource={d.source !== null} />

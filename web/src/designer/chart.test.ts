@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import type { Report, SampleColumn } from "../types";
+import * as c from "./chart";
+import * as m from "./model";
+
+const field = (name: string, type: SampleColumn["type"] = "text") => ({ name, type });
+const choices: c.ChartChoices = {
+  form: "column",
+  dataset: "Sales",
+  category: field("region"),
+  period: "month",
+  aggregate: "sum",
+  value: field("Net amount", "decimal"),
+  split: null,
+};
+const chart = (changes: Partial<c.ChartChoices> = {}) => c.newChart({ ...choices, ...changes });
+
+function report(): Report {
+  const report = m.newReport("R");
+  report.datasets.push({ name: "Sales", source: null, column_types: [], transform: null });
+  return report;
+}
+
+describe("a new chart", () => {
+  it("adds values up rather than taking one row", () => {
+    expect(chart().values).toEqual([{ value: 'sum(fields["Net amount"])', label: "Net amount" }]);
+    expect(chart({ aggregate: "count" }).values[0]?.value).toBe("count()");
+    expect(chart({ value: undefined }).title).toBe("Count by region");
+  });
+
+  it("puts dates in order and names by size", () => {
+    const months = chart({ category: field("sold", "date") });
+    expect(months.category).toBe("start_of_month(fields.sold)");
+    expect(c.orderOf(months)).toBe("name");
+    expect(c.orderOf(chart({ form: "pie" }))).toBe("largest");
+    expect(c.orderOf(chart())).toBe("data");
+  });
+
+  it("never splits a pie", () => {
+    expect(chart({ split: "channel" }).series).toBe("fields.channel");
+    expect(chart({ split: "channel", form: "pie" }).series).toBeNull();
+    const split = chart({ split: "channel" });
+    c.setForm(split, "pie");
+    expect(split.series).toBeNull();
+  });
+});
+
+it("the order follows a changed value or category", () => {
+  const pie = chart({ form: "pie" });
+  c.keepOrder(pie, (d) => d.values[0] && (d.values[0].value = "count()"));
+  expect(pie.sort).toEqual([{ by: "count()", descending: true }]);
+  pie.sort = [{ by: "fields.rank", descending: false }];
+  c.keepOrder(pie, (d) => (d.category = "fields.name"));
+  expect(pie.sort[0]?.by).toBe("fields.rank");
+});
+
+describe("placing charts", () => {
+  it("fits the page width", () => {
+    const r = report();
+    c.addChart(r, chart(), { container: "body", x: m.mm(100), y: 0 });
+    expect(r.body.items[0]?.width).toBe(m.mm(80));
+  });
+
+  it("is refused in page headers and footers, however it gets there", () => {
+    const r = report();
+    expect(c.addChart(r, chart(), { container: "page_header", x: 0, y: 0 })).toBeNull();
+    c.addChart(r, chart(), { container: "body", x: 0, y: 0 });
+    m.placeItem(r, "Chart", "page_footer", 0, 0);
+    expect(r.body.items).toHaveLength(1);
+    const frame = m.newItem(r, m.newKind("rectangle"));
+    r.body.items.push(frame);
+    m.placeItem(r, "Chart", `item:${frame.name}`, 0, 0);
+    expect(r.body.items).toHaveLength(1);
+    expect(m.insertCopies(r, [frame], "page_header", 0)).toEqual([]);
+    m.placeItem(r, frame.name, "page_header", 0, 0);
+    expect(r.page_header.items).toEqual([]);
+  });
+
+  it("gets a rectangle and room in an empty cell", () => {
+    const r = report();
+    const table = m.newTable(r, { dataset: "Sales", columns: [field("a")], groupBy: null, totals: false }, m.mm(100));
+    r.body.items.push(m.newItem(r, table));
+    const cell = { table: "Table", part: "body", row: 1, column: 0 } as const;
+    expect(c.addChart(r, chart(), { container: "body", cell, x: 0, y: 0 })).toBeNull();
+    const target = m.getCell(r, cell);
+    if (target?.content?.type === "text") target.content.text = "";
+    expect(c.addChart(r, chart(), { container: "body", cell, x: 0, y: 0 })).toBe("Chart");
+    expect(m.getCell(r, cell)?.content?.type).toBe("rectangle");
+    expect(m.findTable(r, "Table")?.rows[1]?.height).toBe(m.mm(50));
+  });
+
+  it("follows a renamed dataset", () => {
+    const r = report();
+    c.addChart(r, chart(), { container: "body", x: 0, y: 0 });
+    m.renameDataset(r, "Sales", "Orders");
+    const item = r.body.items[0];
+    expect(item?.type === "chart" && item.dataset).toBe("Orders");
+  });
+});

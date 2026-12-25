@@ -92,6 +92,15 @@
 .d-image { display: block; inline-size: 100%; block-size: 100%; object-position: left top; }
 .d-placeholder { inline-size: 100%; block-size: 100%; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px dashed #9498b0; color: #4d5067; font-size: 11px; text-align: center; }
 .d-bars { flex: 1; inline-size: 100%; min-block-size: 4px; background: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 3px, #000 3px 4px, transparent 4px 8px); }
+.d-chart { inline-size: 100%; block-size: 100%; overflow: hidden; display: flex; flex-direction: column; gap: 2px; color: #1f2233; font-family: "Noto Sans"; line-height: 1.25; }
+.d-chart > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.d-chart > strong { font-size: 1.25em; }
+.d-chart > span { color: #555a70; }
+.d-chart > svg { flex: 1; min-block-size: 0; inline-size: 100%; }
+.d-chart .grid, .d-chart .axis, .d-chart .series { fill: none; vector-effect: non-scaling-stroke; }
+.d-chart .grid { stroke: #e2e4ec; }
+.d-chart .axis { stroke: #9599ab; stroke-width: 2px; }
+.d-chart .series { stroke-width: 2px; }
 .d-qr { flex: 1; aspect-ratio: 1; min-block-size: 8px; background: conic-gradient(#000 25%, #fff 0 50%, #000 0 75%, #fff 0) 0 0 / 8px 8px; }
 
 .d-handle { position: absolute; inline-size: 9px; block-size: 9px; background: #fff; border: 1.5px solid var(--mark); translate: -50% -50%; touch-action: none; }

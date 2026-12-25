@@ -26,6 +26,7 @@ const FUNCTIONS: [string, string][] = [
   ["now()", "The date and time of the run"],
   ["add_days(date, 30)", "Later or earlier date"],
   ["add_months(date, 1)", "Later or earlier date"],
+  ["start_of_month(date)", "First day of the same month"],
   ["days_between(from, to)", "Days from one date to another"],
   ["today().year", "Any date also has .month, .day, .quarter and .weekday"],
   ["if condition { a } else { b }", "One value or another"],
