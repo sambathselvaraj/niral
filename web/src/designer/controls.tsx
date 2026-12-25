@@ -1,0 +1,228 @@
+// Inputs of the property panel. Each reports a finished value, so typing is one step to undo.
+import { Sigma, X } from "lucide-react";
+import { type ReactNode, useId } from "react";
+import { notify } from "../ui/announce";
+import type { Border, Borders, Report } from "../types";
+import { DraftInput, IconButton } from "../ui";
+import { openDialog } from "./dialogs";
+import { mm } from "./model";
+
+export function Prop({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="prop">
+      <label htmlFor={id}>{label}</label>
+      <div className="prop-value">{children(id)}</div>
+    </div>
+  );
+}
+
+const shown = (um: number) => String(Math.round(um / 10) / 100);
+
+/** A length, shown in millimetres. */
+export function Length({
+  label,
+  value,
+  onChange,
+  min = 0,
+  disabled,
+}: {
+  label: string;
+  value: number;
+  onChange: (um: number) => void;
+  min?: number;
+  disabled?: boolean;
+}) {
+  return (
+    <Prop label={label}>
+      {(id) => (
+        <>
+          <DraftInput
+            id={id}
+            inputMode="decimal"
+            value={shown(value)}
+            disabled={disabled}
+            onCommit={(text) => {
+              const number = Number(text.trim().replace(",", ".").replace(/\s*mm$/, ""));
+              if (!text.trim() || !Number.isFinite(number)) notify(`"${text}" is not a length.`, true);
+              else onChange(Math.max(min, mm(number)));
+            }}
+          />
+          <span className="unit">mm</span>
+        </>
+      )}
+    </Prop>
+  );
+}
+
+interface ExpressionProps {
+  label: string;
+  value: string;
+  dataset: string | undefined;
+  bare?: boolean;
+  apply: (draft: Report, value: string) => void;
+  onChange: (value: string) => void;
+}
+
+/** Opens the expression editor for a property. */
+export function ExpressionButton({ label, onChange, ...request }: ExpressionProps) {
+  const { bare, value } = request;
+  // Yes and no are plain values, even though the editor shows them as expressions.
+  const active = bare ? value !== "" : value.startsWith("=") && value !== "=true" && value !== "=false";
+  return (
+    <IconButton
+      label={`Edit ${label.toLowerCase()} as an expression`}
+      aria-pressed={active}
+      onClick={() => openDialog({ open: "expression", title: label, onDone: onChange, ...request })}
+    >
+      <Sigma size={14} aria-hidden />
+    </IconButton>
+  );
+}
+
+/** Text that may also be an expression. */
+export function ExpressionText({ placeholder, ...props }: ExpressionProps & { placeholder?: string }) {
+  return (
+    <Prop label={props.label}>
+      {(id) => (
+        <>
+          <DraftInput
+            id={id}
+            value={props.value}
+            placeholder={placeholder}
+            spellCheck={false}
+            onCommit={props.onChange}
+          />
+          <ExpressionButton {...props} />
+        </>
+      )}
+    </Prop>
+  );
+}
+
+const isHex = (color: string) => /^#[0-9a-f]{6}$/i.test(color);
+
+/** A color, an expression giving one, or nothing where that is allowed. */
+export function Color({
+  optional,
+  ...props
+}: Omit<ExpressionProps, "value"> & { value: string | null; optional?: boolean }) {
+  const { label, value, onChange } = props;
+  return (
+    <Prop label={label}>
+      {(id) => (
+        <>
+          <input
+            type="color"
+            aria-label={`${label}, pick`}
+            className={value ? "" : "none"}
+            value={value && isHex(value) ? value : "#ffffff"}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <DraftInput
+            id={id}
+            value={value ?? ""}
+            placeholder="None"
+            spellCheck={false}
+            onCommit={(text) => {
+              const color = text.trim();
+              const hex = /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : color;
+              if (isHex(hex) || color.startsWith("=") || (optional && color === "")) onChange(hex);
+              else notify(`"${text}" is not a color. Use a value such as #0b6e5f.`, true);
+            }}
+          />
+          {optional && value && (
+            <IconButton label={`Remove ${label.toLowerCase()}`} onClick={() => onChange("")}>
+              <X size={14} aria-hidden />
+            </IconButton>
+          )}
+          <ExpressionButton {...props} value={value ?? ""} />
+        </>
+      )}
+    </Prop>
+  );
+}
+
+/** Yes or no, or an expression deciding it. */
+export function Flag({ value, onChange, ...props }: Omit<ExpressionProps, "value" | "onChange" | "apply"> & {
+  value: boolean | string;
+  onChange: (value: boolean | string) => void;
+  apply: (draft: Report, value: boolean | string) => void;
+}) {
+  const text = typeof value === "string" ? value : value ? "=true" : "=false";
+  // An emptied expression leaves the usual state behind.
+  const parse = (code: string) => (code === "=true" || code === "" ? true : code === "=false" ? false : code);
+  return (
+    <Prop label={props.label}>
+      {(id) => (
+        <>
+          {typeof value === "string" ? (
+            <DraftInput id={id} value={value} spellCheck={false} onCommit={(t) => onChange(parse(t))} />
+          ) : (
+            <input id={id} type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+          )}
+          <span className="push" />
+          <ExpressionButton
+            {...props}
+            value={text}
+            apply={(draft, code) => props.apply(draft, parse(code))}
+            onChange={(code) => onChange(parse(code))}
+          />
+        </>
+      )}
+    </Prop>
+  );
+}
+
+const SIDES = ["top", "right", "bottom", "left"] as const;
+
+/** Which sides have a line. Thickness and color are shared by all of them. */
+export function BorderControl({
+  value,
+  onChange,
+}: {
+  value: Borders;
+  onChange: (change: (borders: Borders) => void) => void;
+}) {
+  const first = SIDES.map((s) => value[s]).find((b) => b !== null) ?? null;
+  const line: Border = first ?? { width: 250, color: "#000000" };
+  const setAll = (changes: Partial<Border>) =>
+    onChange((b) => {
+      for (const side of SIDES) if (b[side]) b[side] = { ...line, ...b[side], ...changes };
+    });
+  return (
+    <>
+      <div className="prop" role="group" aria-label="Border sides">
+        <span>Border</span>
+        <div className="prop-value">
+          {SIDES.map((side) => (
+            <button
+              key={side}
+              type="button"
+              className={`side ${side}`}
+              aria-label={`Border ${side}`}
+              title={`Border ${side}`}
+              aria-pressed={value[side] !== null}
+              onClick={() => onChange((b) => (b[side] = b[side] ? null : { ...line }))}
+            />
+          ))}
+        </div>
+      </div>
+      {first && (
+        <>
+          <Length label="Line width" value={first.width} min={10} onChange={(width) => setAll({ width })} />
+          <Prop label="Line color">
+            {(id) => (
+              <input
+                id={id}
+                type="color"
+                value={isHex(first.color) ? first.color : "#000000"}
+                onChange={(e) => setAll({ color: e.target.value })}
+              />
+            )}
+          </Prop>
+        </>
+      )}
+    </>
+  );
+}

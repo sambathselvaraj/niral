@@ -1,0 +1,85 @@
+import type { Problem } from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly problems: Problem[] = [],
+  ) {
+    super(message);
+  }
+}
+
+/** Called whenever the server says the session has ended. */
+let onSignedOut = () => {};
+export function setSignedOutHandler(handler: () => void) {
+  onSignedOut = handler;
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, init);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError("The server cannot be reached. Check your connection.", 0);
+  }
+  if (response.ok) return response;
+  if (response.status === 401) onSignedOut();
+  const text = await response.text();
+  try {
+    const body = JSON.parse(text) as { error: string; problems?: Problem[] };
+    throw new ApiError(sentence(body.error), response.status, body.problems);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(text || `The server answered ${response.status}.`, response.status);
+  }
+}
+
+/** The server writes messages without a capital or full stop. */
+export function sentence(text: string): string {
+  const capital = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  const response = await send(path, {
+    method,
+    signal: signal ?? null,
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const api = {
+  get: <T>(path: string, signal?: AbortSignal) => call<T>("GET", path, undefined, signal),
+  post: <T = void>(path: string, body: unknown = {}, signal?: AbortSignal) =>
+    call<T>("POST", path, body, signal),
+  put: <T = void>(path: string, body: unknown) => call<T>("PUT", path, body),
+  delete: (path: string) => call<undefined>("DELETE", path),
+  async upload(folderId: string, file: File) {
+    const form = new FormData();
+    form.append("folder_id", folderId);
+    form.append("file", file);
+    const response = await send("/files", { method: "POST", body: form });
+    return (await response.json()) as string;
+  },
+  async bytes(path: string, signal: AbortSignal) {
+    return (await send(path, { signal })).arrayBuffer();
+  },
+};
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError && error.problems.length > 0) {
+    return error.problems.map(problemText).join("\n");
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function problemText(p: Problem): string {
+  const where = p.line > 0 ? ` (line ${p.line}, column ${p.column})` : "";
+  return `${p.component ? `${p.component}: ` : ""}${p.message}${where}`;
+}

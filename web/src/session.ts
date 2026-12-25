@@ -1,0 +1,44 @@
+import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { api, ApiError } from "./api";
+import type { Folder, User } from "./types";
+
+/** The signed-in person, or null. */
+export function useMe() {
+  return useQuery({
+    queryKey: ["me"],
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async () => {
+      try {
+        return await api.get<User>("/me");
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      }
+    },
+  });
+}
+
+/** Someone signed in or out. Nothing the last person saw may be left over. */
+export function setMe(queries: QueryClient, user: User | null) {
+  // The page follows this one entry, so it is changed in place and not dropped.
+  queries.setQueryData(["me"], user);
+  queries.removeQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+}
+
+/** For pages that are only shown while signed in. */
+export function useUser(): User {
+  const { data } = useMe();
+  if (!data) throw new Error("not signed in");
+  return data;
+}
+
+export const canWriteCode = (user: User) => user.role === "admin" || user.can_write_code;
+
+export function useFolders() {
+  return useQuery({ queryKey: ["folders"], queryFn: () => api.get<Folder[]>("/folders") });
+}
+
+export function shortDate(iso: string) {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

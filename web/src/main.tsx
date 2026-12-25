@@ -1,0 +1,105 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, StrictMode, Suspense } from "react";
+import { createRoot } from "react-dom/client";
+import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from "react-router";
+import { ApiError, errorText, setSignedOutHandler } from "./api";
+import "./app.css";
+import "./designer/designer.css";
+import { Connections } from "./pages/Connections";
+import { Layout } from "./pages/Layout";
+import { Library } from "./pages/Library";
+import { People } from "./pages/People";
+import { Runs } from "./pages/Runs";
+import { SignIn } from "./pages/SignIn";
+import { setMe, useMe } from "./session";
+import { Announcements, Empty, ErrorNote } from "./ui";
+
+// These bring the code editor and the PDF viewer, which the other pages do without.
+const DesignerPage = lazy(() => import("./designer/DesignerPage").then((m) => ({ default: m.DesignerPage })));
+const ReportPage = lazy(() => import("./pages/ReportPage").then((m) => ({ default: m.ReportPage })));
+
+const queries = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // Trying again only helps when the server was unreachable or in trouble.
+      retry: (count, error) => count < 2 && (!(error instanceof ApiError) || error.status === 0 || error.status >= 500),
+      staleTime: 10_000,
+    },
+  },
+});
+setSignedOutHandler(() => setMe(queries, null));
+
+/** Shows the sign-in page in place of whatever was asked for, which then appears after it. */
+function Gate() {
+  const me = useMe();
+  if (me.isPending) return null;
+  if (me.error) {
+    return (
+      <main className="page">
+        <ErrorNote error={me.error} />
+      </main>
+    );
+  }
+  if (!me.data) return <SignIn />;
+  return (
+    <Suspense fallback={<main className="page">Loading…</main>}>
+      <Outlet />
+    </Suspense>
+  );
+}
+
+function Failed() {
+  const error = useRouteError();
+  return (
+    <main className="page">
+      <Empty title="Something went wrong">
+        <ErrorNote error={new Error(errorText(error))} />
+        <a href="/">Start again</a>
+      </Empty>
+    </main>
+  );
+}
+
+function NotFound() {
+  return (
+    <main className="page">
+      <Empty title="There is nothing at this address">
+        <Link to="/">Go to the reports</Link>
+      </Empty>
+    </main>
+  );
+}
+
+const router = createBrowserRouter([
+  {
+    element: <Gate />,
+    errorElement: <Failed />,
+    children: [
+      { path: "/design/:id", element: <DesignerPage /> },
+      {
+        element: <Layout />,
+        children: [
+          { path: "/", element: <Library /> },
+          { path: "/folders/:id", element: <Library /> },
+          { path: "/reports/:id", element: <ReportPage /> },
+          { path: "/runs", element: <Runs /> },
+          { path: "/admin/connections", element: <Connections /> },
+          { path: "/admin/users", element: <People /> },
+          { path: "*", element: <NotFound /> },
+        ],
+      },
+    ],
+  },
+]);
+
+const root = document.getElementById("root");
+if (root) {
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queries}>
+        <RouterProvider router={router} />
+        <Announcements />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+}

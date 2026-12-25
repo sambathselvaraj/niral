@@ -1,0 +1,101 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { problemText, sentence } from "../api";
+import type { Prompt } from "../types";
+import { Button, ErrorNote } from "../ui";
+import { ParamForm, type Values } from "./ParamForm";
+import { PdfView } from "./PdfView";
+import { useRun } from "./useRun";
+
+interface Props {
+  name: string;
+  /** Changes when the prompts have to be asked for again. */
+  promptsKey: unknown[];
+  loadPrompts: () => Promise<Prompt[]>;
+  begin: (values: Values) => Promise<string>;
+  initial?: Values | undefined;
+  onValues?: (values: Values) => void;
+}
+
+/** Asks for the parameters, runs the report and shows its pages. */
+export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues }: Props) {
+  const prompts = useQuery({ queryKey: ["prompts", ...promptsKey], queryFn: loadPrompts, gcTime: 0 });
+  const { run, busy, error, start, cancel } = useRun();
+  const go = (values: Values) => {
+    onValues?.(values);
+    start(() => begin(values));
+  };
+
+  // Without questions to answer there is nothing to wait for.
+  const started = useRef(false);
+  const latest = useRef(go);
+  useEffect(() => {
+    latest.current = go;
+  });
+  useEffect(() => {
+    if (started.current || prompts.data?.length !== 0) return;
+    started.current = true;
+    latest.current({});
+  }, [prompts.data]);
+
+  const asks = (prompts.data?.length ?? 0) > 0;
+  return (
+    <div className={`runner ${asks ? "" : "plain"}`}>
+      {asks && prompts.data && (
+        <aside aria-label="Parameters">
+          <ParamForm prompts={prompts.data} initial={initial} busy={busy} onRun={go} />
+        </aside>
+      )}
+      <section aria-label="Result" aria-busy={busy}>
+        {run?.status === "done" ? (
+          <PdfView key={run.id} runId={run.id} name={name}>
+            {!asks && <Button onClick={() => go({})}>Run again</Button>}
+          </PdfView>
+        ) : (
+          <div className="run-state" role="status">
+            {prompts.isPending && <p>Loading the report…</p>}
+            {busy && (
+              <>
+                <progress aria-label="Running the report" />
+                <p>{run?.status === "running" ? "Making the pages…" : "Waiting to start…"}</p>
+                <Button onClick={cancel}>Stop</Button>
+              </>
+            )}
+            {!busy && !run && asks && !error && <p>Fill in the values and run the report.</p>}
+            {run?.status === "cancelled" && <p>The run was stopped.</p>}
+            <ErrorNote error={prompts.error ?? error} />
+            {run?.status === "failed" && (
+              <div className="error-note stack tight">
+                <p>{sentence(run.error ?? "the report could not be made")}</p>
+                {run.problems.length > 0 && (
+                  <ul>
+                    {run.problems.map((p, i) => (
+                      <li key={i}>{problemText(p)}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {!busy && !asks && prompts.isSuccess && <Button onClick={() => go({})}>Run again</Button>}
+          </div>
+        )}
+        {run?.status === "done" && run.warnings.length > 0 && (
+          <details className="warnings" open>
+            <summary>
+              {run.warnings.length === 1 ? "1 warning" : `${run.warnings.length} warnings`}
+            </summary>
+            <ul>
+              {run.warnings.map((w, i) => (
+                <li key={i}>
+                  {w.component ? `${w.component}: ` : ""}
+                  {w.message}
+                  {w.count > 1 ? ` (${w.count} times)` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
+    </div>
+  );
+}
