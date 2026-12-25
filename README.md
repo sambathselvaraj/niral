@@ -1,0 +1,199 @@
+# Reporter
+
+A self-hosted web app for designing reports by drag and drop and producing PDFs from them.
+Data comes from PostgreSQL, SQLite, uploaded files (CSV, XLSX, JSON) or rows typed in by hand.
+Any property can be an expression, and people with permission can write scripts and SQL.
+
+## Start it
+
+You need Docker with Compose. The first build compiles everything. If it runs out of memory, set fewer
+jobs with `docker compose build --build-arg JOBS=1`.
+
+```sh
+cp .env.example .env
+```
+
+Fill in two values in `.env`, each with its own output from `openssl`, before the first start:
+
+| Setting | Command |
+| --- | --- |
+| `REPORTER_DB_PASSWORD` | `openssl rand -hex 24` |
+| `REPORTER_SECRET_KEY` | `openssl rand -base64 32` |
+
+```sh
+docker compose up -d --build
+docker compose exec app reporter-server create-admin yourname   # asks for a password
+```
+
+Open <http://localhost:8080> and sign in.
+
+To let other computers in, put a proxy with HTTPS in front of port 8080 and set
+`REPORTER_PUBLIC_URL` to the address people type, such as `https://reports.example.com`.
+Requests that change something are refused from any other address.
+
+### Keep safe
+
+- **`.env`.** Without the same `REPORTER_SECRET_KEY`, every connection password must be entered again.
+- **The database:** `docker compose exec db pg_dump -U reporter reporter > reporter.sql`
+- **The `data` volume**, which holds uploaded files.
+
+## Make a report
+
+1. **Connections** (admins): add a database and choose who may use it.
+2. **Reports**: make a folder, share it, then choose *New report*.
+3. Add a dataset, and drag it onto the page to get a table. Drag single fields into cells or onto
+   the page. *Matrix* builds a table whose columns come from the data.
+4. *Preview* shows the real PDF. *Publish* makes that version available to viewers. Later saves stay
+   private until you publish again.
+
+SQL refers to the report's parameters as `:name`. They are always passed separately from the SQL and
+never pasted into it. For a parameter with several values use `= ANY(:ids)` in PostgreSQL and
+`IN (SELECT value FROM json_each(:ids))` in SQLite.
+
+### Who may do what
+
+| | Viewer | Designer | Admin |
+| --- | --- | --- | --- |
+| Run published reports in shared folders | yes | yes | yes |
+| Design reports in folders shared for editing | | yes | yes |
+| Write SQL, report scripts and dataset scripts | | with *write code* | yes |
+| Manage people and connections | | | yes |
+
+Designers without *write code* can still use database data through **shared datasets**, which someone
+with the permission writes once.
+
+### Connect a database safely
+
+Reporter runs queries in a read-only transaction with a time limit. The real protection is a database
+role that can only read what reports need:
+
+```sql
+CREATE ROLE report_reader LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE sales TO report_reader;
+GRANT USAGE ON SCHEMA public TO report_reader;
+GRANT SELECT ON orders, customers TO report_reader;
+```
+
+From inside Docker, `localhost` is the container itself. Use the database server's own name.
+
+SQLite files can be uploaded, or opened from folders listed in `REPORTER_SQLITE_DIRS`. With Docker,
+mount such a folder into the `app` service as well and list its path inside the container.
+
+## Expressions
+
+A value that starts with `=` is an expression, written in [Rhai](https://rhai.rs/book/).
+
+```
+=fields.qty * fields.price
+=if fields.due < today() { "#b3261e" } else { "#000000" }
+="Page " + globals.page + " of " + globals.total_pages
+```
+
+| Write | To get |
+| --- | --- |
+| `fields.name`, `fields["Unit Price"]` | a column of the current row |
+| `params.name` | a parameter |
+| `globals.run_at`, `.report_name`, `.user` | facts about this run |
+| `globals.page`, `.total_pages` | page numbers, only in page headers and footers |
+| `sum(x)`, `avg`, `min`, `max`, `count()`, `count_distinct`, `first`, `last` | a summary of the current group |
+| `sum(x, "Region")` | the same for a named group or dataset |
+| `running_sum(x)`, `row_number()` | a value that builds up row by row |
+| `lookup(key, "Dataset", "key column", "result column")` | a value from another dataset |
+| `format(x, "N2")` | text in the report's language |
+| `round(x, 2)`, `int_div(a, b)` | rounding, and division without the remainder |
+| `today()`, `now()`, `date("2026-01-31")`, `date_of(x)` | dates |
+| `add_days(d, 30)`, `add_months(d, 1)`, `days_between(a, b)` | date arithmetic |
+| `d.year`, `.quarter`, `.month`, `.day`, `.weekday` | parts of a date |
+
+Numbers are exact decimals, so `1 / 4` is `0.25`. Arithmetic with an empty value stays empty, and
+summaries skip empty values. An expression that fails prints `#Error` and adds a warning to the run,
+and the rest of the report still prints.
+
+**Formats:** `N2` number, `C2` currency, `P1` percent, `F2` without separators, `d` and `D` short and
+long date, `t` time, `g` date and time, or a pattern such as `#,##0.00` or `dd MMM yyyy`.
+
+**Report script:** functions for every expression in the report. They see only what is passed to them.
+
+```rust
+fn with_tax(amount, rate) { amount * (1 + rate / 100) }
+```
+
+**Dataset script:** receives `rows` and returns the rows to use.
+
+```rust
+rows.filter(|r| r.status != "cancelled")
+```
+
+Scripts cannot reach files, the network or other scripts, and are stopped when they run too long.
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REPORTER_DATABASE_URL` | required | PostgreSQL database for Reporter's own data |
+| `REPORTER_SECRET_KEY` | required | encrypts stored connection passwords |
+| `REPORTER_PUBLIC_URL` | `http://localhost:8080` | the address people type |
+| `REPORTER_LISTEN` | `127.0.0.1:8080` | where the server listens |
+| `REPORTER_DATA_DIR` | `data` | uploaded files and finished PDFs |
+| `REPORTER_WEB_DIR` | | the built web app |
+| `REPORTER_SQLITE_DIRS` | | folders with SQLite files admins may connect, separated by `:` |
+| `REPORTER_FONTS_DIR` | | more `.ttf` and `.otf` fonts |
+| `REPORTER_WORKERS` | `2` | reports made at the same time |
+| `REPORTER_RUN_TIMEOUT_SECONDS` | `120` | longest time for one report |
+| `REPORTER_KEEP_OUTPUT_HOURS` | `24` | how long finished PDFs are kept |
+| `REPORTER_MAX_ROWS` | `100000` | most rows in one dataset |
+
+With Docker, Compose sets the first six, taking the secret key and public address from `.env`. To use more fonts or SQLite folders with Docker, add the variable
+and a volume to the `app` service.
+
+## Limits
+
+- No charts, scheduled or emailed reports, Excel export, `.rdl` import or single sign-on.
+- A table cannot contain another table. Many invoices can be printed in one run by grouping one table
+  by invoice with a page break, but not when each invoice needs two separate tables.
+- Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.
+- Only Latin fonts are bundled. Add others with `REPORTER_FONTS_DIR`. A run warns about characters it
+  could not print.
+
+## Development
+
+You need Rust 1.92 or later, Node.js 22.22 or later, and Docker for the database.
+
+```sh
+docker compose up -d db
+export REPORTER_DATABASE_URL=postgres://reporter:reporter-dev@127.0.0.1:5460/reporter
+export REPORTER_SECRET_KEY=$(openssl rand -base64 32)   # keep it, or saved passwords are lost
+export REPORTER_PUBLIC_URL=http://localhost:5173
+cargo run -p reporter-server -- create-admin yourname
+cargo run -p reporter-server
+
+cd web && npm ci && npm run dev                         # in a second terminal
+```
+
+Checks:
+
+```sh
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+cd web && npm run typecheck && npm run lint && npm test && npm run build
+```
+
+The tests need the `db` service, and create and drop databases named `reporter_test_*` in it.
+
+| Folder | Contents |
+| --- | --- |
+| `crates/reporter-engine` | report format, expressions, layout and PDF. No input or output |
+| `crates/reporter-data` | reading PostgreSQL, SQLite, files and typed-in rows |
+| `crates/reporter-server` | API, accounts, permissions, versions and runs |
+| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf` |
+| `web` | designer, viewer and admin screens |
+
+After changing a Rust type that the web app uses, update `web/src/generated`:
+
+```sh
+cargo run -p reporter-server --features types --example export-types
+```
+
+When a layout change is intended, `UPDATE_EXPECTED=1 cargo test -p reporter-engine --test fixtures`
+renews the expected pages. Look at them before committing.
+
+The bundled Noto fonts are under the SIL Open Font License, in `assets/fonts/LICENSE-OFL.txt`.

@@ -1,9 +1,31 @@
-# PostgreSQL for development and tests. Production should use its own password.
+# `docker compose up -d` starts Reporter and its database.
+# `docker compose up -d db` starts only the database, for development and tests.
 services:
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      REPORTER_DATABASE_URL: postgres://reporter:${REPORTER_DB_PASSWORD:-reporter-dev}@db:5432/reporter
+      REPORTER_SECRET_KEY: ${REPORTER_SECRET_KEY:-}
+      REPORTER_PUBLIC_URL: ${REPORTER_PUBLIC_URL:-http://localhost:8080}
+      REPORTER_WORKERS: ${REPORTER_WORKERS:-2}
+      REPORTER_RUN_TIMEOUT_SECONDS: ${REPORTER_RUN_TIMEOUT_SECONDS:-120}
+      REPORTER_KEEP_OUTPUT_HOURS: ${REPORTER_KEEP_OUTPUT_HOURS:-24}
+      REPORTER_MAX_ROWS: ${REPORTER_MAX_ROWS:-100000}
+    ports:
+      # Only this computer can connect. Put a proxy with HTTPS in front to let others in.
+      - "127.0.0.1:${REPORTER_PORT:-8080}:8080"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
   db:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: reporter
+      # The default is for development. Set your own before the first start.
       POSTGRES_PASSWORD: ${REPORTER_DB_PASSWORD:-reporter-dev}
       POSTGRES_DB: reporter
     ports:
@@ -15,6 +37,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
 
 volumes:
   db:
+  data:
