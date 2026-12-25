@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 reporter-data = { path = "crates/reporter-data" }
 reporter-engine = { path = "crates/reporter-engine" }
+reporter-rdl = { path = "crates/reporter-rdl" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 chrono-tz = "0.10"
 rust_decimal = "1.43"

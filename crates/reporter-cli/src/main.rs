@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: reporter-cli <report.json> <data.json> <out.pdf|out.xlsx|out.csv> \
+const USAGE: &str = "usage: reporter-cli import <report.rdl> <report.json>
+       reporter-cli <report.json> <data.json> <out.pdf|out.xlsx|out.csv> \
 [--param name=json]... [--run-at 2026-01-31T09:00:00Z]
+
+import turns a report of SQL Server Reporting Services into one for Niral.
 
 data.json maps each dataset name to {\"columns\": [{\"name\", \"type\"}], \"rows\": [[...]]}.
 Images are looked up by file name next to the report.";
@@ -42,7 +45,35 @@ fn param(text: &str) -> Result<(String, ParamValue), String> {
     Ok((name.to_owned(), value))
 }
 
+/// Writes the converted report and prints what is different from the original.
+fn import(from: &Path, to: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("Report");
+    let imported = reporter_rdl::import(&text, name).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&imported.report).map_err(|e| e.to_string())?;
+    std::fs::write(to, json).map_err(|e| format!("{}: {e}", to.display()))?;
+    for note in &imported.notes {
+        let kind = if note.must_fix { "to do" } else { "check" };
+        println!(
+            "{kind}: {}{}",
+            note.items.join(", "),
+            if note.items.is_empty() { "" } else { ": " }
+        );
+        println!("    {}", note.message);
+        if let Some(original) = &note.original {
+            println!("    In SSRS: {original}");
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, from, to] = &given[..]
+        && command == "import"
+    {
+        return import(Path::new(from), Path::new(to));
+    }
     let mut paths = Vec::new();
     let mut params = BTreeMap::new();
     let mut run_at = chrono::Utc::now();

@@ -1,0 +1,369 @@
+//! Whole files, from RDL to what is printed.
+
+use reporter_engine::display::Prim;
+use reporter_engine::model::{ItemKind, Options, Report, Source};
+use reporter_engine::text::Fonts;
+use reporter_engine::value::{DataTable, Value};
+use reporter_engine::{Input, ParamValue};
+use reporter_rdl::{ImportError, Imported, Note, import};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+fn fixture(name: &str) -> String {
+    let path = format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn sales() -> DataTable {
+    let json: serde_json::Value = serde_json::from_str(&fixture("grouped.data.json")).unwrap();
+    DataTable::from_json(&json["Sales"]).unwrap()
+}
+
+/// The text on each page.
+fn pages(report: &Report) -> Vec<String> {
+    let params = BTreeMap::from([
+        (
+            "From".into(),
+            ParamValue::One(Value::Date(chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap())),
+        ),
+        ("Region".into(), ParamValue::Many(vec![Value::Text("North".into())])),
+    ]);
+    let input = Input {
+        data: HashMap::from([("Sales".to_string(), sales())]),
+        params,
+        assets: HashMap::new(),
+        fonts: &Fonts::bundled(),
+        user: String::new(),
+        run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
+        control: Arc::default(),
+    };
+    let (list, warnings) = reporter_engine::layout(report, input).unwrap();
+    assert_eq!(warnings.len(), 0, "{warnings:?}");
+    let page_text = |page: &reporter_engine::display::Page| {
+        let mut lines = Vec::new();
+        for prim in &page.prims {
+            // A chart is a group of drawings.
+            prim.each(&mut |p| {
+                if let Prim::Text { text, line, .. } = p {
+                    lines.push(text.line_text(*line).to_owned());
+                }
+            });
+        }
+        lines.join("|")
+    };
+    list.pages.iter().map(page_text).collect()
+}
+
+/// A report around some elements of RDL.
+fn small(items: &str, more: &str) -> Imported {
+    let rdl = format!(
+        r#"<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2010/01/reportdefinition"
+             xmlns:rd="http://schemas.microsoft.com/SQLServer/reporting/reportdesigner">
+           <ReportSections><ReportSection><Body><ReportItems>{items}</ReportItems>
+           <Height>5in</Height></Body><Width>6in</Width><Page /></ReportSection></ReportSections>{more}</Report>"#
+    );
+    import(&rdl, "Small").unwrap()
+}
+
+const DATA: &str = r#"<DataSets><DataSet Name="D"><Fields>
+    <Field Name="A"><DataField>a</DataField><rd:TypeName>System.Int32</rd:TypeName></Field>
+    </Fields><Query><DataSourceName>S</DataSourceName><CommandText>SELECT a FROM t</CommandText></Query>
+    </DataSet></DataSets>"#;
+
+/// A table of one cell with one group, and `extra` put into the table and the group.
+fn table(cell: &str, in_table: &str, in_group: &str) -> String {
+    format!(
+        r#"<Tablix Name="T"><TablixBody><TablixColumns><TablixColumn><Width>2in</Width></TablixColumn>
+        </TablixColumns><TablixRows><TablixRow><Height>0.2in</Height><TablixCells><TablixCell>
+        <CellContents>{cell}</CellContents></TablixCell></TablixCells></TablixRow></TablixRows></TablixBody>
+        <TablixColumnHierarchy><TablixMembers><TablixMember /></TablixMembers></TablixColumnHierarchy>
+        <TablixRowHierarchy><TablixMembers><TablixMember><Group Name="G"><GroupExpressions>
+        <GroupExpression>=Fields!A.Value</GroupExpression></GroupExpressions>{in_group}</Group>
+        </TablixMember></TablixMembers></TablixRowHierarchy>{in_table}
+        <Top>0in</Top><Left>0in</Left><Height>0.2in</Height><Width>2in</Width></Tablix>"#
+    )
+}
+
+fn text_box(name: &str, value: &str, extra: &str) -> String {
+    format!(
+        r#"<Textbox Name="{name}"><Paragraphs><Paragraph><TextRuns><TextRun><Value>{value}</Value>
+        </TextRun></TextRuns></Paragraph></Paragraphs>{extra}<Height>0.2in</Height><Width>2in</Width></Textbox>"#
+    )
+}
+
+fn problems(report: &Report) -> String {
+    let problems = reporter_engine::check(report, &Fonts::bundled());
+    problems.iter().map(|p| format!("{}: {}\n", p.component, p.message)).collect()
+}
+
+fn has(notes: &[Note], must_fix: bool, text: &str) -> bool {
+    notes.iter().any(|n| n.must_fix == must_fix && n.message.contains(text))
+}
+
+#[test]
+fn grouped_table() {
+    let imported = import(&fixture("rdl/sales.rdl"), "Sales").unwrap();
+    let report = &imported.report;
+    assert_eq!(problems(report), "");
+    assert!(imported.notes.iter().all(|n| !n.must_fix), "{:?}", imported.notes);
+
+    let Some(Source::Query { sql, .. }) = &report.datasets[0].source else { panic!() };
+    assert!(sql.contains("-- not @From here"), "{sql}");
+    assert!(sql.ends_with("sold >= :From AND region IN (:Region)"), "{sql}");
+    assert!(report.parameters[1].multi);
+    assert!(
+        matches!(&report.parameters[1].options, Some(Options::List { items }) if items.len() == 4)
+    );
+
+    // The sums, worked out here in another way.
+    let (table, mut north, mut all) = (sales(), 0.0, 0.0);
+    for row in table.rows() {
+        let number = |v: &Value| v.as_decimal().unwrap().to_string().parse::<f64>().unwrap();
+        let amount = number(&row[3]) * number(&row[4]);
+        all += amount;
+        if row[0] == Value::Text("North".into()) {
+            north += amount;
+        }
+    }
+    let pages = pages(report);
+    let text = pages.join("|");
+    assert_eq!(pages.len(), 4);
+    assert!(pages.iter().all(|p| p.contains("Date|Product|Qty|Amount|Share")), "repeated header");
+    assert!(pages[0].contains("From January 1, 2026|Regions: North"), "{}", pages[0]);
+    assert!(pages[3].contains("Page 4 of 4"));
+    for expected in [north, all] {
+        let plain = format!("${expected:.2}");
+        assert!(text.replace(',', "").contains(&plain), "{plain}");
+    }
+    assert!(text.contains(&format!("{:.1}%", north / all * 100.0)));
+    assert!(text.contains("North (48 orders)"));
+}
+
+#[test]
+fn matrix_and_chart_of_2008() {
+    let imported = import(&fixture("rdl/matrix.rdl"), "Matrix").unwrap();
+    assert_eq!(problems(&imported.report), "");
+    assert!(has(&imported.notes, true, "A subreport was not imported"));
+    assert!(has(&imported.notes, false, "stored procedure"));
+    assert_eq!(imported.data_sources[0].name, "Shared1");
+    let Some(Source::Query { sql, .. }) = &imported.report.datasets[0].source else { panic!() };
+    assert_eq!(sql, "EXEC dbo.GetSales");
+    let text = pages(&imported.report);
+    // The region that sold most comes first, on pages of its own.
+    assert!(text[0].contains("Region / Product") && text[0].contains("Jan|Feb|Mar"), "{}", text[0]);
+    assert!(text[0].contains("North") && !text[3].contains("North"));
+    // Totals of the region, across the pages its columns need.
+    assert!(text[2].contains("534") && text[2].contains("|1150"), "{}", text[2]);
+    assert!(text[0].contains("Units by product"));
+}
+
+#[test]
+fn passwords_stay_in_the_file() {
+    for name in ["rdl/sales.rdl", "rdl/matrix.rdl"] {
+        let imported = import(&fixture(name), "R").unwrap();
+        let out = serde_json::to_string(&imported).unwrap();
+        assert!(!out.contains("do-not-show") && !out.contains("Initial Catalog"), "{name}");
+    }
+}
+
+/// Without these rules the report would show other rows than it should.
+#[test]
+fn what_would_show_wrong_data_blocks_the_report() {
+    let filter = |operator: &str| {
+        format!(
+            "<Filters><Filter><FilterExpression>=Fields!A.Value</FilterExpression><Operator>{operator}\
+             </Operator><FilterValues><FilterValue DataType=\"Integer\">1</FilterValue></FilterValues>\
+             </Filter></Filters>"
+        )
+    };
+    let cell = text_box("B", "=Fields!A.Value", "");
+    let good = small(&table(&cell, &filter("Equal"), ""), DATA);
+    assert_eq!(problems(&good.report), "");
+    let ItemKind::Tablix(t) = &good.report.body.items[0].kind else { panic!() };
+    assert_eq!(t.filter.as_deref(), Some("(fields[\"a\"] ?? 0) == 1"));
+
+    let hidden = "<Visibility><Hidden>=Code.Secret()</Hidden></Visibility>";
+    for (items, more) in [
+        (table(&cell, &filter("TopN"), ""), DATA.to_owned()),
+        (table(&cell, "", &filter("Equal")), DATA.to_owned()),
+        (table(&text_box("B", "x", hidden), "", ""), DATA.to_owned()),
+        (text_box("B", "x", hidden), DATA.to_owned()),
+        (
+            table(&cell, "", "").replace("=Fields!A.Value</Group", "=Code.Of(1)</Group"),
+            DATA.to_owned(),
+        ),
+        (table(&cell, "", ""), DATA.replace("</Query>", &format!("</Query>{}", filter("Like")))),
+    ] {
+        let imported = small(&items, &more);
+        let found = problems(&imported.report);
+        assert!(found.contains("there is no function \"not_converted\""), "{items}\n{found}");
+        assert!(imported.notes[0].must_fix && imported.notes[0].original.is_some());
+    }
+}
+
+#[test]
+fn queries_that_cannot_run_as_they_are() {
+    let with = |command: &str, parameters: &str| {
+        let data = DATA.replace(
+            "<CommandText>SELECT a FROM t</CommandText>",
+            &format!("<QueryParameters>{parameters}</QueryParameters><CommandText>{command}</CommandText>"),
+        );
+        let parameter = r#"<ReportParameters><ReportParameter Name="P"><DataType>String</DataType>
+            <Prompt>P</Prompt></ReportParameter></ReportParameters>"#;
+        let imported = small("", &format!("{data}{parameter}"));
+        let Some(Source::Query { sql, .. }) = &imported.report.datasets[0].source else { panic!() };
+        (sql.clone(), imported.notes)
+    };
+    // The name of a report parameter, but with another value.
+    let (sql, notes) = with(
+        "SELECT @P",
+        "<QueryParameter Name=\"@P\"><Value>=Parameters!P.Value &amp; \"%\"</Value></QueryParameter>",
+    );
+    assert_eq!(sql, "SELECT :not_converted_P");
+    assert!(has(&notes, true, "not simply a parameter"));
+    let (sql, notes) = with("=\"SELECT \" &amp; Parameters!P.Value", "");
+    assert!(sql.lines().all(|l| l.is_empty() || l.starts_with("--")), "{sql}");
+    assert!(has(&notes, true, "put together by an expression"));
+}
+
+#[test]
+fn filter_of_a_dataset() {
+    let filter = "</Query><Filters><Filter><FilterExpression>=Fields!A.Value</FilterExpression>\
+        <Operator>In</Operator><FilterValues><FilterValue DataType=\"Integer\">1</FilterValue>\
+        <FilterValue>=Parameters!Ids.Value</FilterValue></FilterValues></Filter></Filters>";
+    let parameter = r#"<ReportParameters><ReportParameter Name="Ids"><DataType>Integer</DataType>
+        <Prompt>Ids</Prompt><MultiValue>true</MultiValue></ReportParameter></ReportParameters>"#;
+    let imported = small(
+        &table(&text_box("B", "=Fields!A.Value", ""), "", ""),
+        &(DATA.replace("</Query>", filter) + parameter),
+    );
+    assert_eq!(problems(&imported.report), "");
+    let rows = [Some(1), Some(2), Some(3), None].map(|v| vec![v.map_or(Value::Null, Value::Int)]);
+    let column = |name: &str| reporter_engine::value::Column {
+        name: name.into(),
+        data_type: reporter_engine::model::DataType::Integer,
+    };
+    let table = DataTable::new(vec![column("a")], rows.into()).unwrap();
+    let kept = reporter_engine::prepare_dataset(
+        &imported.report,
+        &imported.report.datasets[0],
+        table,
+        BTreeMap::from([("Ids".into(), ParamValue::Many(vec![Value::Int(3)]))]),
+        String::new(),
+        "2026-03-05T09:30:00Z".parse().unwrap(),
+        Arc::default(),
+    )
+    .unwrap();
+    assert_eq!(kept.rows(), [vec![Value::Int(1)], vec![Value::Int(3)]]);
+}
+
+#[test]
+fn looks_and_places() {
+    let styled = r#"<Textbox Name="B"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Code.X()</Value>
+        <Style><FontFamily>Wingdings</FontFamily><FontSize>12pt</FontSize>
+        <FontWeight>=IIf(1 = 1, "Bold", "Normal")</FontWeight><Color>Tomato</Color></Style></TextRun></TextRuns>
+        <Style><TextAlign>Center</TextAlign></Style></Paragraph></Paragraphs><Top>1in</Top><Left>1cm</Left>
+        <Height>10mm</Height><Width>72pt</Width><Visibility><Hidden>=1 = 2</Hidden></Visibility>
+        <Style><Border><Style>Solid</Style><Width>2pt</Width></Border><TopBorder><Style>None</Style></TopBorder>
+        <BackgroundColor>Transparent</BackgroundColor></Style></Textbox>
+        <Line Name="L"><Top>2in</Top><Left>0in</Left><Height>-1in</Height><Width>1in</Width></Line>"#;
+    let imported = small(styled, "");
+    assert_eq!(problems(&imported.report), "");
+    let [item, line] = &imported.report.body.items[..] else { panic!() };
+    let at = |i: &reporter_engine::model::Item| [i.x.0, i.y.0, i.width.0, i.height.0];
+    assert_eq!(at(item), [10_000, 25_400, 25_400, 10_000]);
+    assert_eq!(at(line), [0, 25_400, 25_400, 25_400]);
+    let json = serde_json::to_value(item).unwrap();
+    assert_eq!(json["visible"], "=!(1 == 2)");
+    assert_eq!(json["text"], "⚠ =Code.X()");
+    let style = &json["style"];
+    assert_eq!(style["bold"], "=if 1 == 1 { true } else { false }");
+    assert_eq!((&style["color"], &style["align"]), (&"#ff6347".into(), &"center".into()));
+    assert_eq!(style["border"]["top"], serde_json::Value::Null);
+    assert_eq!(style["border"]["left"]["width"], 706);
+    assert_eq!(style["background"], serde_json::Value::Null);
+    assert!(has(&imported.notes, false, "its own font"));
+    assert!(has(&imported.notes, true, "own code"));
+    // Letter size without margins, unless the file says otherwise.
+    assert_eq!(imported.report.page.width.0, 215_900);
+}
+
+#[test]
+fn hidden_parameters_and_choices_are_pointed_out() {
+    let more = r#"<ReportParameters>
+        <ReportParameter Name="Tenant"><DataType>Integer</DataType><Hidden>true</Hidden><Prompt>T</Prompt>
+          <DefaultValue><Values><Value>5</Value></Values></DefaultValue></ReportParameter>
+        <ReportParameter Name="Day"><DataType>DateTime</DataType><Nullable>true</Nullable><Prompt>Day</Prompt>
+          <DefaultValue><Values><Value>1/31/2026 12:00:00 AM</Value></Values></DefaultValue></ReportParameter>
+        <ReportParameter Name="A"><DataType>Integer</DataType><Prompt>A</Prompt><ValidValues><DataSetReference>
+          <DataSetName>D</DataSetName><ValueField>A</ValueField><LabelField>A</LabelField></DataSetReference>
+          </ValidValues></ReportParameter></ReportParameters>"#;
+    let imported = small("", &format!("{DATA}{more}"));
+    let [tenant, day, a] = &imported.report.parameters[..] else { panic!() };
+    assert!(has(&imported.notes, true, "can change it"));
+    assert_eq!((&tenant.default, tenant.required), (&Some(5.into()), true));
+    assert_eq!((&day.default, day.required), (&Some("2026-01-31".into()), false));
+    assert!(matches!(&a.options, Some(Options::Dataset { value, .. }) if value == "a"));
+}
+
+#[test]
+fn other_files_are_refused() {
+    let error = |text: &str| import(text, "X").unwrap_err();
+    assert!(matches!(error("not xml"), ImportError::Xml(_)));
+    assert!(matches!(error("<html />"), ImportError::NotAReport));
+    let old = r#"<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2005/01/reportdefinition" />"#;
+    assert!(matches!(error(old), ImportError::TooOld));
+    let entities =
+        r#"<!DOCTYPE r [<!ENTITY a "aaaa"><!ENTITY b SYSTEM "file:///etc/passwd">]><r>&a;</r>"#;
+    assert!(matches!(error(entities), ImportError::Xml(_)));
+}
+
+/// Nothing in a file may bring the program down.
+#[test]
+fn strange_files() {
+    let deep = format!(
+        "{}{}",
+        "<Rectangle Name=\"R\"><ReportItems>".repeat(100),
+        "</ReportItems></Rectangle>".repeat(100)
+    );
+    let imported = small(&deep, "");
+    assert!(has(&imported.notes, true, "nested too deeply"));
+    let members = format!(
+        "{}{}",
+        "<TablixMember><TablixMembers>".repeat(100),
+        "</TablixMembers></TablixMember>".repeat(100)
+    );
+    small(&table("", "", "").replace("<TablixMember />", &members), DATA);
+    small(
+        "<Tablix /><Chart /><Image /><Textbox /><Line /><Subreport />",
+        "<DataSets><DataSet /></DataSets>",
+    );
+    small(
+        "<Tablix><DataSetName>None</DataSetName></Tablix>",
+        "<ReportParameters><ReportParameter /></ReportParameters>",
+    );
+    // Deep enough to use up the memory of a thread if anything follows it all the way.
+    let nested =
+        |open: &str, close: &str| format!("{}{}", open.repeat(100_000), close.repeat(100_000));
+    let members = nested("<TablixMember><TablixMembers>", "</TablixMembers></TablixMember>");
+    for items in [
+        table("", "", "").replace("<TablixMember />", &members),
+        nested("<Rectangle><ReportItems>", "</ReportItems></Rectangle>"),
+        nested("<a>", "</a>"),
+    ] {
+        let rdl = format!(
+            "<Report xmlns=\"http://schemas.microsoft.com/sqlserver/reporting/2008/01/reportdefinition\">\
+             <Body><ReportItems>{items}</ReportItems></Body>{DATA}</Report>"
+        );
+        assert!(matches!(import(&rdl.replace("rd:", ""), "Deep"), Err(ImportError::TooDeep)));
+    }
+    let whole = fixture("rdl/sales.rdl");
+    for value in ["", "=", "=(", "é", "=\"", "-1in", "99999999999in", "=Fields!qty", "0"] {
+        let broken = whole
+            .replace("=Fields!region.Value", value)
+            .replace("0.25in", value)
+            .replace("<Width>2in</Width>", &format!("<Width>{value}</Width>"));
+        let imported = import(&broken, "Broken").unwrap();
+        reporter_engine::check(&imported.report, &Fonts::bundled());
+    }
+}
