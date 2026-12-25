@@ -15,7 +15,8 @@ base64 = "0.22"
 chrono.workspace = true
 chrono-tz.workspace = true
 krilla = { version = "0.8.2", features = ["raster-images"] }
-parley = "0.14"
+# Without "system", which would need fontconfig on the server for fonts that are never used.
+parley = { version = "0.14", default-features = false, features = ["std"] }
 qrcode = { version = "0.15", default-features = false }
 rhai = { version = "1.27", features = ["sync", "decimal", "no_float", "no_module", "no_time", "serde", "internals"] }
 rust_decimal.workspace = true
