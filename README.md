@@ -65,6 +65,8 @@ that are linked to it by a foreign key. For other tables, choose which columns b
 - ***Is not* and *is none of* also find rows where the column is empty.**
 - ***Contains* and *starts with* ignore capital letters** in PostgreSQL and, for the letters A to Z, in SQLite. In the
   other databases that depends on the column's collation, and so does *is*.
+- **In SQLite, a column without a type is compared as text**, such as a count or sum in a view. *Is more than* then goes
+  by letters, so 9 comes after 10. Filter such numbers with SQL.
 - **Leave out repeated rows** makes a list for a parameter to choose from.
 
 Add up amounts and group rows in the report itself. Anything else needs SQL.

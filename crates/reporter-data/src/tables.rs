@@ -199,6 +199,9 @@ impl Builder<'_> {
         let column = match (filter.data_type, self.dialect) {
             // Also for a uuid or an enum, which cannot be compared with a text.
             (DataType::Text, Dialect::Postgres) => format!("{column}::text"),
+            // A column without a type, such as a count in a view, can hold numbers. SQLite
+            // never finds those equal to a text.
+            (DataType::Text, Dialect::Sqlite) => format!("CAST({column} AS TEXT)"),
             // Whatever its notation. Days are compared as written, to allow using an index.
             (DataType::DateTime, Dialect::Sqlite)
                 if values.iter().any(|v| matches!(v, Value::DateTime(_))) =>

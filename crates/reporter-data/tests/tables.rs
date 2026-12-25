@@ -393,7 +393,30 @@ async fn on_sqlite() {
     }
     let link = &database.table("notes").await.links[0];
     assert_eq!((link.to.name.as_str(), link.on[0].to.as_str()), ("orders", "id"));
-    db.execute_batch("DROP TABLE notes").unwrap();
+    // Columns without a type can hold numbers, which are compared as text.
+    db.execute_batch(
+        "CREATE TABLE loose (id INTEGER, code); INSERT INTO loose VALUES (1, 5), (2, '5'), (3, 'x'), (4, 5), (5, NULL);
+         CREATE VIEW counted AS SELECT code AS id, count(*) AS n FROM loose GROUP BY code;",
+    )
+    .unwrap();
+    assert_eq!(database.table("counted").await.columns[1].data_type, Some(DataType::Text));
+    for (table, column, test, value, expected) in [
+        ("loose", "code", "is", json!("5"), "124"),
+        ("loose", "code", "is", json!(5), "124"),
+        ("loose", "code", "is_not", json!("5"), "35"),
+        ("loose", "code", "one_of", json!(["5", "x"]), "1234"),
+        ("loose", "code", "starts_with", json!("5"), "124"),
+        ("counted", "n", "is", json!("2"), "5"),
+        ("counted", "n", "is_not", json!("1"), "5"),
+    ] {
+        let query = json!({"connection": "", "tables": [{"id": "l", "name": table}],
+            "columns": [{"table": "l", "column": "id", "name": "id"}],
+            "filters": [{"table": "l", "column": column, "type": "text", "test": test, "value": {"fixed": value}}],
+            "sort": [{"table": "l", "column": "id"}]});
+        let found = database.rows(query, &params()).await.unwrap().concat();
+        assert_eq!(found, expected, "{table}.{column} {test} {value}");
+    }
+    db.execute_batch("DROP TABLE notes; DROP VIEW counted; DROP TABLE loose").unwrap();
     browse(&database).await;
 
     // Queries still may not ask about the tables themselves.
