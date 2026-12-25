@@ -22,8 +22,11 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+# The other database drivers name ring as their crypto library, so having two is safe.
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls-webpki-roots", "chrono", "rust_decimal"] }
 ts-rs = { version = "12", features = ["chrono-impl", "serde-json-impl", "uuid-impl"], optional = true }
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 zip = { version = "9", default-features = false }
 
 [lints]

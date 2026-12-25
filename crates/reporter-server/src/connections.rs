@@ -9,7 +9,7 @@ use crate::{crypto, load};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use reporter_data::{Dialect, Server, mysql, postgres, sqlite};
+use reporter_data::{Dialect, Server, mysql, postgres, sqlite, sqlserver};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ pub enum Settings {
     Postgres(Server),
     /// Also MariaDB.
     Mysql(Server),
+    Sqlserver(Server),
     /// A file on the server, inside one of the folders in `REPORTER_SQLITE_DIRS`.
     Sqlite {
         path: PathBuf,
@@ -38,6 +39,7 @@ impl Settings {
         match self {
             Settings::Postgres(_) => Dialect::Postgres,
             Settings::Mysql(_) => Dialect::Mysql,
+            Settings::Sqlserver(_) => Dialect::Sqlserver,
             Settings::Sqlite { .. } | Settings::SqliteFile { .. } => Dialect::Sqlite,
         }
     }
@@ -47,6 +49,7 @@ impl Settings {
 pub enum Target {
     Postgres { settings: Server, password: String },
     Mysql { settings: Server, password: String },
+    Sqlserver { settings: Server, password: String },
     Sqlite(PathBuf),
 }
 
@@ -70,6 +73,7 @@ fn open(app: &App, settings: Settings, password: String) -> ApiResult<Target> {
     Ok(match settings {
         Settings::Postgres(settings) => Target::Postgres { settings, password },
         Settings::Mysql(settings) => Target::Mysql { settings, password },
+        Settings::Sqlserver(settings) => Target::Sqlserver { settings, password },
         Settings::SqliteFile { file } => Target::Sqlite(load::file_path(app, file)),
         Settings::Sqlite { path } => {
             // Checked on every use, and after following links.
@@ -92,6 +96,7 @@ async fn try_out(target: Target) -> ApiResult<()> {
     match target {
         Target::Postgres { settings, password } => postgres::test(&settings, &password).await?,
         Target::Mysql { settings, password } => mysql::test(&settings, &password).await?,
+        Target::Sqlserver { settings, password } => sqlserver::test(&settings, &password).await?,
         Target::Sqlite(path) => tokio::task::spawn_blocking(move || sqlite::test(&path))
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))??,

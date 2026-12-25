@@ -36,6 +36,10 @@ pub(crate) fn exact(digits: &str) -> Result<Decimal, String> {
 pub(crate) fn describe(error: &sqlx::Error) -> String {
     match error {
         sqlx::Error::Database(e) => e.message().to_owned(),
+        // How a refused certificate is reported.
+        sqlx::Error::Io(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            "the server's certificate could not be verified".into()
+        }
         sqlx::Error::Io(e) => e.kind().to_string(),
         sqlx::Error::Tls(_) => "a secure connection could not be set up".into(),
         // MySQL 8 without encryption. The alternative is to trust any key the server sends,

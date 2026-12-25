@@ -3,7 +3,7 @@
 
 use chrono::NaiveDate;
 use reporter_data::{
-    DataError, Limits, Param, Params, Server, Tls, files, mysql, postgres, sqlite,
+    DataError, Limits, Param, Params, Server, Tls, files, mysql, postgres, sqlite, sqlserver,
 };
 use reporter_engine::model::DataType;
 use reporter_engine::value::{DataTable, Value};
@@ -546,11 +546,245 @@ mod my {
             mysql::test(&required, &password()).await.unwrap();
             // The test servers sign their own certificates.
             let verified = Server { tls: Tls::Verify, ..s.clone() };
-            assert!(mysql::test(&verified, &password()).await.is_err());
+            let error = mysql::test(&verified, &password()).await.unwrap_err().to_string();
+            assert!(error.contains("certificate could not be verified"), "{error}");
             let wrong = mysql::test(&s, "wrong-password").await.unwrap_err().to_string();
             assert!(wrong.contains("Access denied") && !wrong.contains("wrong-password"));
             let closed = Server { port: 1, ..s.clone() };
             assert!(matches!(mysql::test(&closed, "x").await, Err(DataError::Connection(_))));
         }
+    }
+}
+
+/// `cargo test -- --include-ignored` runs these on the SQL Server at REPORTER_TEST_MSSQL_PORT.
+/// They sign in as `sa` with REPORTER_TEST_MSSQL_PASSWORD, and need a database `reporter`.
+mod ms {
+    use super::*;
+
+    fn server() -> Server {
+        let port = std::env::var("REPORTER_TEST_MSSQL_PORT").expect("REPORTER_TEST_MSSQL_PORT");
+        Server {
+            host: "127.0.0.1".into(),
+            port: port.parse().unwrap(),
+            database: "reporter".into(),
+            user: "sa".into(),
+            tls: Tls::Prefer,
+        }
+    }
+
+    fn password() -> String {
+        std::env::var("REPORTER_TEST_MSSQL_PASSWORD").expect("REPORTER_TEST_MSSQL_PASSWORD")
+    }
+
+    async fn run_with(sql: &str, limits: Limits) -> Result<DataTable, DataError> {
+        let zone = chrono_tz::Asia::Kolkata;
+        sqlserver::query(&server(), &password(), sql, &params(), limits, zone).await
+    }
+
+    async fn run(sql: &str) -> Result<DataTable, DataError> {
+        run_with(sql, Limits::default()).await
+    }
+
+    /// Queries are undone at the end, so the tests prepare their tables directly.
+    async fn prepare(sql: &str) {
+        use tokio_util::compat::TokioAsyncWriteCompatExt;
+        let mut config = tiberius::Config::new();
+        config.port(server().port);
+        config.database("reporter");
+        config.authentication(tiberius::AuthMethod::sql_server("sa", password()));
+        config.trust_cert();
+        let tcp = tokio::net::TcpStream::connect(config.get_addr()).await.unwrap();
+        let mut db = tiberius::Client::connect(config, tcp.compat_write()).await.unwrap();
+        db.simple_query(sql).await.unwrap().into_results().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn types() {
+        let sql = "SELECT CAST(1 AS bit) AS b, CAST(200 AS tinyint) AS i1, \
+             CAST(-2 AS smallint) AS i2, 3 AS i4, CAST(4 AS bigint) AS i8, CAST(0.1 AS real) AS f4, \
+             CAST(0.1 AS float) AS f8, CAST(1234.50 AS decimal(10,2)) AS n, \
+             CAST(-1234.5678 AS money) AS m, CAST(12.34 AS smallmoney) AS sm, \
+             CAST('x' AS varchar(5)) AS v, N'Größe தமிழ்' AS nv, CAST('long' AS nvarchar(max)) AS mx, \
+             CAST('2026-01-02' AS date) AS d, CAST('2026-01-02T03:00:00' AS datetime) AS dt, \
+             CAST('2026-01-02T03:00:00' AS smalldatetime) AS sd, \
+             CAST('2026-01-02T03:00:00' AS datetime2) AS d2, \
+             CAST('2026-01-02T03:30:00+00:00' AS datetimeoffset) AS o, CAST('04:05' AS time) AS t, \
+             CAST('6f1b2c3d-0000-4000-8000-00000000000a' AS uniqueidentifier) AS u, \
+             CAST('<a>1</a>' AS xml) AS x, CAST(NULL AS int) AS nothing, CAST(NULL AS date) AS noday";
+        let table = run(sql).await.unwrap();
+        let expected = [
+            Value::Bool(true),
+            Value::Int(200),
+            Value::Int(-2),
+            Value::Int(3),
+            Value::Int(4),
+            dec("0.1"),
+            dec("0.1"),
+            dec("1234.50"),
+            dec("-1234.5678"),
+            dec("12.34"),
+            text("x"),
+            text("Größe தமிழ்"),
+            text("long"),
+            day(2),
+            at(2, 3),
+            at(2, 3),
+            at(2, 3),
+            at(2, 9), // 03:30 UTC is 09:00 in India.
+            text("04:05:00"),
+            text("6F1B2C3D-0000-4000-8000-00000000000A"),
+            text("<a>1</a>"),
+            Value::Null,
+            Value::Null,
+        ];
+        assert_eq!(table.rows()[0], expected);
+        // Column types are known even without rows, and the same.
+        let empty = run(&format!("SELECT * FROM ({sql}) q WHERE 1 = 0")).await.unwrap();
+        assert_eq!(empty.columns(), table.columns());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn nothing_is_lost_silently() {
+        for number in ["0", "-0.05", "12345678901234567890.12345678", "1.10", "100000000"] {
+            let table = run(&format!("SELECT {number} AS n")).await.unwrap();
+            assert_eq!(table.rows()[0][0].to_plain_text(), number);
+        }
+        for amount in ["899999999999.9999", "-123456789012.3457", "0.0001"] {
+            let table = run(&format!("SELECT CAST({amount} AS money) AS n")).await.unwrap();
+            assert_eq!(table.rows()[0][0], dec(amount));
+        }
+        for value in [
+            "1234567890.12345678901234567890123",
+            "CAST(922337203685477.5807 AS money)",
+            "CAST(1e40 AS float)",
+        ] {
+            let error = run(&format!("SELECT {value} AS n")).await.unwrap_err();
+            assert!(error.to_string().starts_with("row 1, column \"n\""), "{value}: {error}");
+        }
+        for value in [
+            "0x01",
+            "geography::Point(1, 2, 4326)",
+            "CAST(1 AS sql_variant)",
+            "hierarchyid::GetRoot()",
+        ] {
+            let error = run(&format!("SELECT {value} AS odd")).await.unwrap_err();
+            assert!(error.to_string().contains("\"odd\" has a type"), "{value}: {error}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn parameters() {
+        let list = "(VALUES (1,'a'),(2,'b'),(3,'it''s')) AS t(id, name)";
+        for (condition, expected) in [
+            ("id = :id", vec![2]),
+            ("id = :none", vec![]),
+            (":none IS NULL AND id = :id", vec![2]),
+            ("id IN (:ids)", vec![1, 3]),
+            ("id IN (:empty)", vec![]),
+            ("id NOT IN (:empty)", vec![1, 2, 3]),
+            ("name IN (:names)", vec![1, 3]),
+            ("name = :evil", vec![]),
+            ("CAST('2026-01-02' AS date) = :day AND id * :rate = 0.2", vec![2]),
+            ("name <> ':id' AND id = :id -- :id", vec![2]),
+        ] {
+            let sql = format!("SELECT id FROM {list} WHERE {condition}\nORDER BY id");
+            let found = rows(run(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}")));
+            let expected: Vec<_> = expected.iter().map(|n| vec![Value::Int(*n)]).collect();
+            assert_eq!(found, expected, "{condition}");
+        }
+        let table = run("SELECT :id AS i, :evil AS t, :rate AS r, :day AS d").await.unwrap();
+        let expected = [Value::Int(2), text("x' OR '1'='1"), dec("0.1"), day(2)];
+        assert_eq!(table.rows()[0], expected);
+        let sql = format!("SELECT id % :id AS k, count(*) AS n FROM {list} GROUP BY id % :id");
+        assert_eq!(run(&sql).await.unwrap().rows().len(), 2);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn changes_are_undone() {
+        prepare(
+            "DROP TABLE IF EXISTS kept; CREATE TABLE kept (id int); INSERT INTO kept VALUES (7)",
+        )
+        .await;
+        for sql in [
+            "DELETE FROM kept",
+            "DELETE FROM kept; SELECT 1 AS n",
+            "DROP TABLE kept; SELECT 1 AS n",
+            "SELECT 1 AS n; SELECT 2 AS n",
+            "SELECT 1 AS n; SELECT 1 / 0 AS n",
+        ] {
+            let result = run(sql).await;
+            assert_eq!(
+                result.is_ok(),
+                !sql.contains("SELECT 1 AS n; ") && sql.contains(';'),
+                "{sql}"
+            );
+        }
+        let kept = run("SELECT * FROM kept").await.unwrap();
+        assert_eq!(kept.rows(), [vec![Value::Int(7)]]);
+    }
+
+    /// The login that the README recommends cannot get around the transaction either.
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn a_reader_only_reads() {
+        let secret = format!("Aa1-{}", password());
+        prepare(&format!(
+            "DROP TABLE IF EXISTS facts; CREATE TABLE facts (id int); INSERT INTO facts VALUES (7); \
+             DROP USER IF EXISTS report_reader; \
+             IF SUSER_ID('report_reader') IS NOT NULL DROP LOGIN report_reader; \
+             CREATE LOGIN report_reader WITH PASSWORD = '{secret}'; \
+             CREATE USER report_reader FOR LOGIN report_reader; \
+             GRANT SELECT ON SCHEMA::dbo TO report_reader"
+        ))
+        .await;
+        let reader = Server { user: "report_reader".into(), ..server() };
+        let query = async |sql: &str| {
+            let limits = Limits::default();
+            sqlserver::query(&reader, &secret, sql, &params(), limits, chrono_tz::UTC).await
+        };
+        assert!(query("DELETE FROM facts; COMMIT; SELECT 1 AS n").await.is_err());
+        assert_eq!(query("SELECT * FROM facts").await.unwrap().rows(), [vec![Value::Int(7)]]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn limits() {
+        let limits = Limits { rows: 2, timeout: Duration::from_secs(1), ..Limits::default() };
+        let error = run_with("SELECT * FROM (VALUES (1),(2),(3)) t(n)", limits).await.unwrap_err();
+        assert!(matches!(error, DataError::TooManyRows(2)), "{error}");
+        let start = Instant::now();
+        let error = run_with("WAITFOR DELAY '00:00:25'; SELECT 1 AS n", limits).await.unwrap_err();
+        assert!(matches!(error, DataError::TimedOut(_)), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // Someone cancels a run, which drops its query.
+        let slow = run("WAITFOR DELAY '00:00:25'; SELECT 1 AS n");
+        assert!(tokio::time::timeout(Duration::from_secs(1), slow).await.is_err());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // The server has stopped working on both.
+        let left = "SELECT count(*) AS n FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR' \
+                    AND session_id > 50";
+        assert_eq!(run(left).await.unwrap().rows(), [vec![Value::Int(0)]]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn connecting() {
+        let with = |tls| Server { tls, ..server() };
+        for tls in [Tls::Prefer, Tls::Require, Tls::Disable] {
+            sqlserver::test(&with(tls), &password())
+                .await
+                .unwrap_or_else(|e| panic!("{tls:?}: {e}"));
+        }
+        // The test server signs its own certificate.
+        let error = sqlserver::test(&with(Tls::Verify), &password()).await.unwrap_err().to_string();
+        assert!(error.ends_with("a secure connection could not be set up"), "{error}");
+        let wrong = sqlserver::test(&server(), "wrong-password").await.unwrap_err().to_string();
+        assert!(wrong.contains("Login failed") && !wrong.contains("wrong-password"), "{wrong}");
+        let closed = Server { port: 1, ..server() };
+        assert!(matches!(sqlserver::test(&closed, "x").await, Err(DataError::Connection(_))));
     }
 }

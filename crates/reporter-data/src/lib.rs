@@ -6,6 +6,7 @@ pub mod postgres;
 mod read;
 mod sql;
 pub mod sqlite;
+pub mod sqlserver;
 
 pub use sql::query_parameters;
 
