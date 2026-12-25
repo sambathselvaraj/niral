@@ -93,6 +93,10 @@ Okta or Keycloak.
   *People*.
 - **People who already have a password** sign in with it once, choose their name in the menu, and then *Connect*.
   Niral never matches accounts by name or email address, because those can be changed at some providers.
+- **If someone uses single sign-on before connecting,** they get a second, empty account. An admin opens that account
+  under *People*, chooses *Remove single sign-on*, sets any password and turns it off. After that, *Connect* works.
+- **Keep the registration at the provider.** Microsoft Entra gives everyone a new identity when Niral is registered
+  again, and all of them would have to connect again.
 - **Passwords keep working** for those who have one. Keep an admin with a password for when the provider is down.
 - **When someone leaves**, also turn them off under *People*. Blocking them at the provider ends their access within
   12 hours, but not if they have a password, and their schedules go on sending reports.

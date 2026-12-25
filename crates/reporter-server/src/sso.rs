@@ -33,10 +33,11 @@ use tokio::sync::Mutex;
 const COOKIE_NAME: &str = "reporter_sso";
 /// How long someone may take to sign in at the provider.
 const FLOW_SECONDS: i32 = 600;
-const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ANSWER: usize = 1_000_000;
 /// How long the provider's addresses and keys are kept.
 const KEEP_METADATA: Duration = Duration::from_secs(3600);
+/// After a failure, everyone who asks within this time is told so at once.
+const KEEP_FAILURE: Duration = Duration::from_secs(5);
 const GOOGLE: &str = "https://accounts.google.com";
 
 #[derive(Clone)]
@@ -50,6 +51,8 @@ pub struct Settings {
     pub google_domains: Vec<String>,
     /// Trusted besides the usual authorities, for a provider with its own.
     pub ca_file: Option<PathBuf>,
+    /// The longest wait for one answer of the provider.
+    pub timeout: Duration,
 }
 
 impl Settings {
@@ -75,6 +78,7 @@ impl Settings {
                 .filter(|d| !d.is_empty())
                 .collect(),
             ca_file: get("REPORTER_OIDC_CA_FILE").map(Into::into),
+            timeout: Duration::from_secs(10),
         }))
     }
 }
@@ -163,7 +167,8 @@ pub struct Provider {
     issuer: IssuerUrl,
     redirect: RedirectUrl,
     http: Http,
-    metadata: Mutex<Option<(Instant, CoreProviderMetadata)>>,
+    /// What the provider last said about itself, or nothing when that failed.
+    metadata: Mutex<Option<(Instant, Option<CoreProviderMetadata>)>>,
 }
 
 impl Provider {
@@ -183,26 +188,27 @@ impl Provider {
         }
         let redirect = RedirectUrl::new(format!("{public_url}/api/sso/callback"))
             .map_err(|_| "REPORTER_PUBLIC_URL is not a web address")?;
-        let http = Http::new(settings.ca_file.as_ref(), secure)?;
+        let http = Http::new(&settings, secure)?;
         Ok(Provider { settings, issuer, redirect, http, metadata: Mutex::default() })
     }
 
     async fn metadata(&self, fresh: bool) -> Result<CoreProviderMetadata, SsoResult> {
         // Held while asking, so that many people at once ask the provider only once.
         let mut kept = self.metadata.lock().await;
-        if let Some((at, metadata)) = kept.as_ref()
-            && !fresh
-            && at.elapsed() < KEEP_METADATA
-        {
-            return Ok(metadata.clone());
-        }
-        match CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http).await {
-            Ok(metadata) => Ok(kept.insert((Instant::now(), metadata)).1.clone()),
-            Err(e) => {
-                tracing::error!("the sign-in provider cannot be used: {:?}", reasons(&e));
-                Err(SsoResult::Unavailable)
+        match kept.as_ref() {
+            Some((at, Some(metadata))) if !fresh && at.elapsed() < KEEP_METADATA => {
+                return Ok(metadata.clone());
             }
+            Some((at, None)) if at.elapsed() < KEEP_FAILURE => return Err(SsoResult::Unavailable),
+            _ => {}
         }
+        let answer = CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http).await;
+        let metadata = answer
+            .inspect_err(|e| {
+                tracing::error!("the sign-in provider cannot be used: {:?}", reasons(e));
+            })
+            .ok();
+        kept.insert((Instant::now(), metadata)).1.clone().ok_or(SsoResult::Unavailable)
     }
 
     async fn client(&self, fresh: bool) -> Result<OidcClient, SsoResult> {
@@ -307,10 +313,10 @@ struct Http(reqwest::Client);
 struct HttpError(String);
 
 impl Http {
-    fn new(ca_file: Option<&PathBuf>, https_only: bool) -> Result<Self, String> {
+    fn new(settings: &Settings, https_only: bool) -> Result<Self, String> {
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if let Some(path) = ca_file {
+        if let Some(path) = &settings.ca_file {
             let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
             let mut found = false;
             for certificate in CertificateDer::pem_file_iter(path).map_err(|e| fail(&e))? {
@@ -333,7 +339,7 @@ impl Http {
             .https_only(https_only)
             // A redirect could take the client secret somewhere else.
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(TIMEOUT)
+            .timeout(settings.timeout)
             .build()
             .map_err(|e| reasons(&e))?;
         Ok(Http(client))
@@ -622,6 +628,7 @@ mod tests {
             name: "Test".into(),
             google_domains: vec![],
             ca_file: None,
+            timeout: Duration::from_secs(1),
         }
     }
 

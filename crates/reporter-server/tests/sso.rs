@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const SECRET: &str = "s3cret/with+signs";
 
@@ -82,6 +83,7 @@ impl Idp {
             name: "Contoso".into(),
             google_domains: vec![],
             ca_file: None,
+            timeout: Duration::from_secs(1),
         }
     }
 
@@ -432,6 +434,67 @@ async fn connecting_an_account() {
     assert_eq!(self::visit(&idp, &mut other, "b-1", |_| {}).await, "/reports/1");
     assert_eq!(other.get("/me").await.ok()["id"], admin.id);
     assert_eq!(other.sign_in("boss", PASSWORD).await, StatusCode::NO_CONTENT);
+}
+
+/// Providers often send an email address as the name. Then the first visit makes a second
+/// account, and an admin can put that right.
+#[tokio::test]
+async fn a_second_account_by_mistake() {
+    let idp = Idp::start().await;
+    let server = idp.server("sso_second").await;
+    let admin = server.user("boss", Role::Admin, true).await;
+    let mut maya = server.user("maya", Role::Designer, true).await;
+    folder(&admin, "Sales", &[(&maya, "edit")]).await;
+
+    let who = "maya@example.com";
+    let mut mistake = server.stranger();
+    assert_eq!(visit(&idp, &mut mistake, who, |_| {}).await, "/reports/1");
+    let second = text(&mistake.get("/me").await.ok()["id"]);
+    assert_ne!(second, maya.id);
+
+    let connect = async |maya: &mut Client| {
+        let reply = maya.post("/sso/link", json!({"password": PASSWORD})).await;
+        let visit = Visit::new(&idp, &text(&reply.json()), &reply);
+        let path = visit.agree(&idp, sign(key(), &head(), &visit.claims(&idp, who)));
+        visit.back(maya, &path).await
+    };
+    assert_eq!(connect(&mut maya).await, "/?sso=in_use");
+    let fix = json!({"display_name": "Maya (not used)", "role": "viewer", "can_write_code": false,
+                     "disabled": true, "unlink": true, "password": "never used again"});
+    admin.put(&format!("/users/{second}"), fix).await.ok();
+    assert_eq!(connect(&mut maya).await, "/?sso=linked");
+
+    let mut again = server.stranger();
+    assert_eq!(visit(&idp, &mut again, who, |_| {}).await, "/reports/1");
+    let me = again.get("/me").await.ok();
+    assert_eq!((&me["id"], &me["role"]), (&json!(maya.id), &json!("designer")));
+    assert_eq!(again.get("/folders").await.ok()[0]["name"], "Sales");
+}
+
+#[tokio::test]
+async fn a_silent_provider_holds_nobody_up() {
+    let idp = Idp::start().await;
+    // Takes connections and never says a word.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", silent.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = silent.accept().await {
+            open.push(stream);
+        }
+    });
+    let settings = Settings { issuer, ..idp.settings() };
+    let server = Server::with("sso_silent", |c| c.sso = Some(settings)).await;
+    let start = Instant::now();
+    let all = (0..8).map(|_| {
+        let client = server.stranger();
+        tokio::spawn(async move { location(&client.get("/sso/start").await).to_owned() })
+    });
+    for one in all.collect::<Vec<_>>() {
+        assert_eq!(one.await.unwrap(), "/?sso=unavailable");
+    }
+    // One wait of a second for all of them, and not one each.
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
 }
 
 #[tokio::test]

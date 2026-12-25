@@ -12,7 +12,8 @@ const RESULTS: Record<SsoResult, string> = {
   wrong_domain: "This account does not belong to your organization.",
   name_taken:
     "Your username is already in use here. If the account is yours, sign in with your password, then choose your name in the menu to connect it.",
-  in_use: "This sign-in already belongs to another account here.",
+  in_use:
+    "This sign-in already opens another account here, perhaps an empty one from the first time you used it. Ask an administrator to remove single sign-on from that account, then connect again.",
   turned_off: "Your account here is turned off. Ask an administrator.",
 };
 
