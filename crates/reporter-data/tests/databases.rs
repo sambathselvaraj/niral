@@ -830,4 +830,106 @@ mod ms {
         let closed = Server { port: 1, ..server() };
         assert!(matches!(sqlserver::test(&closed, "x").await, Err(DataError::Connection(_))));
     }
+
+    /// Runs the query of a report from SSRS, after its conversion.
+    async fn from_ssrs(
+        kind: &str,
+        command: &str,
+        names: &[(&str, &str)],
+    ) -> Result<DataTable, DataError> {
+        let parameter = |(from, to): &(&str, &str)| {
+            format!(
+                "<QueryParameter Name=\"{from}\"><Value>=Parameters!{to}.Value</Value></QueryParameter>"
+            )
+        };
+        let declared = |(_, name): &(&str, &str)| {
+            let many = if *name == "ids" { "<MultiValue>true</MultiValue>" } else { "" };
+            format!("<ReportParameter Name=\"{name}\"><Prompt>x</Prompt>{many}</ReportParameter>")
+        };
+        let rdl = format!(
+            "<Report xmlns=\"http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition\">\
+             <DataSets><DataSet Name=\"D\"><Query><DataSourceName>S</DataSourceName><CommandType>{kind}\
+             </CommandType><QueryParameters>{}</QueryParameters><CommandText><![CDATA[{command}]]>\
+             </CommandText></Query></DataSet></DataSets><ReportParameters>{}</ReportParameters></Report>",
+            names.iter().map(parameter).collect::<String>(),
+            names.iter().map(declared).collect::<String>(),
+        );
+        let report = reporter_rdl::import(rdl.as_bytes(), "R").unwrap().report;
+        let Some(reporter_engine::model::Source::Query { sql, .. }) = &report.datasets[0].source
+        else {
+            panic!("no query")
+        };
+        run(sql).await
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn queries_from_ssrs() {
+        prepare(
+            "DROP PROCEDURE IF EXISTS dbo.ssrs_sales; DROP PROCEDURE IF EXISTS dbo.[ssrs two];
+             DROP TABLE IF EXISTS dbo.ssrs_orders;
+             CREATE TABLE dbo.ssrs_orders (id int, sold datetime, customer nvarchar(20));
+             INSERT INTO dbo.ssrs_orders VALUES (1, '2026-01-01T10:00:00', N'a'),
+             (2, '2026-01-02T00:00:00', N'it''s'), (3, '2026-01-02T18:00:00', NULL)",
+        )
+        .await;
+        // With messages, a temporary table and row counts before the result.
+        prepare(
+            "CREATE PROCEDURE dbo.ssrs_sales @From datetime, @Id int = NULL, @Rate decimal(9, 4) = 1 AS
+             BEGIN
+               PRINT 'starting';
+               SELECT id, sold INTO #t FROM dbo.ssrs_orders WHERE sold >= @From;
+               UPDATE #t SET id = id + 0;
+               IF @Id IS NOT NULL DELETE FROM #t WHERE id <> @Id;
+               SELECT id, id * @Rate AS part FROM #t ORDER BY id;
+             END",
+        )
+        .await;
+        prepare("CREATE PROCEDURE dbo.[ssrs two] AS SELECT 1 AS a; SELECT 2 AS b").await;
+
+        let ids = |table: DataTable| -> Vec<Value> {
+            table.rows().iter().map(|r| r[0].clone()).collect()
+        };
+        let both = [Value::Int(2), Value::Int(3)];
+        let from = ("@From", "day");
+
+        let table = from_ssrs("StoredProcedure", "dbo.ssrs_sales", &[from, ("@Rate", "rate")])
+            .await
+            .unwrap();
+        assert_eq!(table.rows()[0], [Value::Int(2), dec("0.2000")]);
+        assert_eq!(ids(table), both);
+        let one = [from, ("@Id", "id")];
+        assert_eq!(ids(from_ssrs("StoredProcedure", "ssrs_sales", &one).await.unwrap()), both[..1]);
+        let null = [from, ("@Id", "none")];
+        assert_eq!(ids(from_ssrs("StoredProcedure", "ssrs_sales", &null).await.unwrap()), both);
+        let missing =
+            from_ssrs("StoredProcedure", "ssrs_sales", &[]).await.unwrap_err().to_string();
+        assert!(missing.contains("@From"), "{missing}");
+        let two = from_ssrs("StoredProcedure", "[dbo].[ssrs two]", &[]).await.unwrap_err();
+        assert!(two.to_string().contains("more than one result"), "{two}");
+
+        for command in [
+            "DECLARE @Start datetime = @From, @n int;\nSET @n = 0; -- @From is a day\n\
+             SELECT id FROM dbo.ssrs_orders WHERE sold >= @Start AND id > @n ORDER BY id",
+            "SET NOCOUNT ON;\nIF OBJECT_ID('tempdb..#s') IS NOT NULL DROP TABLE #s;\n\
+             CREATE TABLE #s (id int);\nINSERT INTO #s SELECT id FROM dbo.ssrs_orders WHERE sold >= @From;\n\
+             SELECT id FROM #s ORDER BY id;\nDROP TABLE #s;",
+            "DECLARE @t TABLE (id int);\nINSERT @t SELECT id FROM dbo.ssrs_orders WHERE sold >= @from;\n\
+             SELECT id FROM @t ORDER BY id",
+            ";WITH late AS (SELECT id FROM dbo.ssrs_orders WHERE sold >= @From)\n\
+             SELECT id FROM late ORDER BY id",
+            "DECLARE @sql nvarchar(max) = N'SELECT id FROM dbo.ssrs_orders WHERE sold >= @p ORDER BY id';\n\
+             EXEC sp_executesql @sql, N'@p datetime', @p = @From",
+            "SELECT id FROM dbo.ssrs_orders WHERE sold >= @From AND CONVERT(varchar(5), sold, 108) <> '12:30' ORDER BY id",
+        ] {
+            let table = from_ssrs("Text", command, &[from]).await;
+            assert_eq!(ids(table.unwrap_or_else(|e| panic!("{command}\n{e}"))), both, "{command}");
+        }
+        let list = "SELECT id FROM dbo.ssrs_orders WHERE id IN (@ids) ORDER BY id";
+        let table = from_ssrs("Text", list, &[("@ids", "ids")]).await.unwrap();
+        assert_eq!(ids(table), [Value::Int(1), Value::Int(3)]);
+        let table = from_ssrs("TableDirect", "dbo.ssrs_orders", &[]).await.unwrap();
+        assert_eq!(table.rows().len(), 3);
+        prepare("DROP PROCEDURE dbo.ssrs_sales; DROP PROCEDURE dbo.[ssrs two]; DROP TABLE dbo.ssrs_orders").await;
+    }
 }

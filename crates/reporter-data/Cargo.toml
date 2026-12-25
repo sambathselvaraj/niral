@@ -31,3 +31,6 @@ zip = { version = "9", default-features = false }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+reporter-rdl.workspace = true

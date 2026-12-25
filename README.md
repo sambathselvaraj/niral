@@ -223,7 +223,10 @@ These have no counterpart in Niral. You get a marked box, or a note:
 - several looks within one text, starting page numbers again, and what only works on a screen, such as links
   and showing details with a click
 
-Stored procedures become `EXEC name @a = :a`. This has not been tried on a real SQL Server yet. A query for PostgreSQL that takes several values needs
+Stored procedures become `EXEC name @a = :a`. Queries with variables and temporary tables run as they are. SSRS
+uses the first result of a procedure that returns several, and Niral stops with a message.
+
+A query for PostgreSQL that takes several values needs
 `= ANY(:ids)` in place of `IN (:ids)`.
 
 SQL Server usually ignores capital letters when it groups and filters, and SSRS follows it. Niral does not:

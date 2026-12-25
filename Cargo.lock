@@ -2241,6 +2241,7 @@ dependencies = [
  "csv",
  "futures-util",
  "reporter-engine",
+ "reporter-rdl",
  "rusqlite",
  "rust_decimal",
  "serde",
