@@ -32,13 +32,18 @@ pub(crate) fn exact(digits: &str) -> Result<Decimal, String> {
         .map_err(|_| "the number has more than 28 digits; round it in the query".to_owned())
 }
 
+pub(crate) const BAD_CERTIFICATE: &str = "the server's certificate could not be verified";
+
 /// The server's message only. Other errors can include connection details.
 pub(crate) fn describe(error: &sqlx::Error) -> String {
     match error {
         sqlx::Error::Database(e) => e.message().to_owned(),
-        // How a refused certificate is reported.
+        // How a failed handshake is reported.
+        sqlx::Error::Io(e) if e.to_string().contains("invalid peer certificate") => {
+            BAD_CERTIFICATE.into()
+        }
         sqlx::Error::Io(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-            "the server's certificate could not be verified".into()
+            "a secure connection could not be set up".into()
         }
         sqlx::Error::Io(e) => e.kind().to_string(),
         sqlx::Error::Tls(_) => "a secure connection could not be set up".into(),

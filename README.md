@@ -102,8 +102,20 @@ CREATE USER report_reader FOR LOGIN report_reader;
 GRANT SELECT ON SCHEMA::dbo TO report_reader;
 ```
 
-- **MySQL and MariaDB:** `NOW()` and `CURDATE()` give the time in UTC. For the date where the report is read,
-  use a parameter with the default `=today()`.
+Dates and times:
+
+- **PostgreSQL, MySQL and MariaDB** run each query in the report's time zone. `now()` and filters such as
+  `ordered_at >= :day` mean the same days as the report shows.
+- **MySQL and MariaDB** need their
+  [time zone tables](https://dev.mysql.com/doc/refman/8.4/en/time-zone-support.html) for zones that change
+  their clocks, such as `Europe/Berlin`. Without them, queries with a date parameter stop with a message.
+- **SQL Server** has no such setting, and compares a `datetimeoffset` with a date in UTC. Name the zone in the
+  query: `CAST(ordered_at AT TIME ZONE 'India Standard Time' AS date) = :day`.
+
+Other differences:
+
+- **MySQL:** Niral turns off the optimizer's `derived_condition_pushdown`, because MySQL 8.4 can leave out rows
+  with it. Queries that filter a view or subquery may be slower than in other tools.
 - **SQL Server:** sign in with a SQL Server login, not a Windows or Microsoft Entra account. Give the port
   of a named instance instead of its name. A query returns the result of a single `SELECT`.
 

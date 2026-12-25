@@ -71,9 +71,11 @@ pub async fn query(
     let work = async {
         let mut connection = connect(settings, password).await?;
         // The database role is the real boundary. This stops accidents.
+        // In the report's time zone, so that a day in a filter is the day the report shows.
         let setup = format!(
-            "BEGIN READ ONLY; SET LOCAL statement_timeout = {}; SET LOCAL TimeZone = 'UTC'",
-            limits.timeout.as_millis()
+            "BEGIN READ ONLY; SET LOCAL statement_timeout = {}; SET LOCAL TimeZone = '{}'",
+            limits.timeout.as_millis(),
+            time_zone.name()
         );
         connection
             .execute(sqlx::raw_sql(AssertSqlSafe(setup)))

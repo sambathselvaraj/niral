@@ -1,6 +1,6 @@
 //! Microsoft SQL Server.
 
-use crate::read::{exact, float, text};
+use crate::read::{BAD_CERTIFICATE, exact, float, text};
 use crate::sql::bind_each;
 use crate::{CONNECT_TIMEOUT, DataError, Dialect, Limits, Params, Server, Tls, count_text};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -277,6 +277,7 @@ fn describe(error: &tiberius::error::Error) -> String {
     match error {
         Error::Server(e) => e.message().to_owned(),
         Error::Io { kind, .. } => kind.to_string(),
+        Error::Tls(e) if e.contains("certificate was rejected") => BAD_CERTIFICATE.into(),
         Error::Tls(_) => "a secure connection could not be set up".into(),
         Error::Routing { .. } => {
             "the server sends connections elsewhere; for Azure, set its connection policy to Proxy"

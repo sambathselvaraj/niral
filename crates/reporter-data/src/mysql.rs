@@ -3,7 +3,7 @@
 use crate::read::{describe, exact, float, text};
 use crate::sql::bind_each;
 use crate::{CONNECT_TIMEOUT, DataError, Dialect, Limits, Params, Server, Tls, count_text};
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, Offset, TimeZone};
 use chrono_tz::Tz;
 use futures_util::TryStreamExt;
 use reporter_engine::model::DataType;
@@ -62,6 +62,8 @@ pub async fn query(
     time_zone: Tz,
 ) -> Result<DataTable, DataError> {
     let bound = bind_each(sql, params, Dialect::Mysql)?;
+    let has_dates =
+        bound.values.iter().any(|(t, _)| matches!(t, DataType::Date | DataType::DateTime));
     let mut arguments = MySqlArguments::default();
     for (data_type, value) in bound.values {
         add_argument(&mut arguments, data_type, value)?;
@@ -69,7 +71,16 @@ pub async fn query(
     let work = async {
         let mut connection = connect(server, password).await?;
         prepare_session(&mut connection, limits).await.map_err(|e| database_error(&e, limits))?;
-        let table = run(&mut connection, bound.sql, arguments, limits, time_zone).await?;
+        let is_local = use_time_zone(&mut connection, time_zone).await;
+        if !is_local && has_dates {
+            return Err(DataError::Invalid(format!(
+                "the database server does not know the time zone {time_zone}, so filtering by \
+                 date could find the wrong rows; load its time zone tables with \
+                 mysql_tzinfo_to_sql, or set the report's time zone to UTC"
+            )));
+        }
+        let from_utc = (!is_local).then_some(time_zone);
+        let table = run(&mut connection, bound.sql, arguments, limits, from_utc).await?;
         let _ = connection.close().await;
         Ok(table)
     };
@@ -110,6 +121,30 @@ async fn prepare_session(
     Ok(())
 }
 
+/// Lets the server work in the report's time zone, so that a day in a filter is the day the
+/// report shows. Returns false if it stays at UTC, because it does not know the zone.
+async fn use_time_zone(connection: &mut MySqlConnection, zone: Tz) -> bool {
+    let names = std::iter::once(zone.name().to_owned()).chain(only_offset(zone));
+    for name in names {
+        let sql = format!("SET SESSION time_zone = '{name}'");
+        if connection.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await.is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Such as "+05:30", if the zone has had no other in the years a TIMESTAMP can hold.
+fn only_offset(zone: Tz) -> Option<String> {
+    let months = (1970..2039).flat_map(|y| (1..=12).map(move |m| (y, m)));
+    let mut offsets = months.filter_map(|(y, m)| {
+        let start = NaiveDate::from_ymd_opt(y, m, 1)?.and_hms_opt(0, 0, 0)?;
+        Some(zone.offset_from_utc_datetime(&start).fix().to_string())
+    });
+    let first = offsets.next()?;
+    offsets.all(|o| o == first).then_some(first)
+}
+
 /// Drops the modes that change what a quote means, so that the server and `sql.rs` agree on
 /// where a string ends. Some of them are combinations that would switch others on.
 fn plain_quotes(mode: &str) -> String {
@@ -135,7 +170,7 @@ async fn run(
     sql: String,
     arguments: MySqlArguments,
     limits: Limits,
-    time_zone: Tz,
+    from_utc: Option<Tz>,
 ) -> Result<DataTable, DataError> {
     let fail = |e: sqlx::Error| database_error(&e, limits);
     let statement = connection.prepare(AssertSqlSafe(sql).into_sql_str()).await.map_err(fail)?;
@@ -156,7 +191,7 @@ async fn run(
                 columns = describe_columns(row.columns())?;
             }
             let values = columns.iter().enumerate().map(|(i, c)| {
-                read(&row, i, time_zone).map_err(|message| {
+                read(&row, i, from_utc).map_err(|message| {
                     DataError::Invalid(format!(
                         "row {}, column \"{}\": {message}",
                         rows.len() + 1,
@@ -206,7 +241,8 @@ fn data_type(info: &MySqlTypeInfo) -> Option<DataType> {
     })
 }
 
-fn read(row: &MySqlRow, index: usize, time_zone: Tz) -> Result<Value, String> {
+/// `from_utc` is the report's time zone if the server did not switch to it.
+fn read(row: &MySqlRow, index: usize, from_utc: Option<Tz>) -> Result<Value, String> {
     // The type is checked by hand, because sqlx is stricter than needed.
     fn get<'r, T: Decode<'r, MySql>>(row: &'r MySqlRow, index: usize) -> Result<T, String> {
         row.try_get_unchecked(index).map_err(|e| match e {
@@ -241,8 +277,8 @@ fn read(row: &MySqlRow, index: usize, time_zone: Tz) -> Result<Value, String> {
         "DATE" => Value::Date(get::<NaiveDate>(row, index)?),
         "DATETIME" => Value::DateTime(get::<NaiveDateTime>(row, index)?),
         "TIMESTAMP" => {
-            let utc = get::<NaiveDateTime>(row, index)?.and_utc();
-            Value::DateTime(utc.with_timezone(&time_zone).naive_local())
+            let at = get::<NaiveDateTime>(row, index)?;
+            Value::DateTime(from_utc.map_or(at, |z| z.from_utc_datetime(&at).naive_local()))
         }
         "TIME" => text(get::<MySqlTime>(row, index)?.to_string())?,
         _ => text(get(row, index)?)?,
@@ -288,6 +324,15 @@ fn database_error(error: &sqlx::Error, limits: Limits) -> DataError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offsets() {
+        assert_eq!(only_offset(chrono_tz::Asia::Kolkata).as_deref(), Some("+05:30"));
+        assert_eq!(only_offset(chrono_tz::UTC).as_deref(), Some("+00:00"));
+        assert_eq!(only_offset(chrono_tz::Europe::Berlin), None);
+        // Changed for good in 1982.
+        assert_eq!(only_offset(chrono_tz::Asia::Singapore), None);
+    }
 
     #[test]
     fn modes() {

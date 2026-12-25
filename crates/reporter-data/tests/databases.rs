@@ -110,6 +110,17 @@ mod pg {
         assert_eq!(empty.columns()[0].data_type, DataType::Decimal);
     }
 
+    /// What a report shows as January 2 must be what it finds for January 2.
+    #[tokio::test]
+    async fn days_are_those_of_the_report() {
+        let sql = "SELECT id, at FROM (VALUES (1, timestamptz '2026-01-01 18:00+00'), \
+             (2, timestamptz '2026-01-01 20:00+00'), (3, timestamptz '2026-01-02 20:00+00')) \
+             AS t(id, at) WHERE at >= :day AND at < :day + 1";
+        let found = rows(run(sql).await.unwrap());
+        let shown = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap().and_hms_opt(1, 30, 0).unwrap();
+        assert_eq!(found, [vec![Value::Int(2), Value::DateTime(shown)]]);
+    }
+
     #[tokio::test]
     async fn decimals_are_exact_or_refused() {
         for number in [
@@ -434,6 +445,28 @@ mod my {
         }
     }
 
+    /// What a report shows as January 2 must be what it finds for January 2.
+    #[tokio::test]
+    #[ignore = "needs a MySQL or MariaDB server"]
+    async fn days_are_those_of_the_report() {
+        for s in servers() {
+            prepare(
+                &s,
+                &[
+                    "DROP TABLE IF EXISTS zoned",
+                    "CREATE TABLE zoned (id INT, at TIMESTAMP NULL)",
+                    "SET time_zone = '+00:00'; INSERT INTO zoned VALUES \
+                     (1, '2026-01-01 18:00'), (2, '2026-01-01 20:00'), (3, '2026-01-02 20:00')",
+                ],
+            )
+            .await;
+            let sql = "SELECT id, at FROM zoned WHERE at >= :day AND at < :day + INTERVAL 1 DAY";
+            let found = rows(run(&s, sql).await.unwrap());
+            let shown = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap().and_hms_opt(1, 30, 0).unwrap();
+            assert_eq!(found, [vec![Value::Int(2), Value::DateTime(shown)]], "port {}", s.port);
+        }
+    }
+
     #[tokio::test]
     #[ignore = "needs a MySQL or MariaDB server"]
     async fn nothing_is_lost_silently() {
@@ -727,6 +760,16 @@ mod ms {
         assert_eq!(kept.rows(), [vec![Value::Int(7)]]);
     }
 
+    /// SQL Server has no time zone for a session. This is the filter from the README.
+    #[tokio::test]
+    #[ignore = "needs a SQL Server"]
+    async fn days_are_those_of_the_report() {
+        let sql = "SELECT id FROM (VALUES (1, CAST('2026-01-01T18:00:00+00:00' AS datetimeoffset)), \
+             (2, '2026-01-01T20:00:00+00:00'), (3, '2026-01-02T20:00:00+00:00')) AS t(id, at) \
+             WHERE CAST(at AT TIME ZONE 'India Standard Time' AS date) = :day";
+        assert_eq!(rows(run(sql).await.unwrap()), [vec![Value::Int(2)]]);
+    }
+
     /// The login that the README recommends cannot get around the transaction either.
     #[tokio::test]
     #[ignore = "needs a SQL Server"]
@@ -781,7 +824,7 @@ mod ms {
         }
         // The test server signs its own certificate.
         let error = sqlserver::test(&with(Tls::Verify), &password()).await.unwrap_err().to_string();
-        assert!(error.ends_with("a secure connection could not be set up"), "{error}");
+        assert!(error.contains("certificate could not be verified"), "{error}");
         let wrong = sqlserver::test(&server(), "wrong-password").await.unwrap_err().to_string();
         assert!(wrong.contains("Login failed") && !wrong.contains("wrong-password"), "{wrong}");
         let closed = Server { port: 1, ..server() };
