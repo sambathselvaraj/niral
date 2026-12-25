@@ -3,6 +3,7 @@ import { Button as AstryxButton } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { IconButton as AstryxIconButton } from "@astryxdesign/core/IconButton";
 import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@astryxdesign/core/Table";
+import { MediaTheme } from "@astryxdesign/core/theme";
 import { X } from "lucide-react";
 import {
   type AnchorHTMLAttributes,
@@ -442,9 +443,11 @@ export function Announcements() {
         {messages.map((m) => (
           <div key={m.id} className={`toast ${m.error ? "error" : ""}`}>
             <span>{m.text}</span>
-            <IconButton label="Dismiss message" onClick={() => dismiss(m.id)}>
-              <X size={16} aria-hidden />
-            </IconButton>
+            <MediaTheme mode="dark">
+              <IconButton label="Dismiss message" onClick={() => dismiss(m.id)}>
+                <X size={16} aria-hidden />
+              </IconButton>
+            </MediaTheme>
           </div>
         ))}
       </div>

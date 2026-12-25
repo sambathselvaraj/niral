@@ -83,6 +83,7 @@ legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 .astryx-app-shell { background: var(--page); }
 /* The rail beside every page, or its header and drawer on a narrow screen. It is dark in both themes. */
 .astryx-app-shell-sidenav, .astryx-app-shell-header, .astryx-mobile-nav-drawer, .astryx-side-nav { background: var(--reporter-rail); color-scheme: dark; }
+.astryx-app-shell-header .astryx-button { color: #fff; }
 .rail-footer { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; padding: 8px; border-block-start: 1px solid var(--color-border); }
 .rail-note { padding: 4px 12px; color: var(--color-text-secondary); font-size: 0.8125rem; }
 .registration { color: var(--reporter-mark); flex: none; }
