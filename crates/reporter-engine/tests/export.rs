@@ -51,6 +51,10 @@ fn grouped_tables_keep_values_and_totals() {
     assert_eq!(exported.warnings, []);
     let [(name, rows)] = &sheets[..] else { panic!("{}", sheets.len()) };
     assert_eq!(name, "Sales");
+    let bytes = Cursor::new(exported.bytes.clone());
+    let mut book: Xlsx<_> = open_workbook_from_rs(bytes).unwrap();
+    book.load_merged_regions().unwrap();
+    assert!(book.merged_regions().is_empty(), "Excel cannot sort merged cells");
     assert_eq!(rows[0][0], Data::String("Date".into()));
     let records = data["Sales"]["rows"].as_array().unwrap();
     let dated = rows.iter().filter(|r| matches!(r[0], Data::DateTime(_))).count();
@@ -224,13 +228,13 @@ fn a_report_without_tables_says_so() {
 
 #[test]
 fn a_matrix_cannot_fill_the_memory() {
-    let records: Vec<_> = (0..1800).map(|i| json!([i.to_string(), i])).collect();
+    let records: Vec<_> = (0..1450).map(|i| json!([i.to_string(), i])).collect();
     let mut matrix = table(&[("", None)]);
     matrix["rows"][0]["cells"] = json!([{}]);
     matrix["column_groups"] = json!([{"group": {"name": "K", "by": ["fields.k"]}}]);
     let data = data(&[("k", "text"), ("n", "integer")], json!(records));
     let error = export(&report(json!([matrix])), &data, true).unwrap_err();
-    assert!(error.to_string().contains("3 million cells"), "{error}");
+    assert!(error.to_string().contains("2 million cells"), "{error}");
 }
 
 #[test]

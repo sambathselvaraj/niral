@@ -262,7 +262,10 @@ fn style(look: &Look, code: &str) -> Format {
         let [r, g, b] = c.0.map(u32::from);
         Color::RGB(r << 16 | g << 8 | b)
     };
-    let mut format = Format::new().set_text_wrap().set_align(FormatAlign::Top);
+    let mut format = Format::new().set_align(FormatAlign::Top);
+    if !look.wide {
+        format = format.set_text_wrap();
+    }
     if !code.is_empty() {
         format = format.set_num_format(code);
     }

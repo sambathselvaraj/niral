@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// What an export may hold in memory. A matrix can multiply a few thousand rows into far more.
-pub(crate) const MAX_CELLS: usize = 3_000_000;
+pub(crate) const MAX_CELLS: usize = 2_000_000;
 
 pub(crate) struct Sheet {
     pub name: Arc<str>,
@@ -21,7 +21,7 @@ pub(crate) struct Sheet {
     /// Rows at the top that name the columns.
     pub head: usize,
     pub rows: Vec<Vec<Option<Cell>>>,
-    /// Cells that cover more than one row or column.
+    /// Headings above the rows that cover more than one cell.
     pub spans: Vec<(Range<usize>, Range<usize>)>,
 }
 
@@ -41,6 +41,8 @@ pub(crate) struct Look {
     pub color: Color,
     pub background: Option<Color>,
     pub align: Option<Align>,
+    /// Runs on over the empty cells beside it instead of breaking into lines.
+    pub wide: bool,
 }
 
 impl Cell {
@@ -166,11 +168,14 @@ impl Renderer<'_> {
                     let column = &g.columns[covered.start];
                     let context = column.context(&inner);
                     let Some(content) = &cell.content else { continue };
-                    row[g.levels + covered.start] = self.cell(content, &context, &cell.name)?;
-                    if covered.len() > 1 {
-                        let columns = g.levels + covered.start..g.levels + covered.end;
-                        g.sheet.spans.push((start..start + 1, columns));
+                    let mut cell = self.cell(content, &context, &cell.name)?;
+                    // Not merged, because Excel cannot sort rows with merged cells.
+                    if let (Some(cell), 2..) = (&mut cell, covered.len()) {
+                        cell.look.wide = true;
+                        let blank = Cell { look: cell.look, ..Cell::text("") };
+                        row[g.levels + covered.start + 1..g.levels + covered.end].fill(Some(blank));
                     }
+                    row[g.levels + covered.start] = cell;
                 }
                 g.sheet.rows.push(row);
                 if g.heading {
@@ -205,6 +210,7 @@ impl Renderer<'_> {
                     color: self.prop(&s.color, context, name, Color::default())?,
                     background: self.background(&s.background, context, name)?,
                     align: Some(s.align).filter(|a| *a != Align::Auto),
+                    wide: false,
                 };
                 let value = match value {
                     Some(value) => self.locale.shown(value, &t.format, &text),
