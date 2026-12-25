@@ -3,8 +3,8 @@
 use super::{failure, to_value};
 use crate::format::Locale;
 use crate::value::{Value, parse_datetime};
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString};
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString};
 use rust_decimal::{Decimal, RoundingStrategy};
 
 type Fallible<T> = Result<T, Box<EvalAltResult>>;
@@ -12,6 +12,7 @@ type Fallible<T> = Result<T, Box<EvalAltResult>>;
 pub(super) fn register(engine: &mut Engine, run_at: NaiveDateTime, locale: Locale) {
     nulls(engine);
     numbers(engine);
+    texts(engine);
     dates(engine, run_at);
     engine.register_fn("format", move |value: Dynamic, format: &str| -> Fallible<String> {
         let value = to_value(value).map_err(|e| failure(e.message))?;
@@ -60,12 +61,46 @@ fn divide(a: Decimal, b: Decimal) -> Fallible<Decimal> {
     a.checked_div(b).map(|d| d.normalize()).ok_or_else(|| failure("the result is too large"))
 }
 
-fn round(value: Decimal, places: i64) -> Fallible<Decimal> {
-    let places = u32::try_from(places)
+fn places(places: i64) -> Fallible<u32> {
+    u32::try_from(places)
         .ok()
         .filter(|p| *p <= 28)
-        .ok_or_else(|| failure("decimal places must be between 0 and 28"))?;
-    Ok(value.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
+        .ok_or_else(|| failure("decimal places must be between 0 and 28"))
+}
+
+fn round(value: Decimal, n: i64) -> Fallible<Decimal> {
+    Ok(value.round_dp_with_strategy(places(n)?, RoundingStrategy::MidpointAwayFromZero))
+}
+
+/// Rhai's own `trim` and `replace` change a variable instead of giving a result.
+fn texts(engine: &mut Engine) {
+    engine.register_fn("trimmed", |text: &str| text.trim().to_owned());
+    engine.register_fn("trimmed", |_: ()| ());
+    engine.register_fn("replaced", |text: &str, from: &str, to: &str| -> Fallible<String> {
+        if from.is_empty() {
+            return Ok(text.to_owned());
+        }
+        // Checked before the text is made, because it can grow a lot.
+        let size = text.len() + text.matches(from).count() * to.len();
+        if size > super::MAX_STRING {
+            return Err(failure("the text is too long"));
+        }
+        Ok(text.replace(from, to))
+    });
+    engine.register_fn("replaced", |_: (), _: &str, _: &str| ());
+    engine.register_fn("join", |items: Array, separator: &str| -> Fallible<String> {
+        let mut out = String::new();
+        for (i, item) in items.into_iter().enumerate() {
+            if i > 0 {
+                out.push_str(separator);
+            }
+            out.push_str(&to_value(item).map_err(|e| failure(e.message))?.to_plain_text());
+            if out.len() > super::MAX_STRING {
+                return Err(failure("the text is too long"));
+            }
+        }
+        Ok(out)
+    });
 }
 
 fn numbers(engine: &mut Engine) {
@@ -82,6 +117,21 @@ fn numbers(engine: &mut Engine) {
     engine.register_fn("round", round);
     engine.register_fn("round", |_: ()| ());
     engine.register_fn("round", |_: (), _: i64| ());
+    // As banks and Visual Basic do it: 0.5 becomes 0, and 1.5 becomes 2.
+    engine.register_fn("round_even", |v: i64, _: i64| v);
+    engine.register_fn("round_even", |v: Decimal, n: i64| -> Fallible<Decimal> {
+        Ok(v.round_dp_with_strategy(places(n)?, RoundingStrategy::MidpointNearestEven))
+    });
+    engine.register_fn("round_even", |_: (), _: i64| ());
+    // Rhai has these for decimals only.
+    engine.register_fn("floor", |v: i64| v);
+    engine.register_fn("ceiling", |v: i64| v);
+    engine.register_fn("number", |v: i64| v);
+    engine.register_fn("number", |v: Decimal| v);
+    engine.register_fn("number", |_: ()| ());
+    engine.register_fn("number", |text: &str| -> Fallible<Decimal> {
+        text.trim().parse().map_err(|_| failure(format!("\"{text}\" is not a number")))
+    });
 }
 
 fn midnight(date: NaiveDate) -> NaiveDateTime {
@@ -173,6 +223,14 @@ fn dates(engine: &mut Engine, run_at: NaiveDateTime) {
         Ok(shift_months(t.date(), n)?.and_time(t.time()))
     });
     engine.register_fn("add_months", |_: (), _: i64| ());
+    let shift_minutes = |t: NaiveDateTime, n: i64| -> Fallible<NaiveDateTime> {
+        TimeDelta::try_minutes(n)
+            .and_then(|d| t.checked_add_signed(d))
+            .ok_or_else(|| failure("the date is out of range"))
+    };
+    engine.register_fn("add_minutes", shift_minutes);
+    engine.register_fn("add_minutes", move |d: NaiveDate, n: i64| shift_minutes(midnight(d), n));
+    engine.register_fn("add_minutes", |_: (), _: i64| ());
 
     engine.register_fn("days_between", |a: Dynamic, b: Dynamic| -> Fallible<Dynamic> {
         let day = |v: Dynamic| match to_value(v) {

@@ -145,9 +145,12 @@ A value that starts with `=` is an expression, written in [Rhai](https://rhai.rs
 | `running_sum(x)`, `row_number()` | a value that builds up row by row |
 | `lookup(key, "Dataset", "key column", "result column")` | a value from another dataset |
 | `format(x, "N2")` | text in the report's language |
-| `round(x, 2)`, `int_div(a, b)` | rounding, and division without the remainder |
+| `round(x, 2)`, `round_even(x, 2)` | rounding, with halves away from zero or to the even digit |
+| `floor(x)`, `ceiling(x)`, `int_div(a, b)` | whole numbers |
+| `number("1.50")` | a number from a text |
+| `trimmed(x)`, `replaced(x, "a", "b")`, `join(params.ids, ", ")` | text without spaces around it, with parts replaced, or from a list |
 | `today()`, `now()`, `date("2026-01-31")`, `date_of(x)` | dates |
-| `add_days(d, 30)`, `add_months(d, 1)`, `start_of_month(d)`, `days_between(a, b)` | date arithmetic |
+| `add_days(d, 30)`, `add_months(d, 1)`, `add_minutes(d, 90)`, `start_of_month(d)`, `days_between(a, b)` | date arithmetic |
 | `d.year`, `.quarter`, `.month`, `.day`, `.weekday` | parts of a date |
 
 Numbers are exact decimals, so `1 / 4` is `0.25`. Arithmetic with an empty value stays empty, and

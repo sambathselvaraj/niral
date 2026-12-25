@@ -101,6 +101,42 @@ fn values_and_nulls() {
 }
 
 #[test]
+fn texts_and_whole_numbers() {
+    check(&[
+        ("round_even(2.5, 0)", dec("2")),
+        ("round_even(3.5, 0)", dec("4")),
+        ("round_even(-0.125, 2)", dec("-0.12")),
+        ("round_even(7, 0)", Value::Int(7)),
+        ("round_even((), 0)", Value::Null),
+        ("floor(-1.5)", dec("-2")),
+        ("floor(3)", Value::Int(3)),
+        ("ceiling(3)", Value::Int(3)),
+        ("number(\" 1.50 \")", dec("1.50")),
+        ("number(4)", Value::Int(4)),
+        ("number(())", Value::Null),
+        ("trimmed(\"  a b \")", text("a b")),
+        ("trimmed(())", Value::Null),
+        ("replaced(\"a-b-c\", \"-\", \"+\")", text("a+b+c")),
+        ("replaced(\"abc\", \"\", \"x\")", text("abc")),
+        ("replaced((), \"a\", \"b\")", Value::Null),
+        ("join([1, 2.50, (), \"x\"], \", \")", text("1, 2.50, , x")),
+        ("join([], \", \")", text("")),
+        (
+            "format(add_minutes(date(\"2026-01-31\"), 1530), \"yyyy-MM-dd HH:mm\")",
+            text("2026-02-01 01:30"),
+        ),
+        ("add_minutes((), 5)", Value::Null),
+    ]);
+    assert!(error("number(\"abc\")").contains("\"abc\" is not a number"));
+    assert!(error("round_even(1.5, 99)").contains("between 0 and 28"));
+    assert!(error("add_minutes(now(), 9223372036854775807)").contains("out of range"));
+    // Refused before the memory is used.
+    let grow =
+        "let s = \"aaaaaaaaaa\"; for i in 0..9 { s = replaced(s, \"a\", \"aaaaaaaaaa\"); } s";
+    assert!(error(grow).contains("too long"));
+}
+
+#[test]
 fn dates() {
     let day = |m, d| Value::Date(NaiveDate::from_ymd_opt(2026, m, d).unwrap());
     check(&[
