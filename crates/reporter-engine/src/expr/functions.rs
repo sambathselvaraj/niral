@@ -138,6 +138,10 @@ fn dates(engine: &mut Engine, run_at: NaiveDateTime) {
         )*};
     }
     parts!(NaiveDate, NaiveDateTime);
+    // Parts of a missing date are missing too.
+    for part in ["year", "month", "day", "quarter", "weekday", "hour", "minute", "second"] {
+        engine.register_get(part, |_: &mut ()| ());
+    }
     engine.register_get("hour", |t: &mut NaiveDateTime| i64::from(t.hour()));
     engine.register_get("minute", |t: &mut NaiveDateTime| i64::from(t.minute()));
     engine.register_get("second", |t: &mut NaiveDateTime| i64::from(t.second()));
@@ -155,6 +159,10 @@ fn dates(engine: &mut Engine, run_at: NaiveDateTime) {
     engine.register_fn("date_of", |d: NaiveDate| d);
     engine.register_fn("date_of", |_: ()| ());
 
+    let first = |d: NaiveDate| d.with_day(1).unwrap_or(d);
+    engine.register_fn("start_of_month", first);
+    engine.register_fn("start_of_month", move |t: NaiveDateTime| first(t.date()));
+    engine.register_fn("start_of_month", |_: ()| ());
     engine.register_fn("add_days", shift_days);
     engine.register_fn("add_days", |t: NaiveDateTime, n: i64| -> Fallible<NaiveDateTime> {
         Ok(shift_days(t.date(), n)?.and_time(t.time()))

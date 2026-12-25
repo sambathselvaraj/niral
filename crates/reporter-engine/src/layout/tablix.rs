@@ -5,7 +5,7 @@ use super::fragment::{Cursor, Fragment, Pager, shifted};
 use super::{Boxed, LayoutError, MAX_PAGES, Renderer, Result};
 use crate::compile::{CCell, CGroup, CMember, CTablix};
 use crate::display::Rect;
-use crate::expr::{Context, RowScope};
+use crate::expr::{Context, Expr, RowScope};
 use crate::model::PageBreak;
 use crate::text::{HAlign, SANS, TextStyle};
 use crate::units::Um;
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-type Rows = Arc<[u32]>;
+pub(super) type Rows = Arc<[u32]>;
 
 /// A member expanded over the data: a static member once, a group once per distinct key.
 struct Instance<'t> {
@@ -100,7 +100,7 @@ impl<'a> Renderer<'a> {
     ) -> Result<Cursor> {
         let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(at) };
         let table = whole.table().clone();
-        let rows = self.filtered(t, name, context, &whole)?;
+        let rows = self.filtered(&t.filter, name, context, &whole)?;
 
         if let (true, Some(text)) = (rows.is_empty(), &t.no_rows_text) {
             let style = TextStyle { family: SANS.into(), size: 900, bold: false, italic: true };
@@ -162,14 +162,14 @@ impl<'a> Renderer<'a> {
         Ok(placer.at)
     }
 
-    fn filtered(
+    pub(super) fn filtered(
         &mut self,
-        t: &CTablix,
+        filter: &Option<Expr>,
         name: &str,
         context: &Context,
         whole: &Arc<RowScope>,
     ) -> Result<Rows> {
-        let Some(filter) = &t.filter else { return Ok(whole.rows().clone()) };
+        let Some(filter) = filter else { return Ok(whole.rows().clone()) };
         let mut inner = context.within(whole.clone());
         let mut kept = Vec::new();
         for &row in whole.rows().iter() {
@@ -203,7 +203,7 @@ impl<'a> Renderer<'a> {
             };
             let detail = group.by.is_empty();
             let table = context.scopes.last().map(|s| s.table().clone()).unwrap_or_default();
-            let parts = self.partition(group, member, rows, context, &table)?;
+            let parts = self.partition(group, &member.name, rows, context, &table)?;
             let mut order: Vec<u32> = Vec::with_capacity(rows.len());
             for (i, part) in parts.into_iter().enumerate() {
                 self.control.check()?;
@@ -224,10 +224,10 @@ impl<'a> Renderer<'a> {
     }
 
     /// Splits rows into groups by key, in sorted order or order of first appearance.
-    fn partition(
+    pub(super) fn partition(
         &mut self,
         group: &CGroup,
-        member: &CMember,
+        name: &str,
         rows: &Rows,
         context: &Context,
         table: &Arc<DataTable>,
@@ -243,7 +243,7 @@ impl<'a> Renderer<'a> {
                 inner.row = Some(row);
                 let mut key = Vec::with_capacity(group.by.len());
                 for by in &group.by {
-                    let value = self.value(by, &inner, &member.name)?.unwrap_or(Value::Null);
+                    let value = self.value(by, &inner, name)?.unwrap_or(Value::Null);
                     key.push(value.group_key());
                 }
                 let next = parts.len();
@@ -262,7 +262,7 @@ impl<'a> Renderer<'a> {
                 let inner = context.within(scope);
                 let mut keys = Vec::with_capacity(group.sort.len());
                 for (by, _) in &group.sort {
-                    keys.push(self.value(by, &inner, &member.name)?.unwrap_or(Value::Null));
+                    keys.push(self.value(by, &inner, name)?.unwrap_or(Value::Null));
                 }
                 keyed.push((keys, part));
             }

@@ -1,6 +1,6 @@
 //! Writes a display list as a PDF.
 
-use crate::display::{Color, DisplayList, Prim, Rect};
+use crate::display::{Color, DisplayList, Prim, Rect, Step};
 use crate::image::{ImageData, ImageFormat};
 use crate::text::{GlyphRun, ShapedText};
 use crate::units::Um;
@@ -10,7 +10,7 @@ use krilla::geom::{Path, PathBuilder, Point, Size, Transform};
 use krilla::image::Image;
 use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
-use krilla::paint::{Fill, Stroke};
+use krilla::paint::{Fill, LineCap, LineJoin, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use std::collections::HashMap;
@@ -38,7 +38,13 @@ pub fn write(list: &DisplayList, info: &Info) -> Result<Vec<u8>, String> {
         let mut target = document.start_page_with(size.clone());
         let mut surface = target.surface();
         for prim in &page.prims {
-            draw(&mut surface, &mut resources, prim)?;
+            let mut result = Ok(());
+            prim.each(&mut |prim| {
+                if result.is_ok() {
+                    result = draw(&mut surface, &mut resources, prim);
+                }
+            });
+            result?;
         }
         surface.finish();
         target.finish();
@@ -94,6 +100,44 @@ fn draw(surface: &mut Surface, resources: &mut Resources, prim: &Prim) -> Result
                 surface.set_stroke(None);
             }
         }
+        Prim::Path { rect, path } => {
+            let at = |[x, y]: [Um; 2]| ((rect.x + x).to_pt(), (rect.y + y).to_pt());
+            let mut builder = PathBuilder::new();
+            for step in &path.steps {
+                match *step {
+                    Step::Move(p) => {
+                        let (x, y) = at(p);
+                        builder.move_to(x, y);
+                    }
+                    Step::Line(p) => {
+                        let (x, y) = at(p);
+                        builder.line_to(x, y);
+                    }
+                    Step::Curve(a, b, p) => {
+                        let ((x1, y1), (x2, y2), (x, y)) = (at(a), at(b), at(p));
+                        builder.cubic_to(x1, y1, x2, y2, x, y);
+                    }
+                    Step::Close => builder.close(),
+                }
+            }
+            if let Some(shape) = builder.finish() {
+                match path.fill {
+                    Some(color) => fill(surface, color),
+                    None => surface.set_fill(None),
+                }
+                surface.set_stroke(path.stroke.map(|(width, color)| Stroke {
+                    paint: paint(color),
+                    width: width.to_pt(),
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                }));
+                surface.draw_path(&shape);
+                surface.set_stroke(None);
+            }
+        }
+        // Drawn through its contents.
+        Prim::Group { .. } => {}
         Prim::Bars { rect, bars } => {
             let [x, y, w, h] = points(rect);
             let bars = bars.iter().map(|b| [x + b[0] * w, y + b[1] * h, b[2] * w, b[3] * h]);

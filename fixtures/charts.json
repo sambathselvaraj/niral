@@ -1,0 +1,238 @@
+{
+ "schema_version": 1,
+ "name": "Charts",
+ "locale": {
+  "language": "en-US",
+  "currency": "USD",
+  "time_zone": "UTC"
+ },
+ "datasets": [
+  {
+   "name": "Sales"
+  },
+  {
+   "name": "Stock"
+  }
+ ],
+ "body": {
+  "height": 264000,
+  "items": [
+   {
+    "type": "chart",
+    "name": "Columns",
+    "x": 0,
+    "y": 0,
+    "width": 88000,
+    "height": 70000,
+    "dataset": "Sales",
+    "form": "column",
+    "category": "fields.region",
+    "series": "fields.channel",
+    "values": [
+     {
+      "value": "sum(fields.amount)",
+      "label": ""
+     }
+    ],
+    "format": "N0",
+    "title": "Sales by region and channel"
+   },
+   {
+    "type": "chart",
+    "name": "Bars",
+    "x": 92000,
+    "y": 0,
+    "width": 88000,
+    "height": 70000,
+    "dataset": "Stock",
+    "form": "bar",
+    "category": "fields.product",
+    "values": [
+     {
+      "value": "sum(fields.change)",
+      "label": ""
+     }
+    ],
+    "sort": [
+     {
+      "by": "sum(fields.change)",
+      "descending": true
+     }
+    ],
+    "show_values": true,
+    "title": "Change in stock"
+   },
+   {
+    "type": "chart",
+    "name": "Lines",
+    "x": 0,
+    "y": 78000,
+    "width": 180000,
+    "height": 60000,
+    "dataset": "Sales",
+    "form": "line",
+    "category": "fields.month",
+    "category_format": "MMM yyyy",
+    "sort": [
+     {
+      "by": "fields.month"
+     }
+    ],
+    "series": "fields.region",
+    "values": [
+     {
+      "value": "sum(fields.amount)",
+      "label": ""
+     }
+    ],
+    "format": "C0",
+    "title": "Sales per month",
+    "show_values": true,
+    "legend": "right"
+   },
+   {
+    "type": "chart",
+    "name": "Pie",
+    "x": 0,
+    "y": 146000,
+    "width": 88000,
+    "height": 60000,
+    "dataset": "Stock",
+    "form": "pie",
+    "category": "fields.product",
+    "sort": [
+     {
+      "by": "sum(fields.value)",
+      "descending": true
+     }
+    ],
+    "values": [
+     {
+      "value": "sum(fields.value)",
+      "label": ""
+     }
+    ],
+    "format": "C0",
+    "show_values": true,
+    "legend": "right",
+    "title": "Value of stock"
+   },
+   {
+    "type": "chart",
+    "name": "Stacked",
+    "x": 92000,
+    "y": 146000,
+    "width": 88000,
+    "height": 60000,
+    "dataset": "Sales",
+    "form": "column",
+    "category": "fields.region",
+    "series": "fields.channel",
+    "values": [
+     {
+      "value": "sum(fields.amount - fields.cost) / 1000 * (if fields.region == \"South\" { -1 } else { 1 })",
+      "label": ""
+     }
+    ],
+    "stacked": true,
+    "show_values": true,
+    "format": "N1",
+    "title": "Margin, thousands"
+   },
+   {
+    "type": "tablix",
+    "name": "Regions",
+    "x": 0,
+    "y": 214000,
+    "width": 180000,
+    "height": 50000,
+    "dataset": "Sales",
+    "columns": [
+     180000
+    ],
+    "rows": [
+     {
+      "height": 50000,
+      "cells": [
+       {
+        "content": {
+         "type": "rectangle",
+         "items": [
+          {
+           "type": "text",
+           "name": "Region name",
+           "x": 0,
+           "y": 0,
+           "width": 60000,
+           "height": 6000,
+           "text": "=fields.region",
+           "style": {
+            "bold": true,
+            "size": 11
+           }
+          },
+          {
+           "type": "chart",
+           "name": "Region months",
+           "x": 0,
+           "y": 7000,
+           "width": 110000,
+           "height": 41000,
+           "dataset": "Sales",
+           "form": "column",
+           "category": "fields.month",
+           "category_format": "MMM",
+           "sort": [
+            {
+             "by": "fields.month"
+            }
+           ],
+           "values": [
+            {
+             "value": "sum(fields.amount)",
+             "label": "Sales"
+            },
+            {
+             "value": "sum(fields.cost)",
+             "label": "Cost"
+            }
+           ],
+           "format": "N0"
+          },
+          {
+           "type": "chart",
+           "name": "Region channels",
+           "x": 114000,
+           "y": 7000,
+           "width": 64000,
+           "height": 41000,
+           "dataset": "Sales",
+           "form": "pie",
+           "category": "fields.channel",
+           "values": [
+            {
+             "value": "sum(fields.amount)",
+             "label": ""
+            }
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "row_groups": [
+     {
+      "group": {
+       "name": "Region",
+       "by": [
+        "fields.region"
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

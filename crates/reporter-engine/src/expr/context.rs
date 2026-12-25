@@ -43,6 +43,10 @@ impl RowScope {
         &self.rows
     }
 
+    pub fn is_detail(&self) -> bool {
+        self.detail
+    }
+
     pub fn table(&self) -> &Arc<DataTable> {
         &self.table
     }

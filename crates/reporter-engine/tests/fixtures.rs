@@ -79,6 +79,11 @@ fn invoice() {
 }
 
 #[test]
+fn charts() {
+    check("charts");
+}
+
+#[test]
 fn grouped() {
     check("grouped");
 }

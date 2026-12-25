@@ -3,6 +3,7 @@
 
 use crate::display::{Color, Rect};
 use crate::expr::{Expr, Scripts};
+use crate::layout::MAX_SERIES;
 use crate::model::{self, *};
 use crate::text::{Fonts, MONO, SANS, SERIF};
 use crate::units::Um;
@@ -45,6 +46,7 @@ pub(crate) enum CKind {
     Rectangle(Box<CRectangle>),
     Image { source: CProp<Arc<str>>, fit: Fit },
     Barcode { value: CProp<Arc<str>>, symbology: Symbology },
+    Chart(Box<CChart>),
     Tablix(Box<CTablix>),
 }
 
@@ -73,6 +75,26 @@ pub(crate) struct CRectangle {
     pub background: Option<CProp<Color>>,
     pub border: CBorders,
     pub items: Vec<CItem>,
+}
+
+pub(crate) struct CChart {
+    pub dataset: String,
+    pub filter: Option<Expr>,
+    pub form: ChartForm,
+    pub category: CGroup,
+    pub category_format: String,
+    pub series: Option<CGroup>,
+    pub values: Vec<(Expr, Arc<str>)>,
+    pub format: String,
+    pub title: CProp<Arc<str>>,
+    pub legend: Legend,
+    pub stacked: bool,
+    pub show_values: bool,
+    pub other_label: Arc<str>,
+    pub colors: Vec<Color>,
+    /// Hundredths of a point.
+    pub text_size: u32,
+    pub no_rows_text: Option<Arc<str>>,
 }
 
 pub(crate) struct CTablix {
@@ -348,6 +370,12 @@ impl Compiler<'_> {
                 value: self.text_prop(name, "value", &b.value),
                 symbology: b.symbology,
             },
+            ItemKind::Chart(c) => {
+                if self.in_page_section {
+                    self.problem(name, "a chart cannot be in a page header or footer");
+                }
+                CKind::Chart(Box::new(self.chart(name, c)))
+            }
             ItemKind::Tablix(t) => {
                 if place == Place::Fixed {
                     self.problem(name, "a table cannot be inside a cell, page header or footer");
@@ -361,6 +389,9 @@ impl Compiler<'_> {
         if matches!(cell.content, Some(ItemKind::Line(_))) {
             self.problem(&name, "a cell cannot hold a line; use a border");
         }
+        if matches!(cell.content, Some(ItemKind::Chart(_))) {
+            self.problem(&name, "a chart in a cell needs a rectangle around it");
+        }
         CCell {
             span: cell.col_span.max(1),
             content: cell.content.as_ref().map(|k| self.kind(&name, k, Place::Fixed)),
@@ -368,10 +399,84 @@ impl Compiler<'_> {
         }
     }
 
-    fn tablix(&mut self, name: &str, t: &Tablix) -> CTablix {
-        if !self.report.datasets.iter().any(|d| d.name == t.dataset) {
-            self.problem(name, format!("there is no dataset \"{}\"", t.dataset));
+    fn dataset(&mut self, name: &str, dataset: &str) {
+        if !self.report.datasets.iter().any(|d| d.name == dataset) {
+            self.problem(name, format!("there is no dataset \"{dataset}\""));
         }
+    }
+
+    fn filter(&mut self, name: &str, filter: &Option<String>) -> Option<Expr> {
+        let filter = filter.as_ref()?;
+        self.expr(name, "filter", bare(filter))
+    }
+
+    fn chart(&mut self, name: &str, c: &Chart) -> CChart {
+        self.dataset(name, &c.dataset);
+        if c.values.is_empty() {
+            self.problem(name, "a chart needs a value to draw");
+        }
+        if c.values.len() > MAX_SERIES {
+            self.problem(name, format!("a chart can show at most {MAX_SERIES} values"));
+        }
+        if c.values.len() > 1 && c.series.is_some() {
+            self.problem(name, "a chart with several values cannot also be split into series");
+        }
+        if c.form == ChartForm::Pie && (c.values.len() > 1 || c.series.is_some()) {
+            self.problem(name, "a pie shows one value and no series");
+        }
+        if !(1.0..=100.0).contains(&c.text_size) {
+            self.problem(name, "the text size must be between 1 and 100");
+        }
+        let mut colors = Vec::with_capacity(c.colors.len());
+        for text in &c.colors {
+            match Color::parse(text) {
+                Some(color) => colors.push(color),
+                None => self.problem(name, format!("\"{text}\" is not a colour")),
+            }
+        }
+        let mut group = |property: &str, by: &str, sort: &[Sort]| CGroup {
+            name: String::new(),
+            by: self.expr(name, property, bare(by)).into_iter().collect(),
+            sort: sort
+                .iter()
+                .filter_map(|s| Some((self.expr(name, "sort by", bare(&s.by))?, s.descending)))
+                .collect(),
+        };
+        let category = group("category", &c.category, &c.sort);
+        let series = c.series.as_ref().map(|s| {
+            // Sorted, so that a colour stays with its series when the data changes order.
+            let sort = Sort { by: s.clone(), descending: false };
+            group("series", s, std::slice::from_ref(&sort))
+        });
+        CChart {
+            dataset: c.dataset.clone(),
+            filter: self.filter(name, &c.filter),
+            form: c.form,
+            category,
+            category_format: c.category_format.clone().unwrap_or_default(),
+            series,
+            values: c
+                .values
+                .iter()
+                .filter_map(|v| {
+                    let expr = self.expr(name, "value", bare(&v.value))?;
+                    Some((expr, v.label.as_str().into()))
+                })
+                .collect(),
+            format: c.format.clone().unwrap_or_default(),
+            title: self.text_prop(name, "title", &c.title),
+            legend: c.legend,
+            stacked: c.stacked,
+            show_values: c.show_values,
+            other_label: c.other_label.as_str().into(),
+            colors,
+            text_size: (c.text_size * 100.0).round() as u32,
+            no_rows_text: c.no_rows_text.as_deref().map(Into::into),
+        }
+    }
+
+    fn tablix(&mut self, name: &str, t: &Tablix) -> CTablix {
+        self.dataset(name, &t.dataset);
         if t.columns.is_empty() || t.rows.is_empty() {
             self.problem(name, "a table needs at least one row and one column");
         }
@@ -439,10 +544,7 @@ impl Compiler<'_> {
 
         CTablix {
             dataset: t.dataset.clone(),
-            filter: t
-                .filter
-                .as_ref()
-                .and_then(|f| self.expr(name, "filter", f.strip_prefix('=').unwrap_or(f))),
+            filter: self.filter(name, &t.filter),
             columns: t.columns.clone(),
             rows,
             row_members,
@@ -529,17 +631,21 @@ impl Compiler<'_> {
         if self.report.datasets.iter().any(|d| d.name == g.name) {
             self.problem(label, "a group cannot have the same name as a dataset");
         }
-        let strip = |s: &str| s.strip_prefix('=').unwrap_or(s).to_owned();
         CGroup {
             name: g.name.clone(),
-            by: g.by.iter().filter_map(|e| self.expr(label, "group by", &strip(e))).collect(),
+            by: g.by.iter().filter_map(|e| self.expr(label, "group by", bare(e))).collect(),
             sort: g
                 .sort
                 .iter()
-                .filter_map(|s| Some((self.expr(label, "sort by", &strip(&s.by))?, s.descending)))
+                .filter_map(|s| Some((self.expr(label, "sort by", bare(&s.by))?, s.descending)))
                 .collect(),
         }
     }
+}
+
+/// Grouping and filter expressions may be written with or without the `=`.
+fn bare(source: &str) -> &str {
+    source.strip_prefix('=').unwrap_or(source)
 }
 
 fn contains_group(m: &Member) -> bool {

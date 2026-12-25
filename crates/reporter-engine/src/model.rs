@@ -73,7 +73,7 @@ impl ItemKind {
                 t.rows.iter().flat_map(|r| &r.cells).for_each(|c| cell(c, found));
                 t.row_groups.iter().chain(&t.column_groups).for_each(|m| member(m, found));
             }
-            ItemKind::Text(_) | ItemKind::Line(_) | ItemKind::Barcode(_) => {}
+            ItemKind::Text(_) | ItemKind::Line(_) | ItemKind::Barcode(_) | ItemKind::Chart(_) => {}
         }
     }
 }
@@ -265,6 +265,7 @@ pub enum ItemKind {
     Rectangle(Rectangle),
     Image(ImageItem),
     Barcode(Barcode),
+    Chart(Box<Chart>),
     Tablix(Box<Tablix>),
 }
 
@@ -435,6 +436,94 @@ pub enum Symbology {
     Qr,
 }
 
+/// Values per category, drawn. Inside a table it covers the rows of the group around it.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chart {
+    pub dataset: String,
+    #[serde(default)]
+    pub filter: Option<String>,
+    pub form: ChartForm,
+    /// Expression that gives each row its category, without the leading `=`.
+    pub category: String,
+    #[serde(default)]
+    pub category_format: Option<String>,
+    /// Order of the categories. Empty keeps the order of first appearance.
+    #[serde(default)]
+    pub sort: Vec<Sort>,
+    /// Expression that splits the only entry of `values` into several series.
+    #[serde(default)]
+    pub series: Option<String>,
+    /// What to draw for each category. Several entries make one series each.
+    pub values: Vec<ChartValue>,
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Literal text, or an expression when it starts with `=`.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub legend: Legend,
+    /// Bars and columns only: series on top of each other rather than side by side.
+    #[serde(default)]
+    pub stacked: bool,
+    #[serde(default)]
+    pub show_values: bool,
+    /// Name of what is left when there are more series or slices than colours.
+    #[serde(default = "other")]
+    pub other_label: String,
+    /// Replace the first of the built-in colours.
+    #[serde(default)]
+    pub colors: Vec<String>,
+    /// Size of the text, in points.
+    #[serde(default = "chart_text_size")]
+    pub text_size: f32,
+    /// Shown when there is nothing to draw.
+    #[serde(default)]
+    pub no_rows_text: Option<String>,
+}
+
+fn other() -> String {
+    "Other".into()
+}
+
+fn chart_text_size() -> f32 {
+    8.0
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartForm {
+    /// Upright.
+    Column,
+    /// Lying down, which leaves room for long names.
+    Bar,
+    Line,
+    Pie,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartValue {
+    /// Expression, usually an aggregate, without the leading `=`.
+    pub value: String,
+    /// Names the series when there are several.
+    #[serde(default)]
+    pub label: String,
+}
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Legend {
+    None,
+    #[default]
+    Bottom,
+    Right,
+}
+
 /// A data region covering tables and matrices. `rows` and `columns` form a body grid.
 /// The leaves of `row_groups` map to body rows in order, and the leaves of
 /// `column_groups` map to body columns in order. A plain table has only static column
@@ -481,7 +570,8 @@ pub struct TablixRow {
 pub struct Cell {
     /// The cells covered by a span are still present in the row and are ignored.
     pub col_span: usize,
-    /// Fills the cell. Lines and nested tablixes are not allowed.
+    /// Fills the cell. Lines, charts and nested tablixes are not allowed. A rectangle in a
+    /// cell can hold a line or a chart.
     pub content: Option<ItemKind>,
 }
 

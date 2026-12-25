@@ -75,21 +75,21 @@ pub fn layout(report: &Report, data: &Json) -> Out {
 }
 
 impl Out {
+    /// Everything on a page, with the contents of groups placed on it.
+    pub fn prims(&self, page: usize) -> Vec<Prim> {
+        let mut out = Vec::new();
+        self.list.pages[page].prims.iter().for_each(|p| p.each(&mut |p| out.push(p.clone())));
+        out
+    }
+
     /// The text on each page, in drawing order.
-    pub fn texts(&self) -> Vec<Vec<&str>> {
-        self.list
-            .pages
-            .iter()
-            .map(|p| {
-                p.prims
-                    .iter()
-                    .filter_map(|prim| match prim {
-                        Prim::Text { text, line, .. } => Some(text.line_text(*line)),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .collect()
+    pub fn texts(&self) -> Vec<Vec<String>> {
+        let text = |prim: Prim| match prim {
+            Prim::Text { text, line, .. } => Some(text.line_text(line).to_owned()),
+            _ => None,
+        };
+        let pages = 0..self.list.pages.len();
+        pages.map(|i| self.prims(i).into_iter().filter_map(text).collect()).collect()
     }
 
     /// Page and top, in micrometres below the top margin, of the first line reading `needle`.
@@ -98,9 +98,9 @@ impl Out {
     }
 
     pub fn position(&self, needle: &str) -> Option<(usize, i64)> {
-        self.list.pages.iter().enumerate().find_map(|(i, page)| {
-            page.prims.iter().find_map(|prim| match prim {
-                Prim::Text { rect, text, line, .. } if text.line_text(*line) == needle => {
+        (0..self.list.pages.len()).find_map(|i| {
+            self.prims(i).into_iter().find_map(|prim| match prim {
+                Prim::Text { rect, text, line, .. } if text.line_text(line) == needle => {
                     Some((i, rect.y.0 - 10_000))
                 }
                 _ => None,

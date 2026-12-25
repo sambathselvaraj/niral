@@ -191,8 +191,8 @@ fn matrix_scopes() {
     let out =
         layout(&report(matrix(json!({"rows": [{"height": 10000, "cells": [share]}]}))), &data);
     // Row a: column 1 holds 1 of the row's 3, of the column's 6, of all 8.
-    assert!(out.texts()[0].contains(&"1/3/6/8"), "{:?}", out.texts());
-    assert!(out.texts()[0].contains(&"5/5/6/8"));
+    assert!(out.texts()[0].contains(&"1/3/6/8".to_owned()), "{:?}", out.texts());
+    assert!(out.texts()[0].contains(&"5/5/6/8".to_owned()));
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn row_group_headers_repeat_beside_their_rows() {
     item["row_header_widths"] = json!([20000]);
     let out = layout(&report(json!([item])), &numbered(12));
     assert_eq!(out.texts()[1], ["11", "12", "K a"]);
-    assert!(out.texts()[0].contains(&"K a"));
+    assert!(out.texts()[0].contains(&"K a".to_owned()));
 }
 
 #[test]

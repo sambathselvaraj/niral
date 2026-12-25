@@ -145,6 +145,15 @@ impl ShapedText {
         self.lines.last().map_or(Um::ZERO, |l| l.top + l.height)
     }
 
+    /// The width of the widest line.
+    pub fn width(&self) -> Um {
+        let end = |r: &GlyphRun| r.glyphs.iter().map(|g| g.advance).sum::<f32>();
+        let start = |l: &ShapedLine| l.runs.first().map_or(0.0, |r| r.x);
+        let widths =
+            self.lines.iter().map(|l| l.runs.last().map_or(0.0, |r| r.x + end(r)) - start(l));
+        Um::from_pt_ceil(widths.fold(0.0, f32::max))
+    }
+
     pub fn line_text(&self, line: usize) -> &str {
         self.text[self.lines[line].range.clone()].trim_end()
     }

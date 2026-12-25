@@ -1,17 +1,18 @@
 //! Evaluates a compiled report against its data and arranges the result on pages.
 
+mod chart;
 mod fragment;
 mod tablix;
 
 use crate::barcode;
-use crate::compile::{CBorders, CItem, CKind, CProp, CReport, CStyle, CText};
+use crate::compile::{CBorders, CChart, CItem, CKind, CProp, CReport, CStyle, CText};
 use crate::control::{Control, Stop};
 use crate::display::{Color, DisplayList, Page, Prim, Rect};
 use crate::expr::{Context, EvalError, Expr, Scripts};
 use crate::format::Locale;
 use crate::image::ImageData;
 use crate::model::{Align, Fit, PageSetup, Report, VAlign};
-use crate::text::{HAlign, Shaper, TextStyle};
+use crate::text::{HAlign, ShapedText, Shaper, TextStyle};
 use crate::units::Um;
 use crate::value::Value;
 use fragment::{Cursor, Fragment, Pager, shifted};
@@ -38,6 +39,8 @@ pub(crate) enum LayoutError {
 
 type Result<T> = std::result::Result<T, LayoutError>;
 
+pub(crate) use chart::MAX_SERIES;
+
 pub const MAX_PAGES: usize = 20_000;
 
 pub(crate) struct Renderer<'a> {
@@ -49,6 +52,8 @@ pub(crate) struct Renderer<'a> {
     images: HashMap<Arc<str>, Option<Arc<ImageData>>>,
     warnings: Vec<Warning>,
     warning_index: HashMap<(String, String), usize>,
+    /// By the address of the chart in the compiled report.
+    chart_plans: HashMap<*const CChart, Arc<chart::Plan>>,
 }
 
 /// Content together with the box drawn around it. The final height comes later, because a
@@ -219,6 +224,7 @@ impl<'a> Renderer<'a> {
             images: HashMap::new(),
             warnings: Vec::new(),
             warning_index: HashMap::new(),
+            chart_plans: HashMap::new(),
         }
     }
 
@@ -293,6 +299,12 @@ impl<'a> Renderer<'a> {
             message: message.into(),
             count: 1,
         });
+    }
+
+    fn check_characters(&mut self, shaped: &ShapedText, component: &str) {
+        if let Some(c) = shaped.missing {
+            self.warn(component, &format!("no installed font can show \"{c}\""));
+        }
     }
 
     /// Evaluates an expression. A failure becomes a warning and `None`.
@@ -404,9 +416,7 @@ impl<'a> Renderer<'a> {
             let color = self.prop(&s.color, context, component, Color::default())?;
             let width = width - s.padding - s.padding;
             let shaped = self.shaper.shape(&text, &style, align, width);
-            if let Some(c) = shaped.missing {
-                self.warn(component, &format!("no installed font can show \"{c}\""));
-            }
+            self.check_characters(&shaped, component);
             content.height = shaped.height();
             content.prims = (0..shaped.lines.len())
                 .map(|line| Prim::Text {
@@ -454,7 +464,7 @@ impl<'a> Renderer<'a> {
         image
     }
 
-    /// Evaluates any component except a line or a tablix, to a known width.
+    /// Evaluates any component except a line, a chart or a tablix, to a known width.
     fn boxed(&mut self, kind: &CKind, width: Um, context: &Context, name: &str) -> Result<Boxed> {
         Ok(match kind {
             CKind::Text(t) => self.text(t, width, context, name)?,
@@ -488,8 +498,8 @@ impl<'a> Renderer<'a> {
                     None => Content::Fragment(Fragment::default()),
                 })
             }
-            // Compilation rejects both of these inside cells and page sections.
-            CKind::Line { .. } | CKind::Tablix(_) => {
+            // Compilation rejects these as the content of a cell.
+            CKind::Line { .. } | CKind::Chart(_) | CKind::Tablix(_) => {
                 Boxed::plain(Content::Fragment(Fragment::default()))
             }
         })
@@ -500,6 +510,13 @@ impl<'a> Renderer<'a> {
             let color = self.prop(color, context, &item.name, Color::default())?;
             let rect = Rect::new(Um::ZERO, Um::ZERO, item.rect.width, item.rect.height);
             let prims = vec![Prim::Stroke { rect, thickness: *thickness, color }];
+            return Ok(Fragment { height: item.rect.height, prims });
+        }
+        if let CKind::Chart(chart) = &item.kind {
+            let prims =
+                self.chart(chart, &item.name, context, item.rect.width, item.rect.height)?;
+            let rect = Rect::new(Um::ZERO, Um::ZERO, item.rect.width, item.rect.height);
+            let prims = vec![Prim::Group { rect, prims: prims.into() }];
             return Ok(Fragment { height: item.rect.height, prims });
         }
         let boxed = self.boxed(&item.kind, item.rect.width, context, &item.name)?;
