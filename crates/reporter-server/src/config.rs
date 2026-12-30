@@ -8,7 +8,7 @@ use std::time::Duration;
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
-    /// Encrypts stored connection passwords.
+    /// Encrypts stored passwords and client secrets.
     pub secret_key: [u8; 32],
     pub data_dir: PathBuf,
     pub listen: SocketAddr,
@@ -25,8 +25,10 @@ pub struct Config {
     pub max_rows: usize,
     /// Nothing means that this server cannot send email.
     pub mail: Option<mail::Settings>,
-    /// Nothing means that people sign in with a password only.
+    /// A provider besides those that admins set up in the app.
     pub sso: Option<sso::Settings>,
+    /// Stands in for Google, Microsoft and Zoho in tests. Cannot be set from outside.
+    pub sso_test_issuer: Option<String>,
 }
 
 impl Config {
@@ -62,6 +64,7 @@ impl Config {
             max_rows: read("REPORTER_MAX_ROWS", 100_000)?.max(1) as usize,
             mail: mail::Settings::from_env(get)?,
             sso: sso::Settings::from_env(get)?,
+            sso_test_issuer: None,
         })
     }
 

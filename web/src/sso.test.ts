@@ -8,5 +8,7 @@ test("only known results are shown", () => {
 });
 
 test("the wanted page survives", () => {
-  expect(startAddress("/reports/1?year=2026&a=b")).toBe("/api/sso/start?to=%2Freports%2F1%3Fyear%3D2026%26a%3Db");
+  expect(startAddress("zoho", "/reports/1?year=2026&a=b")).toBe(
+    "/api/sso/start?provider=zoho&to=%2Freports%2F1%3Fyear%3D2026%26a%3Db",
+  );
 });

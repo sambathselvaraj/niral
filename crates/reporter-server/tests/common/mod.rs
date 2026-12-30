@@ -65,6 +65,7 @@ impl Server {
             max_rows: 100_000,
             mail: None,
             sso: None,
+            sso_test_issuer: None,
         };
         change(&mut config);
         let app = App::new(config).await.unwrap();

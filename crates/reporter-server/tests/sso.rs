@@ -12,7 +12,7 @@ use common::*;
 use openidconnect::core::{CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey};
 use openidconnect::{JsonWebKeyId, PrivateSigningKey};
 use reporter_server::auth::Role;
-use reporter_server::sso::Settings;
+use reporter_server::sso::{Allow, Settings};
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -81,7 +81,7 @@ impl Idp {
             client_id: "niral".into(),
             client_secret: SECRET.into(),
             name: "Contoso".into(),
-            google_domains: vec![],
+            allow: Allow::Everyone,
             ca_file: None,
             timeout: Duration::from_secs(1),
         }
@@ -89,6 +89,11 @@ impl Idp {
 
     async fn server(&self, name: &str) -> Server {
         Server::with(name, |config| config.sso = Some(self.settings())).await
+    }
+
+    /// A server whose admins set the providers up in the app.
+    async fn open_server(&self, name: &str) -> Server {
+        Server::with(name, |config| config.sso_test_issuer = Some(self.url.clone())).await
     }
 
     fn times_asked(&self, path: &str) -> usize {
@@ -122,7 +127,12 @@ async fn token(
     let encoded: String = "niral:s3cret%2Fwith%2Bsigns".into();
     let login = format!("Basic {}", STANDARD.encode(encoded));
     let no = |why| (StatusCode::BAD_REQUEST, Json(json!({"error": why})));
-    if headers[header::AUTHORIZATION] != *login {
+    let known = match headers.get(header::AUTHORIZATION) {
+        Some(sent) => *sent == *login,
+        // The way Zoho describes.
+        None => form["client_id"] == "niral" && form["client_secret"] == SECRET,
+    };
+    if !known {
         return no("invalid_client");
     }
     let Some(grant) = idp.grants.lock().unwrap().remove(&form["code"]) else {
@@ -172,7 +182,11 @@ impl Visit {
     }
 
     async fn start(idp: &Idp, client: &Client, to: &str) -> Self {
-        let reply = client.get(&format!("/sso/start?to={to}")).await;
+        Self::start_at(idp, client, "fixed", to).await
+    }
+
+    async fn start_at(idp: &Idp, client: &Client, provider: &str, to: &str) -> Self {
+        let reply = client.get(&format!("/sso/start?provider={provider}&to={to}")).await;
         Self::new(idp, location(&reply), &reply)
     }
 
@@ -219,7 +233,17 @@ async fn visit(
     subject: &str,
     change: impl FnOnce(&mut Value),
 ) -> String {
-    let visit = Visit::start(idp, client, "/reports/1").await;
+    visit_at(idp, client, "fixed", subject, change).await
+}
+
+async fn visit_at(
+    idp: &Idp,
+    client: &mut Client,
+    provider: &str,
+    subject: &str,
+    change: impl FnOnce(&mut Value),
+) -> String {
+    let visit = Visit::start_at(idp, client, provider, "/reports/1").await;
     let mut claims = visit.claims(idp, subject);
     change(&mut claims);
     let path = visit.agree(idp, sign(key(), &head(), &claims));
@@ -234,7 +258,8 @@ async fn signing_in() {
     let secret = folder(&admin, "Secret", &[]).await;
 
     let mut maya = server.stranger();
-    assert_eq!(maya.get("/sso").await.ok(), "Contoso");
+    let contoso = json!([{"provider": "fixed", "name": "Contoso"}]);
+    assert_eq!(maya.get("/sso").await.ok(), contoso);
     assert_eq!(visit(&idp, &mut maya, "maya", |_| {}).await, "/reports/1");
     let me = maya.get("/me").await.ok();
     assert_eq!((&me["username"], &me["display_name"]), (&json!("maya"), &json!("MAYA")));
@@ -399,10 +424,10 @@ async fn connecting_an_account() {
     let mut admin = server.user("boss", Role::Admin, true).await;
     let mut ben = server.user("ben", Role::Viewer, false).await;
 
-    let link = json!({"password": PASSWORD});
+    let link = json!({"provider": "fixed", "password": PASSWORD});
     server.stranger().post("/sso/link", link.clone()).await.refused(StatusCode::UNAUTHORIZED, "");
     // An unlocked computer is not enough.
-    let reply = admin.post("/sso/link", json!({"password": "wrong"})).await;
+    let reply = admin.post("/sso/link", json!({"provider": "fixed", "password": "wrong"})).await;
     reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "wrong");
 
     let begin = async |client: &Client| {
@@ -453,7 +478,8 @@ async fn a_second_account_by_mistake() {
     assert_ne!(second, maya.id);
 
     let connect = async |maya: &mut Client| {
-        let reply = maya.post("/sso/link", json!({"password": PASSWORD})).await;
+        let reply =
+            maya.post("/sso/link", json!({"provider": "fixed", "password": PASSWORD})).await;
         let visit = Visit::new(&idp, &text(&reply.json()), &reply);
         let path = visit.agree(&idp, sign(key(), &head(), &visit.claims(&idp, who)));
         visit.back(maya, &path).await
@@ -488,7 +514,9 @@ async fn a_silent_provider_holds_nobody_up() {
     let start = Instant::now();
     let all = (0..8).map(|_| {
         let client = server.stranger();
-        tokio::spawn(async move { location(&client.get("/sso/start").await).to_owned() })
+        tokio::spawn(
+            async move { location(&client.get("/sso/start?provider=fixed").await).to_owned() },
+        )
     });
     for one in all.collect::<Vec<_>>() {
         assert_eq!(one.await.unwrap(), "/?sso=unavailable");
@@ -500,7 +528,8 @@ async fn a_silent_provider_holds_nobody_up() {
 #[tokio::test]
 async fn only_the_right_google_accounts() {
     let idp = Idp::start().await;
-    let settings = Settings { google_domains: vec!["example.com".into()], ..idp.settings() };
+    let settings =
+        Settings { allow: Allow::GoogleDomains(vec!["example.com".into()]), ..idp.settings() };
     let server = Server::with("sso_google", |c| c.sso = Some(settings)).await;
     let mut client = server.stranger();
     // An address at the domain proves nothing: a private account can have one.
@@ -571,19 +600,305 @@ async fn providers_change_and_fail() {
     let settings = Settings { issuer: "http://127.0.0.1:1".into(), ..idp.settings() };
     let server = Server::with("sso_nobody", |c| c.sso = Some(settings)).await;
     let ben = server.user("ben", Role::Viewer, false).await;
-    assert_eq!(location(&ben.get("/sso/start").await), "/?sso=unavailable");
-    let reply = ben.post("/sso/link", json!({"password": PASSWORD})).await;
+    assert_eq!(location(&ben.get("/sso/start?provider=fixed").await), "/?sso=unavailable");
+    let reply = ben.post("/sso/link", json!({"provider": "fixed", "password": PASSWORD})).await;
     reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "try again later");
     // It says it is someone else.
     let settings = Settings { issuer: format!("{}/", idp.url), ..idp.settings() };
     let server = Server::with("sso_other", |c| c.sso = Some(settings)).await;
-    assert_eq!(location(&server.stranger().get("/sso/start").await), "/?sso=unavailable");
+    assert_eq!(
+        location(&server.stranger().get("/sso/start?provider=fixed").await),
+        "/?sso=unavailable"
+    );
 
     // Without a provider there is nothing to find.
     let server = Server::new("sso_none").await;
     let ben = server.user("ben", Role::Viewer, false).await;
-    assert_eq!(ben.get("/sso").await.ok(), Value::Null);
-    for path in ["/sso/start", "/sso/callback?code=x&state=y"] {
-        ben.get(path).await.refused(StatusCode::NOT_FOUND, "");
+    assert_eq!(ben.get("/sso").await.ok(), json!([]));
+    for provider in ["fixed", "google", "microsoft", "zoho"] {
+        let reply = ben.get(&format!("/sso/start?provider={provider}")).await;
+        assert_eq!(location(&reply), "/?sso=unavailable");
     }
+    let reply = ben.get("/sso/callback?code=x&state=y").await;
+    assert_eq!(location(&reply), "/?sso=expired");
+}
+
+const TENANT: &str = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+
+fn organization(provider: &str) -> Value {
+    match provider {
+        "google" => json!({"provider": "google", "domains": ["example.com"]}),
+        "microsoft" => json!({"provider": "microsoft", "tenant": TENANT}),
+        _ => json!({"provider": "zoho", "region": "in", "domains": ["example.com"]}),
+    }
+}
+
+fn setup(provider: &str) -> Value {
+    json!({"enabled": true, "client_id": "niral", "client_secret": SECRET,
+           "organization": organization(provider)})
+}
+
+async fn choices(client: &Client) -> Vec<String> {
+    let all = client.get("/sso").await.ok();
+    all.as_array().unwrap().iter().map(|c| text(&c["provider"])).collect()
+}
+
+#[tokio::test]
+async fn admins_set_up_providers() {
+    let idp = Idp::start().await;
+    let server = idp.open_server("sso_setup").await;
+    let admin = server.user("boss", Role::Admin, true).await;
+    let designer = server.user("dora", Role::Designer, true).await;
+    let viewer = server.user("vik", Role::Viewer, false).await;
+    let stranger = server.stranger();
+
+    // Nobody else can look, change or remove, and that they tried leaves nothing behind.
+    for (client, status) in [
+        (&designer, StatusCode::FORBIDDEN),
+        (&viewer, StatusCode::FORBIDDEN),
+        (&stranger, StatusCode::UNAUTHORIZED),
+    ] {
+        client.get("/sso/settings").await.refused(status, "");
+        client.put("/sso/settings", setup("google")).await.refused(status, "");
+        client.call("DELETE", "/sso/settings/google", Value::Null).await.refused(status, "");
+    }
+    let all = admin.get("/sso/settings").await.ok();
+    assert_eq!(all["providers"], json!([]));
+    assert_eq!(all["callback"], format!("{ORIGIN}/api/sso/callback"));
+
+    // The sign-in page offers what is turned on, and only that.
+    assert_eq!(choices(&stranger).await, [""; 0]);
+    for provider in ["zoho", "google", "microsoft"] {
+        admin.put("/sso/settings", setup(provider)).await.ok();
+    }
+    assert_eq!(choices(&stranger).await, ["google", "microsoft", "zoho"]);
+    let mut off = setup("microsoft");
+    off["enabled"] = json!(false);
+    off.as_object_mut().unwrap().remove("client_secret");
+    admin.put("/sso/settings", off).await.ok();
+    assert_eq!(choices(&stranger).await, ["google", "zoho"]);
+    let reply = stranger.get("/sso/start?provider=microsoft").await;
+    assert_eq!(location(&reply), "/?sso=unavailable");
+    // What strangers see says nothing about the settings.
+    let public = stranger.get("/sso").await.ok();
+    assert_eq!(public[0], json!({"provider": "google", "name": "Google"}));
+
+    // Admins do not get the secret back either, and the database only has it encrypted.
+    let reply = admin.get("/sso/settings").await;
+    let shown = String::from_utf8(reply.bytes.clone()).unwrap();
+    assert!(shown.contains("niral") && !shown.contains(SECRET), "{shown}");
+    assert_eq!(reply.ok()["providers"][1]["enabled"], false);
+    let rows: Vec<(Vec<u8>, String)> =
+        sqlx::query_as("SELECT secret, sso_providers::text FROM sso_providers")
+            .fetch_all(&server.app.db)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 3);
+    for (sealed, row) in &rows {
+        assert!(!sealed.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()));
+        assert!(!row.contains(SECRET), "{row}");
+    }
+
+    let delete = admin.call("DELETE", "/sso/settings/google", Value::Null).await;
+    delete.ok();
+    assert_eq!(choices(&stranger).await, ["zoho"]);
+    let again = admin.call("DELETE", "/sso/settings/google", Value::Null).await;
+    again.refused(StatusCode::NOT_FOUND, "");
+}
+
+#[tokio::test]
+async fn unsafe_settings_are_refused() {
+    let idp = Idp::start().await;
+    let server = idp.open_server("sso_unsafe").await;
+    let admin = server.user("boss", Role::Admin, true).await;
+    let refused = async |provider: &str, change: &dyn Fn(&mut Value), why: &str| {
+        let mut form = setup(provider);
+        change(&mut form);
+        let reply = admin.put("/sso/settings", form).await;
+        reply.refused(StatusCode::UNPROCESSABLE_ENTITY, why);
+    };
+    // Without a limit, everyone in the world could have an account here.
+    refused("google", &|f| f["organization"]["domains"] = json!([]), "anyone").await;
+    refused("zoho", &|f| f["organization"]["domains"] = json!([" "]), "anyone").await;
+    for tenant in ["", "common", "organizations", "consumers", "contoso.com"] {
+        refused("microsoft", &|f| f["organization"]["tenant"] = json!(tenant), "tenant ID").await;
+    }
+    let private = "9188040d-6c67-4c5b-b112-36a304b66dad";
+    refused("microsoft", &|f| f["organization"]["tenant"] = json!(private), "private").await;
+    refused("google", &|f| f["client_secret"] = json!(" "), "client secret").await;
+    refused("google", &|f| f["client_id"] = json!(""), "client ID").await;
+    assert_eq!(admin.get("/sso/settings").await.ok()["providers"], json!([]));
+
+    // A stored secret stays with the settings it was entered for.
+    admin.put("/sso/settings", setup("google")).await.ok();
+    let no_secret = |f: &mut Value| {
+        f.as_object_mut().unwrap().remove("client_secret");
+        f["client_id"] = json!("another");
+    };
+    refused("google", &no_secret, "again").await;
+
+    // A secret that was moved to another provider, or whose key is gone, opens nothing.
+    admin.put("/sso/settings", setup("zoho")).await.ok();
+    let sql = "UPDATE sso_providers SET revision = gen_random_uuid(),
+        secret = (SELECT secret FROM sso_providers WHERE provider = 'google')
+        WHERE provider = 'zoho'";
+    sqlx::query(sql).execute(&server.app.db).await.unwrap();
+    let all = admin.get("/sso/settings").await.ok();
+    assert_eq!(all["providers"][0]["secret_lost"], false);
+    assert_eq!(all["providers"][1]["secret_lost"], true);
+    let reply = admin.get("/sso/start?provider=zoho").await;
+    assert_eq!(location(&reply), "/?sso=unavailable");
+    // The others go on working.
+    Visit::start_at(&idp, &admin, "google", "/").await;
+}
+
+#[tokio::test]
+async fn settings_apply_at_once() {
+    let idp = Idp::start().await;
+    let server = idp.open_server("sso_at_once").await;
+    let admin = server.user("boss", Role::Admin, true).await;
+    let mut maya = server.stranger();
+    let hd = |domain: &'static str| move |c: &mut Value| c["hd"] = json!(domain);
+
+    let mut form = setup("google");
+    form["client_secret"] = json!("wrong");
+    admin.put("/sso/settings", form).await.ok();
+    let end = visit_at(&idp, &mut maya, "google", "maya", hd("example.com")).await;
+    assert_eq!(end, "/?sso=failed");
+    admin.put("/sso/settings", setup("google")).await.ok();
+    let end = visit_at(&idp, &mut maya, "google", "maya", hd("example.com")).await;
+    assert_eq!(end, "/reports/1");
+    let end = visit_at(&idp, &mut maya, "google", "x", |_| {}).await;
+    assert_eq!(end, "/?sso=wrong_domain");
+
+    // Another domain, with the secret that is already there.
+    let mut form = setup("google");
+    form.as_object_mut().unwrap().remove("client_secret");
+    form["organization"]["domains"] = json!(["@Other.test"]);
+    admin.put("/sso/settings", form).await.ok();
+    let end = visit_at(&idp, &mut maya, "google", "maya", hd("example.com")).await;
+    assert_eq!(end, "/?sso=wrong_domain");
+    let end = visit_at(&idp, &mut maya, "google", "maya", hd("other.test")).await;
+    assert_eq!(end, "/reports/1");
+
+    // Turned off while someone is at the provider. The other provider does not step in.
+    admin.put("/sso/settings", setup("microsoft")).await.ok();
+    let visit = Visit::start_at(&idp, &maya, "google", "/").await;
+    let mut claims = visit.claims(&idp, "maya");
+    claims["hd"] = json!("other.test");
+    let path = visit.agree(&idp, sign(key(), &head(), &claims));
+    admin.call("DELETE", "/sso/settings/google", Value::Null).await.ok();
+    let mut other = server.stranger();
+    let forced = format!("{path}&provider=microsoft");
+    assert_eq!(visit.back(&mut other, &forced).await, "/?sso=unavailable");
+    assert_eq!(other.cookie, None);
+
+    // Microsoft accounts need no domain, because the tenant is checked.
+    let end = visit_at(&idp, &mut other, "microsoft", "ann", |_| {}).await;
+    assert_eq!(end, "/reports/1");
+    // Another service never opens the account of the first, even with the same username.
+    let same = |c: &mut Value| c["preferred_username"] = json!("maya");
+    let end = visit_at(&idp, &mut server.stranger(), "microsoft", "maya-ms", same).await;
+    assert_eq!(end, "/?sso=name_taken");
+    let tenant = |c: &mut Value| c["iss"] = json!("https://login.microsoftonline.com/x/v2.0");
+    let end = visit_at(&idp, &mut other, "microsoft", "ann", tenant).await;
+    assert_eq!(end, "/?sso=failed");
+
+    // Someone with a password connects the provider of their choice.
+    let link = json!({"provider": "microsoft", "password": PASSWORD});
+    let reply = admin.post("/sso/link", link).await;
+    let visit = Visit::new(&idp, &text(&reply.json()), &reply);
+    let path = visit.agree(&idp, sign(key(), &head(), &visit.claims(&idp, "boss")));
+    let mut admin = admin;
+    assert_eq!(visit.back(&mut admin, &path).await, "/?sso=linked");
+}
+
+#[tokio::test]
+async fn zoho_accounts() {
+    let idp = Idp::start().await;
+    let server = idp.open_server("sso_zoho").await;
+    let admin = server.user("boss", Role::Admin, true).await;
+    admin.put("/sso/settings", setup("zoho")).await.ok();
+    let mut maya = server.stranger();
+    // As in Zoho's documentation: no username, no nonce, and an issuer without its scheme.
+    let bare = idp.url.strip_prefix("http://").unwrap().to_owned();
+    let base = |c: &mut Value| {
+        let claims = c.as_object_mut().unwrap();
+        claims.remove("preferred_username");
+        claims.remove("nonce");
+        c["iss"] = json!(bare);
+        c["azp"] = json!("niral");
+        c["email"] = json!("maya@Example.com");
+        c["email_verified"] = json!(true);
+    };
+    assert_eq!(visit_at(&idp, &mut maya, "zoho", "7.1", base).await, "/reports/1");
+    let me = maya.get("/me").await.ok();
+    assert_eq!((&me["username"], &me["role"]), (&json!("maya@Example.com"), &json!("viewer")));
+
+    // The same person, also when Zoho follows the standard more closely.
+    let full = |c: &mut Value| {
+        let nonce = c["nonce"].clone();
+        base(c);
+        c["nonce"] = nonce;
+        c["iss"] = json!(idp.url);
+    };
+    let mut again = server.stranger();
+    assert_eq!(visit_at(&idp, &mut again, "zoho", "7.1", full).await, "/reports/1");
+    assert_eq!(again.get("/me").await.ok()["id"], me["id"]);
+
+    let now = chrono::Utc::now().timestamp();
+    let mut client = server.stranger();
+    for (claim, value, end) in [
+        ("iss", json!("accounts.zoho.evil.test"), "failed"),
+        ("iss", json!(format!("https://{bare}")), "failed"),
+        ("aud", json!("another-app"), "failed"),
+        ("aud", json!(["niral", "another-app"]), "failed"),
+        ("azp", json!("another-app"), "failed"),
+        ("exp", json!(now - 1), "failed"),
+        ("nonce", json!("another"), "failed"),
+        ("sub", json!(""), "failed"),
+        ("email_verified", json!(false), "failed"),
+        ("email_verified", Value::Null, "failed"),
+        ("email", Value::Null, "failed"),
+        ("email", json!("x@evil.test"), "wrong_domain"),
+        ("email", json!("x@example.com.evil.test"), "wrong_domain"),
+        ("email", json!("x@example.com@evil.test"), "wrong_domain"),
+        ("email", json!("example.com"), "wrong_domain"),
+    ] {
+        let change = |c: &mut Value| {
+            base(c);
+            c[claim] = value.clone();
+        };
+        let got = visit_at(&idp, &mut client, "zoho", "8", change).await;
+        assert_eq!(got, format!("/?sso={end}"), "{claim}: {value}");
+    }
+
+    let visit = Visit::start_at(&idp, &client, "zoho", "/").await;
+    let mut claims = visit.claims(&idp, "7.1");
+    base(&mut claims);
+    let good = sign(key(), &head(), &claims);
+    let parts: Vec<_> = good.split('.').collect();
+    let none = URL_SAFE_NO_PAD.encode(json!({"alg": "none"}).to_string());
+    for (what, token) in [
+        ("another key", sign(&make_key("one"), &head(), &claims)),
+        ("a key nobody knows", sign(key(), &json!({"alg": "RS256", "kid": "x"}), &claims)),
+        ("unsigned", format!("{none}.{}.", parts[1])),
+        ("unsigned, with the signature", format!("{none}.{}.{}", parts[1], parts[2])),
+        ("another method", sign(key(), &json!({"alg": "HS256", "kid": "one"}), &claims)),
+        ("too many parts", format!("{good}.x")),
+        ("nonsense", "x".into()),
+    ] {
+        let path = visit.agree(&idp, token);
+        assert_eq!(visit.back(&mut client, &path).await, "/?sso=failed", "{what}");
+    }
+    assert_eq!(client.cookie, None);
+
+    // Zoho changes its keys.
+    let new = make_key("two");
+    *idp.keys.lock().unwrap() = vec![json!(new.as_verification_key())];
+    let token = sign(&new, &json!({"alg": "RS256", "kid": "two"}), &claims);
+    let path = visit.agree(&idp, token);
+    assert_eq!(visit.back(&mut client, &path).await, "/");
+    // Each code works once, and only with the proof of who asked for it.
+    assert_eq!(visit.back(&mut client, &path).await, "/?sso=failed");
 }

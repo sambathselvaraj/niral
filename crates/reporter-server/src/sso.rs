@@ -1,8 +1,9 @@
-//! Signing in through the organization's own identity provider, with OpenID Connect.
+//! Signing in through identity providers, with OpenID Connect. `sso_settings.rs` has those that
+//! admins set up in the app. One more can come from the environment.
 
 use crate::auth::{self, User};
 use crate::error::{ApiError, ApiResult};
-use crate::{App, access, crypto};
+use crate::{App, access, crypto, sso_settings, zoho};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header::{LOCATION, SET_COOKIE};
@@ -23,8 +24,9 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
+use std::collections::HashMap;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,7 +40,42 @@ const MAX_ANSWER: usize = 1_000_000;
 const KEEP_METADATA: Duration = Duration::from_secs(3600);
 /// After a failure, everyone who asks within this time is told so at once.
 const KEEP_FAILURE: Duration = Duration::from_secs(5);
-const GOOGLE: &str = "https://accounts.google.com";
+pub const GOOGLE: &str = "https://accounts.google.com";
+
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum SsoProvider {
+    Google,
+    Microsoft,
+    Zoho,
+    /// The one from the environment.
+    Fixed,
+}
+
+impl SsoProvider {
+    pub fn code(self) -> &'static str {
+        match self {
+            SsoProvider::Google => "google",
+            SsoProvider::Microsoft => "microsoft",
+            SsoProvider::Zoho => "zoho",
+            SsoProvider::Fixed => "fixed",
+        }
+    }
+}
+
+/// Whose accounts may sign in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Allow {
+    /// Everyone the provider lets through.
+    Everyone,
+    /// Accounts of these Google Workspace domains.
+    GoogleDomains(Vec<String>),
+    /// Zoho accounts with a confirmed email address at these domains. Zoho does not tell which
+    /// organization an account belongs to.
+    ZohoDomains(Vec<String>),
+}
 
 #[derive(Clone)]
 pub struct Settings {
@@ -47,8 +84,7 @@ pub struct Settings {
     pub client_secret: String,
     /// What people call the provider.
     pub name: String,
-    /// Google Workspace domains whose accounts may sign in. Empty with other providers.
-    pub google_domains: Vec<String>,
+    pub allow: Allow,
     /// Trusted besides the usual authorities, for a provider with its own.
     pub ca_file: Option<PathBuf>,
     /// The longest wait for one answer of the provider.
@@ -66,17 +102,22 @@ impl Settings {
                 None => Ok(None),
             };
         };
+        let google_domains: Vec<_> = get("REPORTER_OIDC_GOOGLE_DOMAINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|d| d.trim().to_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect();
         Ok(Some(Settings {
             issuer,
             client_id: need("REPORTER_OIDC_CLIENT_ID")?,
             client_secret: need("REPORTER_OIDC_CLIENT_SECRET")?,
             name: get("REPORTER_OIDC_NAME").unwrap_or_else(|| "single sign-on".into()),
-            google_domains: get("REPORTER_OIDC_GOOGLE_DOMAINS")
-                .unwrap_or_default()
-                .split(',')
-                .map(|d| d.trim().to_lowercase())
-                .filter(|d| !d.is_empty())
-                .collect(),
+            allow: if google_domains.is_empty() {
+                Allow::Everyone
+            } else {
+                Allow::GoogleDomains(google_domains)
+            },
             ca_file: get("REPORTER_OIDC_CA_FILE").map(Into::into),
             timeout: Duration::from_secs(10),
         }))
@@ -181,15 +222,24 @@ impl Provider {
         if !secure && !(local && issuer.url().scheme() == "http") {
             return Err("REPORTER_OIDC_ISSUER must start with https://".into());
         }
-        if settings.issuer.trim_end_matches('/') == GOOGLE && settings.google_domains.is_empty() {
+        if settings.issuer.trim_end_matches('/') == GOOGLE && settings.allow == Allow::Everyone {
             return Err("set REPORTER_OIDC_GOOGLE_DOMAINS to your Workspace domain, or anyone \
                         with a Google account could sign in"
                 .into());
         }
-        let redirect = RedirectUrl::new(format!("{public_url}/api/sso/callback"))
+        let redirect = RedirectUrl::new(callback_address(public_url))
             .map_err(|_| "REPORTER_PUBLIC_URL is not a web address")?;
         let http = Http::new(&settings, secure)?;
         Ok(Provider { settings, issuer, redirect, http, metadata: Mutex::default() })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.settings.name
+    }
+
+    /// Whether it can be reached, and is who it should be.
+    pub async fn answers(&self) -> bool {
+        self.metadata(true).await.is_ok()
     }
 
     async fn metadata(&self, fresh: bool) -> Result<CoreProviderMetadata, SsoResult> {
@@ -228,6 +278,9 @@ impl Provider {
 
     /// Exchanges the code for a signed statement of who signed in, and checks it.
     async fn identify(&self, flow: &Flow, code: String) -> Result<Identity, SsoResult> {
+        if let Allow::ZohoDomains(domains) = &self.settings.allow {
+            return self.identify_at_zoho(domains, flow, code).await;
+        }
         let mut client = self.client(false).await?;
         let request = client.exchange_code(AuthorizationCode::new(code)).map_err(refused)?;
         let answer = request
@@ -256,10 +309,11 @@ impl Provider {
         let claims = claims.map_err(|e| refused(reasons(&e)))?;
 
         // An email address proves nothing here: private Google accounts can have any.
-        let allowed = &self.settings.google_domains;
-        let domain = claims.additional_claims().hd.as_ref().map(|d| d.to_lowercase());
-        if !allowed.is_empty() && !domain.is_some_and(|d| allowed.contains(&d)) {
-            return Err(SsoResult::WrongDomain);
+        if let Allow::GoogleDomains(allowed) = &self.settings.allow {
+            let domain = claims.additional_claims().hd.as_ref().map(|d| d.to_lowercase());
+            if !domain.is_some_and(|d| allowed.contains(&d)) {
+                return Err(SsoResult::WrongDomain);
+            }
         }
 
         let mut username = claims.preferred_username().map(|n| n.to_string());
@@ -285,6 +339,90 @@ impl Provider {
             name: name.unwrap_or_default(),
         })
     }
+
+    async fn identify_at_zoho(
+        &self,
+        domains: &[String],
+        flow: &Flow,
+        code: String,
+    ) -> Result<Identity, SsoResult> {
+        let mut metadata = self.metadata(false).await?;
+        let address = metadata.token_endpoint().ok_or_else(|| refused("no token endpoint"))?;
+        let client = (self.settings.client_id.as_str(), self.settings.client_secret.as_str());
+        let request =
+            zoho::token_request(address.as_str(), client, &self.redirect, &code, &flow.verifier)
+                .map_err(refused)?;
+        let answer = self.http.send(request).await.map_err(|e| {
+            tracing::error!("the sign-in provider cannot be reached: {e}");
+            SsoResult::Unavailable
+        })?;
+        // Without the cause, which could quote from the secret answer.
+        let status = answer.status();
+        let answer: zoho::Answer = serde_json::from_slice(answer.body())
+            .map_err(|_| refused(format!("Zoho answered {status}, and not as expected")))?;
+        let token = answer.id_token.ok_or_else(|| {
+            let error = answer.error.unwrap_or_else(|| "there is no ID token".into());
+            refused(format!("Zoho answered {status}: {error}"))
+        })?;
+        let look = |metadata: &CoreProviderMetadata| {
+            let expected = zoho::Expected {
+                issuer: &self.settings.issuer,
+                client_id: &self.settings.client_id,
+                nonce: &flow.nonce,
+                now: Utc::now().timestamp(),
+            };
+            zoho::check(&token, metadata.jwks(), expected)
+        };
+        let mut person = look(&metadata);
+        if person == Err(zoho::Refusal::UnknownKey) {
+            // Providers change their keys now and then.
+            metadata = self.metadata(true).await?;
+            person = look(&metadata);
+        }
+        let person = person.map_err(|e| match e {
+            zoho::Refusal::UnknownKey => refused("the ID token is signed with an unknown key"),
+            zoho::Refusal::Because(reason) => refused(reason),
+        })?;
+        let domain = person.email.rsplit_once('@').map(|(_, d)| d.to_lowercase());
+        if !domain.is_some_and(|d| domains.contains(&d)) {
+            return Err(SsoResult::WrongDomain);
+        }
+        Ok(Identity {
+            // In one form, whichever the token has.
+            issuer: self.settings.issuer.clone(),
+            subject: person.subject,
+            name: person.name.unwrap_or_default(),
+            username: person.email,
+        })
+    }
+}
+
+pub fn callback_address(public_url: &str) -> String {
+    format!("{public_url}/api/sso/callback")
+}
+
+/// Everyone who can say who somebody is.
+pub struct Providers {
+    pub fixed: Option<Arc<Provider>>,
+    /// Those set up in the app, each with the revision of its settings.
+    pub ready: Mutex<HashMap<SsoProvider, (Uuid, Arc<Provider>)>>,
+}
+
+impl Providers {
+    pub fn new(fixed: Option<Provider>) -> Self {
+        Providers { fixed: fixed.map(Arc::new), ready: Mutex::default() }
+    }
+}
+
+async fn provider(app: &App, wanted: SsoProvider) -> Result<Arc<Provider>, SsoResult> {
+    let found = match wanted {
+        SsoProvider::Fixed => app.sso.fixed.clone().ok_or(ApiError::NotFound),
+        _ => sso_settings::provider(app, wanted).await,
+    };
+    found.map_err(|e| {
+        tracing::warn!("sign-in with {} cannot be used: {e}", wanted.code());
+        SsoResult::Unavailable
+    })
 }
 
 /// Notes the reason for the admin. The person only learns that it did not work. Quoted,
@@ -295,7 +433,7 @@ fn refused(reason: impl std::fmt::Display) -> SsoResult {
     SsoResult::Failed
 }
 
-fn reasons(error: &dyn Error) -> String {
+pub fn reasons(error: &dyn Error) -> String {
     let mut text = error.to_string();
     let mut next = error.source();
     while let Some(e) = next {
@@ -312,30 +450,35 @@ struct Http(reqwest::Client);
 #[error("{0}")]
 struct HttpError(String);
 
+/// What encrypted connections to other servers use. `ca_file` has certificates to trust besides
+/// the usual ones.
+pub fn tls(ca_file: Option<&Path>) -> Result<rustls::ClientConfig, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(path) = ca_file {
+        let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let mut found = false;
+        for certificate in CertificateDer::pem_file_iter(path).map_err(|e| fail(&e))? {
+            roots.add(certificate.map_err(|e| fail(&e))?).map_err(|e| fail(&e))?;
+            found = true;
+        }
+        if !found {
+            return Err(fail(&"there is no certificate in this file"));
+        }
+    }
+    // Named, because the program holds two crypto libraries and rustls would not choose.
+    let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(crypto)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 impl Http {
     fn new(settings: &Settings, https_only: bool) -> Result<Self, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if let Some(path) = &settings.ca_file {
-            let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-            let mut found = false;
-            for certificate in CertificateDer::pem_file_iter(path).map_err(|e| fail(&e))? {
-                roots.add(certificate.map_err(|e| fail(&e))?).map_err(|e| fail(&e))?;
-                found = true;
-            }
-            if !found {
-                return Err(fail(&"there is no certificate in this file"));
-            }
-        }
-        // Named, because the program holds two crypto libraries and rustls would not choose.
-        let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(crypto)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
         let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
+            .tls_backend_preconfigured(tls(settings.ca_file.as_deref())?)
             .https_only(https_only)
             // A redirect could take the client secret somewhere else.
             .redirect(reqwest::redirect::Policy::none())
@@ -383,6 +526,8 @@ struct Identity {
 /// so that strangers cannot fill the database and a callback only works where it started.
 #[derive(Serialize, Deserialize)]
 struct Flow {
+    /// Who must answer. Never taken from the address, where anyone could change it.
+    provider: SsoProvider,
     state: String,
     nonce: String,
     verifier: String,
@@ -411,11 +556,11 @@ fn open_flow(app: &App, headers: &HeaderMap) -> Option<Flow> {
 /// Where to send the browser, and the cookie it needs for the way back.
 async fn begin(
     app: &App,
-    provider: &Provider,
+    wanted: SsoProvider,
     link: Option<Uuid>,
     to: String,
 ) -> Result<(String, Header), SsoResult> {
-    let client = provider.client(false).await?;
+    let client = provider(app, wanted).await?.client(false).await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let (url, state, nonce) = client
         .authorize_url(
@@ -428,6 +573,7 @@ async fn begin(
         .set_pkce_challenge(challenge)
         .url();
     let flow = Flow {
+        provider: wanted,
         state: state.into_secret(),
         nonce: nonce.secret().clone(),
         verifier: verifier.into_secret(),
@@ -446,7 +592,7 @@ fn local_page(to: Option<String>) -> String {
     to.filter(|t| {
         t.starts_with('/')
             && !t.starts_with("//")
-            && t.len() <= 1000
+            && t.len() <= 2000
             // Browsers read a backslash as a slash, and skip tabs and line breaks.
             && t.chars().all(|c| c.is_ascii_graphic() && c != '\\')
     })
@@ -461,26 +607,40 @@ fn show(result: SsoResult) -> String {
     format!("/?sso={}", result.code())
 }
 
-/// What the provider is called, or nothing without one. For the sign-in page.
-pub async fn info(State(app): State<Arc<App>>) -> Json<Option<String>> {
-    Json(app.sso.as_ref().map(|p| p.settings.name.clone()))
+/// One way to sign in.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct SsoChoice {
+    provider: SsoProvider,
+    name: String,
+}
+
+/// Only those that are turned on. For the sign-in page.
+pub async fn info(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<SsoChoice>>> {
+    let own = sso_settings::enabled(&app).await?;
+    let own = own.into_iter().map(|(p, name)| SsoChoice { provider: p, name: name.into() });
+    let fixed = app.sso.fixed.iter();
+    let fixed =
+        fixed.map(|p| SsoChoice { provider: SsoProvider::Fixed, name: p.name().to_owned() });
+    Ok(Json(own.chain(fixed).collect()))
 }
 
 #[derive(Deserialize)]
 pub struct Start {
+    provider: SsoProvider,
     to: Option<String>,
 }
 
-pub async fn start(State(app): State<Arc<App>>, Query(start): Query<Start>) -> ApiResult<Response> {
-    let provider = app.sso.as_ref().ok_or(ApiError::NotFound)?;
-    Ok(match begin(&app, provider, None, local_page(start.to)).await {
+pub async fn start(State(app): State<Arc<App>>, Query(start): Query<Start>) -> Response {
+    match begin(&app, start.provider, None, local_page(start.to)).await {
         Ok((url, cookie)) => redirect(url, vec![cookie]),
         Err(result) => redirect(show(result), vec![]),
-    })
+    }
 }
 
 #[derive(Deserialize)]
 pub struct Link {
+    provider: SsoProvider,
     password: String,
 }
 
@@ -491,12 +651,12 @@ pub async fn link(
     user: User,
     Json(form): Json<Link>,
 ) -> ApiResult<Response> {
-    let provider = app.sso.as_ref().ok_or(ApiError::NotFound)?;
     if user.linked {
         return Err(ApiError::Conflict("this account is already connected".into()));
     }
     auth::need_password(&app, &user, form.password).await?;
-    let (url, cookie) = begin(&app, provider, Some(user.id), "/".into()).await.map_err(|_| {
+    let begun = begin(&app, form.provider, Some(user.id), "/".into()).await;
+    let (url, cookie) = begun.map_err(|_| {
         ApiError::Invalid("the sign-in service cannot be used now; try again later".into())
     })?;
     Ok((AppendHeaders([cookie]), Json(url)).into_response())
@@ -507,6 +667,9 @@ pub struct Reply {
     state: Option<String>,
     code: Option<String>,
     error: Option<String>,
+    /// Where Zoho keeps the account of this person.
+    #[serde(rename = "accounts-server")]
+    accounts_server: Option<String>,
 }
 
 /// The provider sends the browser here.
@@ -514,23 +677,21 @@ pub async fn callback(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(reply): Query<Reply>,
-) -> ApiResult<Response> {
-    let provider = app.sso.as_ref().ok_or(ApiError::NotFound)?;
+) -> Response {
     let mut cookies = vec![flow_cookie(&app, "", 0)];
-    let to = match finish(&app, provider, &headers, reply).await {
+    let to = match finish(&app, &headers, reply).await {
         Ok((to, session)) => {
             cookies.extend(session);
             to
         }
         Err(result) => show(result),
     };
-    Ok(redirect(to, cookies))
+    redirect(to, cookies)
 }
 
 /// The next page, and the cookie of a new session.
 async fn finish(
     app: &App,
-    provider: &Provider,
     headers: &HeaderMap,
     reply: Reply,
 ) -> Result<(String, Option<Header>), SsoResult> {
@@ -541,6 +702,16 @@ async fn finish(
     if let Some(error) = reply.error {
         refused(error);
         return Err(SsoResult::Denied);
+    }
+    // It may have been turned off in the meantime.
+    let provider = provider(app, flow.provider).await?;
+    if let Some(place) = reply.accounts_server
+        && flow.provider == SsoProvider::Zoho
+        && place.trim_end_matches('/') != provider.settings.issuer
+    {
+        // Only a hint for the admin. A secret never goes to an address from outside.
+        let place: String = place.chars().take(100).collect();
+        tracing::warn!("this account is kept at {place:?}, not {}", provider.settings.issuer);
     }
     let identity = provider.identify(&flow, reply.code.ok_or(SsoResult::Expired)?).await?;
     if let Some(id) = flow.link {
@@ -626,7 +797,7 @@ mod tests {
             client_id: "id".into(),
             client_secret: "secret".into(),
             name: "Test".into(),
-            google_domains: vec![],
+            allow: Allow::Everyone,
             ca_file: None,
             timeout: Duration::from_secs(1),
         }
@@ -645,7 +816,10 @@ mod tests {
             assert!(new(settings(google)).unwrap_err().contains("GOOGLE_DOMAINS"));
         }
         let domains = vec!["example.com".into()];
-        assert_eq!(new(Settings { google_domains: domains, ..settings(GOOGLE) }), Ok(()));
+        assert_eq!(
+            new(Settings { allow: Allow::GoogleDomains(domains), ..settings(GOOGLE) }),
+            Ok(())
+        );
         let missing = Some("/nowhere/ca.pem".into());
         let error = new(Settings { ca_file: missing, ..settings("https://login.test") });
         assert!(error.unwrap_err().starts_with("/nowhere/ca.pem: "));
@@ -685,7 +859,7 @@ mod tests {
         ] {
             assert_eq!(local_page(Some(bad.into())), "/", "{bad:?}");
         }
-        assert_eq!(local_page(Some("/x".repeat(600))), "/");
+        assert_eq!(local_page(Some("/x".repeat(1100))), "/");
         assert_eq!(local_page(None), "/");
     }
 }

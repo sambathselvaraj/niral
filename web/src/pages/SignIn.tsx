@@ -5,6 +5,7 @@ import { BRAND } from "../brand";
 import { setMe } from "../session";
 import { clearResult, lastResult, startAddress, useSso } from "../sso";
 import type { User } from "../types";
+import { BrandIcon } from "../ui/BrandIcon";
 import { Button, canSubmit, Checkbox, ErrorNote, Field, Logo, useTitle } from "../ui";
 
 export function SignIn() {
@@ -75,10 +76,20 @@ export function SignIn() {
             {busy ? "Signing in…" : "Sign in"}
           </Button>
         </form>
-        {sso && (
+        {sso.length > 0 && (
           <>
             <p className="or">or</p>
-            <Button href={startAddress(location.pathname + location.search)}>{`Sign in with ${sso}`}</Button>
+            <div className="stack tight">
+              {sso.map(({ provider, name }) => (
+                <Button
+                  key={provider}
+                  href={startAddress(provider, location.pathname + location.search)}
+                  icon={<BrandIcon provider={provider} />}
+                >
+                  {`Sign in with ${name}`}
+                </Button>
+              ))}
+            </div>
           </>
         )}
       </div>

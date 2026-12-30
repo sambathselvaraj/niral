@@ -29,18 +29,17 @@ pub fn hash_token(token: &str) -> Vec<u8> {
 }
 
 /// Encrypts a secret. `owner` is not secret, but the same value is needed to decrypt, so a
-/// secret cannot be moved to another connection.
+/// secret cannot be moved to another owner.
 pub fn encrypt(key: &[u8; 32], owner: &[u8], secret: &str) -> Result<Vec<u8>, String> {
     let nonce = random::<NONCE>()?;
     let sealed = XChaCha20Poly1305::new(&(*key).into())
         .encrypt(&XNonce::from(nonce), Payload { msg: secret.as_bytes(), aad: owner })
-        .map_err(|_| "the password could not be encrypted")?;
+        .map_err(|_| "the secret could not be encrypted")?;
     Ok([nonce.as_slice(), &sealed].concat())
 }
 
 pub fn decrypt(key: &[u8; 32], owner: &[u8], sealed: &[u8]) -> Result<String, String> {
-    let failed =
-        || "the stored password cannot be read; was REPORTER_SECRET_KEY changed?".to_owned();
+    let failed = || "the stored secret cannot be read; was REPORTER_SECRET_KEY changed?".to_owned();
     let (nonce, sealed) = sealed.split_first_chunk::<NONCE>().ok_or_else(failed)?;
     let plain = XChaCha20Poly1305::new(&(*key).into())
         .decrypt(&XNonce::from(*nonce), Payload { msg: sealed, aad: owner })

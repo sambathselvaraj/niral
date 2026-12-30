@@ -14,7 +14,9 @@ pub mod mail;
 pub mod runs;
 pub mod schedules;
 pub mod sso;
+mod sso_settings;
 pub mod timing;
+mod zoho;
 
 pub use error::{ApiError, ApiResult};
 
@@ -43,14 +45,14 @@ pub struct App {
     active: runs::Active,
     /// How many emails with their files may be under way at once.
     mailing: Semaphore,
-    sso: Option<sso::Provider>,
+    sso: sso::Providers,
 }
 
 impl App {
     /// Connects, updates the database schema and prepares the data folder.
     pub async fn new(config: Config) -> Result<Arc<Self>, String> {
         let provider = |settings| sso::Provider::new(settings, &config.public_url);
-        let sso = config.sso.clone().map(provider).transpose()?;
+        let sso = sso::Providers::new(config.sso.clone().map(provider).transpose()?);
         let db = PgPoolOptions::new()
             .max_connections(10)
             .connect(&config.database_url)
@@ -137,6 +139,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sso/start", get(sso::start))
         .route("/sso/link", post(sso::link))
         .route("/sso/callback", get(sso::callback))
+        .route("/sso/settings", get(sso_settings::show).put(sso_settings::save))
+        .route("/sso/settings/{provider}", delete(sso_settings::delete))
         .route("/me", get(auth::me))
         .route("/me/password", put(auth::change_password))
         .route("/fonts", get(font_families))
@@ -233,6 +237,8 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     reporter_engine::Problem::export_all(&config)?;
     auth::User::export_all(&config)?;
     sso::SsoResult::export_all(&config)?;
+    sso::SsoChoice::export_all(&config)?;
+    sso_settings::SsoSettings::export_all(&config)?;
     connections::Listed::export_all(&config)?;
     reporter_data::browse::TableList::export_all(&config)?;
     reporter_data::browse::TableDetails::export_all(&config)?;

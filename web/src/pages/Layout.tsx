@@ -2,16 +2,17 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, FolderClosed, History, Plug, Plus, UserRound, Users } from "lucide-react";
+import { CalendarClock, FolderClosed, History, KeyRound, Plug, Plus, UserRound, Users } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
 import { BRAND } from "../brand";
 import { setMe, useFolders, useUser } from "../session";
 import { clearResult, lastResult, useSso } from "../sso";
-import type { User } from "../types";
+import type { SsoChoice, User } from "../types";
 import { Button, Dialog, ErrorNote, Field, IconButton, Logo } from "../ui";
 import { notify } from "../ui/announce";
+import { BrandIcon } from "../ui/BrandIcon";
 import { NameDialog } from "./Library";
 
 /** The frame around every page except the designer. */
@@ -20,13 +21,15 @@ export function Layout() {
   const queries = useQueryClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const [asking, setAsking] = useState<"account" | "password" | "connect" | "folder" | null>(null);
+  const [asking, setAsking] = useState<"account" | "password" | "folder" | SsoChoice | null>(null);
   const sso = useSso();
   useEffect(() => {
     const result = lastResult();
     if (result) notify(result.text, result.error);
     clearResult();
   }, []);
+  // Whether there is more to see than the password.
+  const accounts = sso.length > 0 || user.linked;
   const admin = user.role === "admin";
   const signOut = async () => {
     try {
@@ -48,8 +51,8 @@ export function Layout() {
           <div className="rail-footer">
             <Button
               kind="quiet"
-              onClick={() => setAsking(sso || !user.has_password ? "account" : "password")}
-              hint={sso ? "Your account" : "Change your password"}
+              onClick={() => setAsking(accounts ? "account" : "password")}
+              hint={accounts ? "Your account" : "Change your password"}
             >
               {user.display_name}
             </Button>
@@ -80,6 +83,7 @@ export function Layout() {
             {page("/admin/connections", "Connections", Plug)}
             {page("/admin/users", "People", UserRound)}
             {page("/admin/groups", "Groups", Users)}
+            {page("/admin/sign-in", "Sign-in", KeyRound)}
           </SideNavSection>
         )}
       </SideNav>
@@ -91,8 +95,8 @@ export function Layout() {
       {asking === "account" && (
         <AccountDialog user={user} sso={sso} onChoose={setAsking} onClose={() => setAsking(null)} />
       )}
-      {asking === "connect" && sso && (
-        <ConnectDialog sso={sso} onClose={() => setAsking(null)} username={user.username} />
+      {typeof asking === "object" && asking && (
+        <ConnectDialog choice={asking} onClose={() => setAsking(null)} username={user.username} />
       )}
       {asking === "password" && <PasswordDialog onClose={() => setAsking(null)} username={user.username} />}
       {asking === "folder" && (
@@ -146,8 +150,8 @@ function AccountDialog({
   onClose,
 }: {
   user: User;
-  sso: string | null;
-  onChoose: (next: "password" | "connect") => void;
+  sso: SsoChoice[];
+  onChoose: (next: "password" | SsoChoice) => void;
   onClose: () => void;
 }) {
   return (
@@ -176,36 +180,43 @@ function AccountDialog({
             <span className="hint">Not used</span>
           )}
         </div>
-        {(sso ?? user.linked) && (
+        {user.linked && (
           <div>
-            <span>{sso ?? "Single sign-on"}</span>
-            {user.linked ? (
-              <span className="hint">Connected</span>
-            ) : (
-              <Button onClick={() => onChoose("connect")} label={`Connect ${sso ?? ""}`}>
-                Connect
-              </Button>
-            )}
+            <span>Single sign-on</span>
+            <span className="hint">Connected</span>
           </div>
         )}
+        {/* An account can have one identity. */}
+        {!user.linked &&
+          user.has_password &&
+          sso.map((choice) => (
+            <div key={choice.provider}>
+              <span className="row">
+                <BrandIcon provider={choice.provider} /> {choice.name}
+              </span>
+              <Button onClick={() => onChoose(choice)} label={`Connect ${choice.name}`}>
+                Connect
+              </Button>
+            </div>
+          ))}
       </div>
     </Dialog>
   );
 }
 
-function ConnectDialog({ sso, onClose, username }: { sso: string; onClose: () => void; username: string }) {
+function ConnectDialog({ choice, onClose, username }: { choice: SsoChoice; onClose: () => void; username: string }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const connect = async () => {
     try {
-      location.assign(await api.post<string>("/sso/link", { password }));
+      location.assign(await api.post<string>("/sso/link", { provider: choice.provider, password }));
     } catch (e) {
       setError(e);
     }
   };
   return (
     <Dialog
-      title={`Connect ${sso}`}
+      title={`Connect ${choice.name}`}
       size="small"
       onClose={onClose}
       onSubmit={() => void connect()}

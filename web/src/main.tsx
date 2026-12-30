@@ -15,6 +15,7 @@ import { People } from "./pages/People";
 import { Runs } from "./pages/Runs";
 import { Schedules } from "./pages/Schedules";
 import { SignIn } from "./pages/SignIn";
+import { SignInSettings } from "./pages/SignInSettings";
 import { endSession, useMe, useUnsaved } from "./session";
 import { reporterTheme } from "./theme/built/reporter";
 import { Announcements, AppLink, Empty, ErrorNote, LoadingPage } from "./ui";
@@ -94,6 +95,7 @@ const router = createBrowserRouter([
           { path: "/admin/connections", element: <Connections /> },
           { path: "/admin/users", element: <People /> },
           { path: "/admin/groups", element: <Groups /> },
+          { path: "/admin/sign-in", element: <SignInSettings /> },
           { path: "*", element: <NotFound /> },
         ],
       },
