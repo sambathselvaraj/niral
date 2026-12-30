@@ -1,10 +1,10 @@
 //! CSV, Excel and JSON files.
 
 use crate::{DataError, Limits, MAX_TEXT};
-use calamine::{Data, DataType as _, Reader, Xlsx};
+use calamine::{Data, DataType as _, Reader, Xlsx, XlsxError};
 use reporter_engine::value::{DataTable, Value, parse_datetime, parse_decimal};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +17,20 @@ pub enum FileKind {
 
 /// A small spreadsheet file can unpack to far more than this.
 const MAX_UNPACKED: u64 = 300_000_000;
+
+/// An empty cell takes a place in memory too, so a tiny file could ask for billions.
+const MAX_COLUMNS: usize = 2_000;
+const MAX_CELLS: usize = 10_000_000;
+
+/// To be called before there is any room for the rows.
+fn check_size(columns: usize, rows: usize) -> Result<(), DataError> {
+    if columns > MAX_COLUMNS {
+        return Err(invalid(format!(
+            "the file has {columns} columns, and a dataset can have up to {MAX_COLUMNS}"
+        )));
+    }
+    if columns.saturating_mul(rows) > MAX_CELLS { Err(DataError::TooLarge) } else { Ok(()) }
+}
 
 impl FileKind {
     pub fn from_name(name: &str) -> Option<Self> {
@@ -79,6 +93,7 @@ fn csv(bytes: &[u8], limits: Limits) -> Result<DataTable, DataError> {
         .from_reader(text.as_bytes());
     let bad = |e: ::csv::Error| invalid(format!("the file cannot be read: {e}"));
     let columns = headings(reader.headers().map_err(bad)?.iter().map(str::to_owned));
+    check_size(columns.len(), 0)?;
     let mut rows: Vec<Vec<Value>> = Vec::new();
     for record in reader.records() {
         let record = record.map_err(bad)?;
@@ -88,6 +103,7 @@ fn csv(bytes: &[u8], limits: Limits) -> Result<DataTable, DataError> {
         if record.len() > columns.len() {
             return Err(invalid(format!("row {} has more values than headings", rows.len() + 1)));
         }
+        check_size(columns.len(), rows.len() + 1)?;
         let cell = |i| match record.get(i) {
             None | Some("") => Value::Null,
             Some(text) => Value::Text(text.into()),
@@ -163,23 +179,65 @@ fn xlsx(bytes: &[u8], sheet: Option<&str>, limits: Limits) -> Result<DataTable, 
         })?,
         None => names.first().ok_or_else(|| invalid("the workbook has no sheets"))?,
     };
-    let range = book
-        .worksheet_range(name)
-        .map_err(|e| invalid(format!("the sheet \"{name}\" cannot be read: {e}")))?;
-    let mut source = range.rows().skip_while(|r| r.iter().all(|c| c.is_empty()));
-    let columns = headings(source.next().unwrap_or(&[]).iter().map(|c| c.to_string()));
-    let mut rows = Vec::new();
-    for cells in source.filter(|r| r.iter().any(|c| !c.is_empty())) {
-        if rows.len() == limits.rows {
-            return Err(DataError::TooManyRows(limits.rows));
+    let name = name.clone();
+    let cells = cells(&mut book, &name, limits)?;
+    let used = || cells.values().flatten().map(|(column, _)| *column);
+    let first = used().min().unwrap_or(0);
+    let width = used().max().map_or(0, |last| (last - first) as usize + 1);
+    check_size(width, cells.len())?;
+    let mut source = cells.into_values();
+    let mut heads = vec![String::new(); width];
+    for (column, cell) in source.next().into_iter().flatten() {
+        heads[(column - first) as usize] = cell.to_string();
+    }
+    let columns = headings(heads.into_iter());
+    let mut rows = Vec::with_capacity(source.len());
+    for cells in source {
+        let mut row = vec![Value::Null; width];
+        for (column, cell) in cells {
+            let i = (column - first) as usize;
+            row[i] = excel(&cell).map_err(|m| {
+                invalid(format!("row {}, column \"{}\": {m}", rows.len() + 1, columns[i].0))
+            })?;
         }
-        let row = cells.iter().zip(&columns).map(|(c, (column, _))| {
-            excel(c)
-                .map_err(|m| invalid(format!("row {}, column \"{column}\": {m}", rows.len() + 1)))
-        });
-        rows.push(row.collect::<Result<Vec<_>, _>>()?);
+        rows.push(row);
     }
     DataTable::inferred(columns, rows).map_err(DataError::Invalid)
+}
+
+/// The cells of a sheet that hold something, by row and then by column. Only those, because two
+/// cells can be far apart.
+fn cells(
+    book: &mut Xlsx<Cursor<&[u8]>>,
+    sheet: &str,
+    limits: Limits,
+) -> Result<BTreeMap<u32, Vec<(u32, Data)>>, DataError> {
+    let bad = |e: XlsxError| invalid(format!("the sheet \"{sheet}\" cannot be read: {e}"));
+    let mut reader = match book.worksheet_cells_reader(sheet) {
+        Ok(reader) => reader,
+        // A sheet that is only a chart.
+        Err(XlsxError::NotAWorksheet(_)) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(bad(e)),
+    };
+    let mut rows: BTreeMap<u32, Vec<(u32, Data)>> = BTreeMap::new();
+    let mut count = 0;
+    while let Some(cell) = reader.next_cell().map_err(bad)? {
+        let value = Data::from(cell.get_value().clone());
+        if value.is_empty() {
+            continue;
+        }
+        count += 1;
+        if count > MAX_CELLS {
+            return Err(DataError::TooLarge);
+        }
+        let (row, column) = cell.get_position();
+        rows.entry(row).or_default().push((column, value));
+        // One of them has the headings.
+        if rows.len() > limits.rows.saturating_add(1) {
+            return Err(DataError::TooManyRows(limits.rows));
+        }
+    }
+    Ok(rows)
 }
 
 fn excel(cell: &Data) -> Result<Value, String> {
@@ -237,6 +295,7 @@ fn json(bytes: &[u8], path: Option<&str>, limits: Limits) -> Result<DataTable, D
                 names.len() - 1
             });
         }
+        check_size(names.len(), items.len())?;
     }
     let mut rows = Vec::with_capacity(items.len());
     for (n, item) in items.iter().enumerate() {
@@ -289,6 +348,90 @@ mod tests {
         assert!(csv(b"a\n1,2", Limits::default()).is_err());
         let few = Limits { rows: 1, ..Default::default() };
         assert!(matches!(csv(b"a\n1\n2", few), Err(DataError::TooManyRows(1))));
+    }
+
+    /// Each of these is a small file that would fill the memory of a server.
+    #[test]
+    fn small_files_that_unfold() {
+        let limits = Limits::default();
+        let columns = |n: usize| ",".repeat(n - 1) + "\n";
+        let wide = csv((columns(100_000) + "a\n").as_bytes(), limits).unwrap_err();
+        assert!(wide.to_string().contains("up to 2000"), "{wide}");
+        let long = [columns(2000), "a\n".repeat(5001)].concat();
+        assert!(matches!(csv(long.as_bytes(), limits), Err(DataError::TooLarge)));
+
+        let names = |rows: usize, each: usize| {
+            let row = |r| (0..each).map(move |i| format!("\"k{}\":1", r * each + i));
+            let row = |r| format!("{{{}}}", row(r).collect::<Vec<_>>().join(","));
+            format!("[{}]", (0..rows).map(row).collect::<Vec<_>>().join(","))
+        };
+        assert!(json(names(50_000, 1).as_bytes(), None, limits).is_err());
+        assert!(json(names(1, 2001).as_bytes(), None, limits).is_err());
+        assert_eq!(json(names(10, 20).as_bytes(), None, limits).unwrap().columns().len(), 200);
+    }
+
+    /// A workbook with one sheet, whose rows are these.
+    fn workbook(rows: &str) -> Vec<u8> {
+        use std::io::Write;
+        const HEAD: &str = "http://schemas.openxmlformats.org";
+        let links = |kind: &str, target: &str| {
+            format!(
+                r#"<Relationships xmlns="{HEAD}/package/2006/relationships"><Relationship Id="r1" Type="{HEAD}/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#
+            )
+        };
+        let main = format!("{HEAD}/spreadsheetml/2006/main");
+        let files = [
+            ("_rels/.rels", links("officeDocument", "xl/workbook.xml")),
+            ("xl/_rels/workbook.xml.rels", links("worksheet", "worksheets/sheet1.xml")),
+            (
+                "xl/workbook.xml",
+                format!(
+                    r#"<workbook xmlns="{main}" xmlns:r="{HEAD}/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>"#
+                ),
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                format!(r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData></worksheet>"#),
+            ),
+        ];
+        let mut book = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in files {
+            book.start_file(name, stored).unwrap();
+            book.write_all(content.as_bytes()).unwrap();
+        }
+        book.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn excel_cells_far_apart() {
+        let limits = Limits::default();
+        let row = |n: u32, cells: &[(&str, &str)]| {
+            let cell = |(column, value): &(&str, &str)| {
+                format!(r#"<c r="{column}{n}" t="str"><v>{value}</v></c>"#)
+            };
+            format!(r#"<row r="{n}">{}</row>"#, cells.iter().map(cell).collect::<String>())
+        };
+        // Neither the empty rows nor the empty columns before the data count.
+        let rows = [
+            row(3, &[("C", "name"), ("E", "city")]),
+            row(5, &[("C", "Anna"), ("D", "x")]),
+            row(1_000_000, &[("E", "Bonn")]),
+        ]
+        .concat();
+        let table = xlsx(&workbook(&rows), None, limits).unwrap();
+        assert_eq!(types(&table), [("name", Text), ("Column 2", Text), ("city", Text)]);
+        let text = |t: &str| Value::Text(t.into());
+        assert_eq!(table.rows()[0], [text("Anna"), text("x"), Value::Null]);
+        assert_eq!(table.rows()[1], [Value::Null, Value::Null, text("Bonn")]);
+
+        let far = [row(1, &[("A", "a")]), row(6000, &[("XFD", "b")])].concat();
+        let error = xlsx(&workbook(&far), None, limits).unwrap_err();
+        assert!(error.to_string().contains("16384 columns"), "{error}");
+        let few = Limits { rows: 1, ..limits };
+        assert!(matches!(xlsx(&workbook(&rows), None, few), Err(DataError::TooManyRows(1))));
+        assert!(xlsx(&workbook(""), None, limits).unwrap().columns().is_empty());
     }
 
     #[test]

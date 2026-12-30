@@ -110,7 +110,7 @@ A report can have several datasets. Each has a name, and rows with named fields.
 | *Database tables* | tables and columns chosen from lists, without SQL |
 | *Database query (SQL)* | anything else in a database. Needs *write code* |
 | *Shared dataset* | data that somebody prepared once for many reports |
-| *File* | an uploaded CSV, Excel or JSON file, up to 50 MB |
+| *File* | an uploaded CSV, Excel or JSON file, up to 50 MB, 2,000 columns and 10 million cells |
 | *Typed in by hand* | short lists. You can paste cells from a spreadsheet |
 
 Always choose *Show the data* before you go on. If a column has the wrong type, such as a number that was read as text, change the
