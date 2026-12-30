@@ -66,6 +66,20 @@ async fn sessions() {
         assert_eq!(guess.sign_in(name, "wrong").await, StatusCode::TOO_MANY_REQUESTS);
     }
     assert_eq!(guess.sign_in("anna", "another long one").await, StatusCode::TOO_MANY_REQUESTS);
+
+    // Guesses at the same moment count too.
+    server.user("carl", Role::Viewer, false).await;
+    let guesses: Vec<_> = (0..60)
+        .map(|_| {
+            let mut guess = server.stranger();
+            tokio::spawn(async move { guess.sign_in("carl", "wrong").await })
+        })
+        .collect();
+    let mut checked = 0;
+    for guess in guesses {
+        checked += usize::from(guess.await.unwrap() == StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(checked, 10);
 }
 
 #[tokio::test]

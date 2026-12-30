@@ -164,12 +164,14 @@ pub async fn check_origin(State(app): State<Arc<App>>, request: Request, next: N
     next.run(request).await
 }
 
-/// Counts recent failures per username. In memory: a restart forgives.
+/// Counts recent attempts with a wrong password per username. In memory: a restart forgives.
 #[derive(Default)]
 pub struct Failures(Mutex<HashMap<String, Vec<Instant>>>);
 
 impl Failures {
-    fn check(&self, username: &str) -> ApiResult<()> {
+    /// Counts as a failure until `clear`, because checking a password takes a while. Otherwise
+    /// many guesses at the same moment would all find that nobody has failed yet.
+    fn attempt(&self, username: &str) -> ApiResult<()> {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|_, times| {
             times.retain(|t| t.elapsed() < FAILURE_WINDOW);
@@ -178,12 +180,8 @@ impl Failures {
         if all.get(username).is_some_and(|times| times.len() >= MAX_FAILURES) {
             return Err(ApiError::TooMany("too many failed attempts; wait 15 minutes".into()));
         }
-        Ok(())
-    }
-
-    fn add(&self, username: &str) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.entry(username.to_owned()).or_default().push(Instant::now());
+        Ok(())
     }
 
     fn clear(&self, username: &str) {
@@ -191,12 +189,23 @@ impl Failures {
     }
 }
 
-async fn verify(app: &App, password: String, hash: Option<String>) -> ApiResult<bool> {
+async fn verify(
+    app: &App,
+    username: &str,
+    password: String,
+    hash: Option<String>,
+) -> ApiResult<bool> {
+    app.failures.attempt(username)?;
     // Each check uses 19 MB, so only a few may run at once.
     let _permit = app.hashing.acquire().await.map_err(|e| ApiError::Internal(e.to_string()))?;
-    tokio::task::spawn_blocking(move || crypto::verify_password(&password, hash.as_deref()))
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))
+    let matches =
+        tokio::task::spawn_blocking(move || crypto::verify_password(&password, hash.as_deref()))
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if matches {
+        app.failures.clear(username);
+    }
+    Ok(matches)
 }
 
 async fn hash(app: &App, password: String) -> ApiResult<String> {
@@ -225,17 +234,12 @@ pub async fn sign_in(State(app): State<Arc<App>>, Json(form): Json<SignIn>) -> A
         return Err(wrong());
     }
     let key = form.username.trim().to_lowercase();
-    app.failures.check(&key)?;
     let sql = "SELECT id, password_hash FROM users WHERE lower(username) = $1 AND NOT disabled";
     let found: Option<(Uuid, Option<String>)> =
         sqlx::query_as(sql).bind(&key).fetch_optional(&app.db).await?;
     let (id, hash) = found.unzip();
-    let matches = verify(&app, form.password, hash.flatten()).await?;
-    let (Some(id), true) = (id, matches) else {
-        app.failures.add(&key);
-        return Err(wrong());
-    };
-    app.failures.clear(&key);
+    let matches = verify(&app, &key, form.password, hash.flatten()).await?;
+    let (Some(id), true) = (id, matches) else { return Err(wrong()) };
     let session = start_session(&app, id, false).await?;
     Ok((StatusCode::NO_CONTENT, AppendHeaders([session])).into_response())
 }
@@ -280,17 +284,14 @@ pub async fn need_password(app: &App, user: &User, password: String) -> ApiResul
         return Err(ApiError::Invalid("this account has no password".into()));
     }
     let key = user.username.to_lowercase();
-    app.failures.check(&key)?;
     let current: Option<String> =
         sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
             .bind(user.id)
             .fetch_one(&app.db)
             .await?;
-    if password.len() > 1000 || !verify(app, password, current).await? {
-        app.failures.add(&key);
+    if password.len() > 1000 || !verify(app, &key, password, current).await? {
         return Err(ApiError::Invalid("the current password is wrong".into()));
     }
-    app.failures.clear(&key);
     Ok(())
 }
 
