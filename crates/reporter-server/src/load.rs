@@ -321,6 +321,7 @@ impl Loader {
         }
         let limits = self.limits();
         let zone = &self.report.locale.time_zone;
+        let zone = todays_name(zone);
         let zone: Tz = zone
             .parse()
             .map_err(|_| ApiError::Invalid(format!("\"{zone}\" is not a time zone")))?;
@@ -360,4 +361,44 @@ impl Loader {
 
 pub fn file_path(app: &App, id: Uuid) -> PathBuf {
     app.config.data_dir.join("files").join(id.to_string())
+}
+
+/// Browsers still use the old names of some time zones, which many databases no longer know.
+fn todays_name(zone: &str) -> &str {
+    match zone {
+        "Africa/Asmera" => "Africa/Asmara",
+        "America/Buenos_Aires" => "America/Argentina/Buenos_Aires",
+        "America/Catamarca" => "America/Argentina/Catamarca",
+        "America/Coral_Harbour" => "America/Atikokan",
+        "America/Cordoba" => "America/Argentina/Cordoba",
+        "America/Godthab" => "America/Nuuk",
+        "America/Indianapolis" => "America/Indiana/Indianapolis",
+        "America/Jujuy" => "America/Argentina/Jujuy",
+        "America/Louisville" => "America/Kentucky/Louisville",
+        "America/Mendoza" => "America/Argentina/Mendoza",
+        "Asia/Calcutta" => "Asia/Kolkata",
+        "Asia/Katmandu" => "Asia/Kathmandu",
+        "Asia/Rangoon" => "Asia/Yangon",
+        "Asia/Saigon" => "Asia/Ho_Chi_Minh",
+        "Atlantic/Faeroe" => "Atlantic/Faroe",
+        "Europe/Kiev" => "Europe/Kyiv",
+        "Pacific/Enderbury" => "Pacific/Kanton",
+        "Pacific/Ponape" => "Pacific/Pohnpei",
+        "Pacific/Truk" => "Pacific/Chuuk",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_names_of_time_zones() {
+        for old in ["Asia/Calcutta", "Europe/Kiev", "America/Godthab", "Pacific/Enderbury"] {
+            let new = todays_name(old);
+            assert!(new != old && new.parse::<chrono_tz::Tz>().is_ok(), "{old}: {new}");
+        }
+        assert_eq!(todays_name("Asia/Tokyo"), "Asia/Tokyo");
+    }
 }
