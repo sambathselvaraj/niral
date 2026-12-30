@@ -15,7 +15,7 @@
 .property-panel { border-inline-start: 1px solid var(--line); }
 .side-panel > section { padding: 12px; border-block-end: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
 .side-panel header { display: flex; justify-content: space-between; align-items: center; }
-.side-panel .muted { font-size: 0.8125rem; }
+.side-panel .muted, .side-panel .loading { font-size: 0.8125rem; }
 .palette { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .palette button, .fields button, .dataset-head > button {
   display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-element);

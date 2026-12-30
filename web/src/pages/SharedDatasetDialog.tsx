@@ -6,7 +6,7 @@ import { newReport } from "../designer/model";
 import type { Values } from "../run/ParamForm";
 import { canWriteCode, useUser } from "../session";
 import type { Dataset, Parameter, Sample } from "../types";
-import { Button, Dialog, ErrorNote } from "../ui";
+import { Button, Dialog, ErrorNote, Loading } from "../ui";
 
 interface Props {
   id: string | null;
@@ -29,7 +29,7 @@ export function SharedDatasetDialog({ id, folderId, onClose }: Props) {
   if (stored.data) return <Editor id={id} start={stored.data} folderId={folderId} onClose={onClose} />;
   return (
     <Dialog title="Shared dataset" onClose={onClose}>
-      {stored.error ? <ErrorNote error={stored.error} /> : <p>Loading…</p>}
+      {stored.error ? <ErrorNote error={stored.error} /> : <Loading>Loading…</Loading>}
     </Dialog>
   );
 }

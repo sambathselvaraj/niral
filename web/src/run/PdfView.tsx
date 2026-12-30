@@ -3,7 +3,7 @@ import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { Button, ErrorNote, IconButton } from "../ui";
+import { Button, ErrorNote, IconButton, Loader } from "../ui";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -60,7 +60,13 @@ export function PdfView({ runId, name, children, exports }: PdfViewProps) {
     <div className="pdf">
       <div className="pdf-bar">
         <span className="grow" aria-live="off">
-          {doc ? `Page ${current} of ${count}` : "Loading pages…"}
+          {doc
+            ? `Page ${current} of ${count}`
+            : !error && (
+                <span className="loading">
+                  <Loader /> Loading pages…
+                </span>
+              )}
         </span>
         {children}
         <IconButton label="Smaller" onClick={() => step(-1)} disabled={zoom === ZOOMS[0]}>

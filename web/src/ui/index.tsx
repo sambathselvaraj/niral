@@ -164,23 +164,50 @@ export function ListRow({ title, cells, actions }: { title: ReactNode; cells: Re
   );
 }
 
-/** The mark printers line their plates up with. */
-export function Registration({ size = 20 }: { size?: number }) {
+const symbol = (
+  <>
+    <path d="M16.6 12H15a3 3 0 0 0-3 3v9a4 4 0 0 1-8 0V4h13a3 3 0 0 1 3 3v17a4 4 0 0 0 8 0v-9a3 3 0 0 0-3-3h-1.6" />
+    <rect x="24" y="2" width="6" height="6" />
+  </>
+);
+
+/** Niral's symbol: one line woven through rows and columns. The browser's tab has a simpler one, public/icon.svg. */
+export function Logo({ size = 20 }: { size?: number }) {
   return (
-    <svg
-      className="registration"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      aria-hidden
-    >
-      <circle cx="12" cy="12" r="6.5" />
-      <path d="M12 0v24M0 12h24" />
-      <path d="M12 8.5a3.5 3.5 0 0 1 3.5 3.5H12zM12 15.5A3.5 3.5 0 0 1 8.5 12H12z" fill="currentColor" stroke="none" />
+    <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      {symbol}
     </svg>
+  );
+}
+
+/** The symbol drawing itself over a faint copy, for as long as something takes. Say in words what it is. */
+export function Loader({ size = 20 }: { size?: number }) {
+  return (
+    <svg className="logo loader" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <g className="track">{symbol}</g>
+      {symbol}
+    </svg>
+  );
+}
+
+/** Says what is being waited for, beside the loader. */
+export function Loading({ children }: { children: ReactNode }) {
+  return (
+    <p className="loading" role="status">
+      <Loader /> {children}
+    </p>
+  );
+}
+
+/** Fills the window until there is a page to show. */
+export function LoadingPage({ children }: { children?: ReactNode }) {
+  return (
+    <main className="loading-page">
+      <div className="loading" role="status">
+        <Loader size={72} />
+        {children ?? <span className="visually-hidden">Loading…</span>}
+      </div>
+    </main>
   );
 }
 

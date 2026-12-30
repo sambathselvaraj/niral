@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { problemText, sentence } from "../api";
 import type { OutputFormat, Prompt } from "../types";
-import { Button, ErrorNote } from "../ui";
+import { Button, ErrorNote, Loader } from "../ui";
 import { Export } from "./Export";
 import { ParamForm, type Values } from "./ParamForm";
 import { PdfView } from "./PdfView";
@@ -62,10 +62,15 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
           </PdfView>
         ) : (
           <div className="run-state" role="status">
-            {prompts.isPending && <p>Loading the report…</p>}
+            {prompts.isPending && (
+              <>
+                <Loader size={56} />
+                <p>Loading the report…</p>
+              </>
+            )}
             {busy && (
               <>
-                <progress aria-label="Running the report" />
+                <Loader size={56} />
                 <p>{run?.status === "running" ? "Making the pages…" : "Waiting to start…"}</p>
                 <Button onClick={cancel}>Stop</Button>
               </>

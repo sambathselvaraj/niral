@@ -14,7 +14,7 @@ import type {
   TableName,
   TableUse,
 } from "../types";
-import { Button, Checkbox, DraftInput, ErrorNote, Field, IconButton, Select } from "../ui";
+import { Button, Checkbox, DraftInput, ErrorNote, Field, IconButton, Loading, Select } from "../ui";
 import { TYPE_OPTIONS } from "./actions";
 import * as t from "./tables";
 
@@ -369,7 +369,7 @@ function Columns({ value, onChange, known, loading }: PartProps & { loading: boo
   return (
     <fieldset className="part stack tight">
       <legend>Columns</legend>
-      {loading && <p role="status">Loading the columns…</p>}
+      {loading && <Loading>Loading the columns…</Loading>}
       {value.tables.map((table) => {
         const title = t.useTitle(value, table.id);
         const details = known.get(t.tableKey(table));

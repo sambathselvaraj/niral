@@ -16,7 +16,7 @@ import { Schedules } from "./pages/Schedules";
 import { SignIn } from "./pages/SignIn";
 import { endSession, useMe, useUnsaved } from "./session";
 import { reporterTheme } from "./theme/built/reporter";
-import { Announcements, AppLink, Empty, ErrorNote } from "./ui";
+import { Announcements, AppLink, Empty, ErrorNote, LoadingPage } from "./ui";
 
 // These bring the code editor and the PDF viewer, which the other pages do without.
 const DesignerPage = lazy(() => import("./designer/DesignerPage").then((m) => ({ default: m.DesignerPage })));
@@ -37,7 +37,7 @@ setSignedOutHandler(() => endSession(queries));
 function Gate() {
   const me = useMe();
   const ended = useUnsaved((s) => s.sessionEnded);
-  if (me.isPending) return null;
+  if (me.isPending) return <LoadingPage />;
   if (me.error) {
     return (
       <main className="page">
@@ -47,7 +47,7 @@ function Gate() {
   }
   if (!me.data) return <SignIn />;
   return (
-    <Suspense fallback={<main className="page">Loading…</main>}>
+    <Suspense fallback={<LoadingPage />}>
       <Outlet />
       {ended && <SessionEnded />}
     </Suspense>

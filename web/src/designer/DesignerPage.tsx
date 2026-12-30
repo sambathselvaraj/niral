@@ -25,7 +25,7 @@ import { api, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
 import { useKeepOpen } from "../session";
 import type { Opened, Problem, Prompt } from "../types";
-import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, useTitle } from "../ui";
+import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, LoadingPage, useTitle } from "../ui";
 import { announce, notify } from "../ui/announce";
 import { noted, selectAll, selectProblem } from "./actions";
 import { Canvas } from "./Canvas";
@@ -95,7 +95,7 @@ export function DesignerPage() {
       </main>
     );
   }
-  if (!isOpen) return <main className="page">Loading the report…</main>;
+  if (!isOpen) return <LoadingPage>Loading the report…</LoadingPage>;
   return <Designer />;
 }
 

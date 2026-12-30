@@ -5,7 +5,7 @@ import { BRAND } from "../brand";
 import { setMe } from "../session";
 import { clearResult, lastResult, startAddress, useSso } from "../sso";
 import type { User } from "../types";
-import { Button, canSubmit, Checkbox, ErrorNote, Field, Registration, useTitle } from "../ui";
+import { Button, canSubmit, Checkbox, ErrorNote, Field, Logo, useTitle } from "../ui";
 
 export function SignIn() {
   const queries = useQueryClient();
@@ -21,7 +21,7 @@ export function SignIn() {
     <main className="sign-in">
       <div className="crop">
         <h1>
-          <Registration size={26} /> {BRAND}
+          <Logo size={26} /> {BRAND}
         </h1>
         <form
           className="stack"

@@ -89,7 +89,37 @@ legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 .astryx-app-shell-header .astryx-button { color: #fff; }
 .rail-footer { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; padding: 8px; border-block-start: 1px solid var(--color-border); }
 .rail-note { padding: 4px 12px; color: var(--color-text-secondary); font-size: 0.8125rem; }
-.registration { color: var(--reporter-mark); flex: none; }
+.logo { flex: none; }
+.logo path { fill: none; stroke: light-dark(#3142c4, #8ba6ff); stroke-width: 4; }
+.logo rect { fill: var(--reporter-mark); }
+
+/* The logo's line draws itself, its dot drops in, and the line pulls through. 110.5 is the length of the line. */
+.loader { overflow: visible; }
+.loader .track { opacity: 0.16; }
+.loader > path { stroke-dasharray: 110.5 111.5; animation: loader-line 2.6s infinite; }
+.loader > rect { transform-origin: 27px 8px; animation: loader-dot 2.6s infinite; }
+@keyframes loader-line {
+  0% { stroke-dashoffset: 110.5; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); }
+  46%, 64% { stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.6, 0, 0.6, 1); }
+  100% { stroke-dashoffset: -110.5; }
+}
+@keyframes loader-dot {
+  0%, 42% { transform: translateY(-9px); opacity: 0; animation-timing-function: ease-in; }
+  44% { opacity: 1; }
+  52% { transform: scale(1.12, 0.84); }
+  57%, 68% { transform: none; opacity: 1; }
+  78%, 100% { transform: none; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .loader > path, .loader > rect { animation: none; } }
+
+/* A short wait passes without showing any of this. */
+.loading { display: flex; align-items: center; gap: 8px; }
+.loading, .loader { animation: loading-appear 0.2s 0.3s backwards; }
+.loading .loader { animation: none; }
+p.loading { color: var(--muted); }
+@keyframes loading-appear { from { opacity: 0; } }
+.loading-page { min-block-size: 100dvh; display: grid; place-items: center; background: var(--page); }
+.loading-page .loading { flex-direction: column; gap: 16px; }
 
 /* Pages */
 .page { max-inline-size: 1100px; margin-inline: auto; padding: 32px 24px 64px; display: flex; flex-direction: column; gap: 24px; }

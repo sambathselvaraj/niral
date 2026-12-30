@@ -10,7 +10,7 @@ import { BRAND } from "../brand";
 import { setMe, useFolders, useUser } from "../session";
 import { clearResult, lastResult, useSso } from "../sso";
 import type { User } from "../types";
-import { Button, Dialog, ErrorNote, Field, IconButton, Registration } from "../ui";
+import { Button, Dialog, ErrorNote, Field, IconButton, Logo } from "../ui";
 import { notify } from "../ui/announce";
 import { NameDialog } from "./Library";
 
@@ -43,7 +43,7 @@ export function Layout() {
   const nav = (
     <MediaTheme mode="dark">
       <SideNav
-        header={<SideNavHeading heading={BRAND} headingHref="/" icon={<Registration size={24} />} />}
+        header={<SideNavHeading heading={BRAND} headingHref="/" icon={<Logo size={24} />} />}
         footer={
           <div className="rail-footer">
             <Button

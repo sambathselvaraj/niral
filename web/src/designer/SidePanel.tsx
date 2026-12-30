@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import type { DataType } from "../types";
-import { IconButton } from "../ui";
+import { IconButton, Loading } from "../ui";
 import {
   addComponent,
   chartPlace,
@@ -170,7 +170,7 @@ function DatasetFields({ name, hasSource }: { name: string; hasSource: boolean }
           <Trash2 size={14} aria-hidden />
         </IconButton>
       </div>
-      {!fields && !error && hasSource && <p className="muted">Loading fields…</p>}
+      {!fields && !error && hasSource && <Loading>Loading fields…</Loading>}
       {error && <p className="error-note">{error}</p>}
       <ul className="fields">
         {fields?.map((field) => (
