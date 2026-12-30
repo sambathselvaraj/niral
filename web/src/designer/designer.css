@@ -58,27 +58,34 @@
 .group-box legend { padding-inline: 4px; font-size: 0.8125rem; }
 
 /* The page being designed. Paper is white whatever the theme. */
-.canvas { flex: 1; min-block-size: 0; overflow: auto; background: var(--desk); padding: 16px 40px 80px 48px; }
+.canvas { flex: 1; min-block-size: 0; overflow: auto; background: var(--desk); padding: 16px 40px 80px 92px; }
 .paper { margin-inline: auto; color: #000; }
+.sheet { box-sizing: border-box; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); }
 .ruler { display: block; font-size: 9px; fill: var(--muted); stroke: none; overflow: visible; }
 .ruler line { stroke: var(--muted); stroke-width: 1; }
-.band-title { border: 0; background: transparent; padding: 6px 0 2px; font-size: 0.75rem; color: var(--text); cursor: pointer; }
+.band { position: relative; }
+/* Beside the sheet, so that the sheet has the size of the printed page. */
+.band-title { position: absolute; inset-block-start: 0; border: 0; background: transparent; padding: 0 8px; white-space: nowrap; user-select: none; font-size: 0.75rem; color: var(--text); cursor: pointer; }
+/* Higher if the header is flat, to keep clear of the title of the body. */
+.band.page_header .band-title { inset-block-start: min(0px, 100% - 16px); }
 .band-title:hover { text-decoration: underline; }
 .band.selected .band-title { font-weight: 650; }
 .band-area {
-  position: relative; background-color: #fff;
+  position: relative; outline: 1px dashed #dcdeea;
   background-image: radial-gradient(circle at 0.5px 0.5px, #c3c7da 0.5px, transparent 1px);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
 }
 .band.selected .band-area { outline: 1px solid var(--mark); }
 .band-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #676b82; pointer-events: none; }
-.band-edge { position: absolute; inset-inline: 0; inset-block-end: -5px; block-size: 9px; cursor: ns-resize; touch-action: none; }
+.band-edge { position: absolute; z-index: 1; user-select: none; inset-inline: 0; inset-block-end: -5px; block-size: 9px; cursor: ns-resize; touch-action: none; }
+.band.page_footer .band-edge { inset-block: -5px auto; }
+.page-end { position: absolute; inset-inline: 0; border-block-start: 1px dashed var(--mark); pointer-events: none; z-index: 1; }
+.page-end span { position: absolute; user-select: none; inset-inline-end: 0; padding-inline: 4px; background: #fff; color: #4d5067; font-size: 11px; }
 .band-edge:hover { background: linear-gradient(transparent 4px, var(--mark) 4px 5px, transparent 5px); }
 
 .d-item { position: absolute; cursor: move; touch-action: none; user-select: none; outline: 1px dashed transparent; outline-offset: 0; }
 .d-item:hover { outline-color: #9498b0; }
 .d-item:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
-.d-item.selected { outline: 1px solid var(--mark); z-index: 1; }
+.d-item.selected { outline: 1px solid var(--mark); z-index: 2; }
 .d-item.moving { opacity: 0.75; pointer-events: none; z-index: 2; }
 .d-item.line { min-block-size: 1px; min-inline-size: 1px; }
 /* A thin line is hard to hit, so it gets some room around it. */

@@ -1,4 +1,5 @@
-// Snapping while dragging, in micrometres and free of the screen.
+// Places on the page and snapping while dragging, in micrometres and free of the screen.
+import type { Report } from "../types";
 
 export interface Box {
   x: number;
@@ -10,6 +11,12 @@ export interface Box {
 export interface Guides {
   x: number[];
   y: number[];
+}
+
+/** How much of the body fits on one page, between the page header and footer. */
+export function bodyRoom({ page, page_header, page_footer }: Report): number {
+  const taken = page.margin_top + page_header.height + page_footer.height + page.margin_bottom;
+  return Math.max(0, page.height - taken);
 }
 
 const GRID = 1000;

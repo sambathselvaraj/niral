@@ -178,18 +178,20 @@ function SectionProperties({ name }: { name: SectionName }) {
   return (
     <div className="properties">
       <h2>{SECTION_NAMES[name]}</h2>
-      <Length
-        label="Height"
-        value={section.height}
-        onChange={(um) =>
-          edit((r) => {
-            r[name].height = um;
-          })
-        }
-      />
+      {name !== "body" && (
+        <Length
+          label="Height"
+          value={section.height}
+          onChange={(um) =>
+            edit((r) => {
+              r[name].height = um;
+            })
+          }
+        />
+      )}
       <p className="muted">
         {name === "body"
-          ? "The body grows with its content and continues on as many pages as it needs."
+          ? "The body fills the page between the page header and footer. It grows with its content and continues on as many pages as it needs."
           : "Printed on every page, always at this height."}
       </p>
     </div>

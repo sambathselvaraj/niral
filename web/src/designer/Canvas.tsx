@@ -2,7 +2,16 @@ import { type PointerEvent as ReactPointerEvent, useCallback, useMemo, useRef, u
 import { announce } from "../ui/announce";
 import type { Item, Section } from "../types";
 import { followPointer, targetAt, useDrag } from "./drag";
-import { type Box, type Guides, guidesFrom, type Handle, resize, type Snapped, snapMove } from "./geometry";
+import {
+  bodyRoom,
+  type Box,
+  type Guides,
+  guidesFrom,
+  type Handle,
+  resize,
+  type Snapped,
+  snapMove,
+} from "./geometry";
 import { KindView, PX_PER_UM } from "./ItemView";
 import {
   type ContainerId,
@@ -40,41 +49,62 @@ export function Canvas() {
   const report = useDesigner((s) => s.report);
   const zoom = useDesigner((s) => s.zoom);
   const scale = PX_PER_UM * zoom;
-  const width = report.page.width - report.page.margin_left - report.page.margin_right;
+  const { page } = report;
+  const width = page.width - page.margin_left - page.margin_right;
+  const room = bodyRoom(report);
+  // The body grows with its content; the page header and footer never do.
+  const content = Math.max(0, ...report.body.items.map((i) => i.y + i.height));
+  const heights: Record<SectionName, number> = {
+    page_header: report.page_header.height,
+    body: Math.max(room, content),
+    page_footer: report.page_footer.height,
+  };
   const [active, setActive] = useState<Active | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const deselect = (e: ReactPointerEvent) => {
+    if (e.target === e.currentTarget) select({});
+  };
 
   return (
-    <div
-      className="canvas"
-      ref={scroller}
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget) select({});
-      }}
-    >
-      <div className="paper" style={{ width: width * scale }}>
-        <Ruler length={width} scale={scale} />
-        {SECTIONS.map((name) => (
-          <SectionView
-            key={name}
-            name={name}
-            section={report[name]}
-            width={width}
-            scale={scale}
-            active={active}
-            setActive={setActive}
-          />
-        ))}
+    <div className="canvas" ref={scroller} onPointerDown={deselect}>
+      <div className="paper" style={{ width: page.width * scale }}>
+        <Ruler start={page.margin_left} length={width} scale={scale} />
+        <div
+          className="sheet"
+          style={{
+            minHeight: page.height * scale,
+            paddingTop: page.margin_top * scale,
+            paddingRight: page.margin_right * scale,
+            paddingBottom: page.margin_bottom * scale,
+            paddingLeft: page.margin_left * scale,
+          }}
+          onPointerDown={deselect}
+        >
+          {SECTIONS.map((name) => (
+            <SectionView
+              key={name}
+              name={name}
+              section={report[name]}
+              height={heights[name]}
+              margin={page.margin_left}
+              pageEnd={name === "body" && content > room ? room : null}
+              scale={scale}
+              active={active}
+              setActive={setActive}
+            />
+          ))}
+        </div>
       </div>
       <DragGhost />
     </div>
   );
 }
 
-function Ruler({ length, scale }: { length: number; scale: number }) {
+/** Counts from the left margin, like the positions of components. */
+function Ruler({ start, length, scale }: { start: number; length: number; scale: number }) {
   const marks = Array.from({ length: Math.floor(length / mm(10)) + 1 }, (_, i) => i);
   return (
-    <svg className="ruler" aria-hidden width={length * scale} height={18}>
+    <svg className="ruler" aria-hidden width={length * scale} height={18} style={{ marginLeft: start * scale }}>
       {marks.map((i) => (
         <g key={i} transform={`translate(${i * mm(10) * scale} 0)`}>
           <line y1={12} y2={18} />
@@ -91,26 +121,30 @@ function Ruler({ length, scale }: { length: number; scale: number }) {
 interface SectionProps {
   name: SectionName;
   section: Section;
-  width: number;
+  /** As drawn. */
+  height: number;
+  /** Paper to the left of the section. */
+  margin: number;
+  /** Where the first page is full, if the section goes on after it. */
+  pageEnd: number | null;
   scale: number;
   active: Active | null;
   setActive: (active: Active | null) => void;
 }
 
-function SectionView({ name, section, width, scale, active, setActive }: SectionProps) {
+function SectionView({ name, section, height, margin, pageEnd, scale, active, setActive }: SectionProps) {
   const selected = useDesigner((s) => s.selection.section === name);
   const count = section.items.length;
-  // The body grows with its content; the page header and footer never do.
-  const content = Math.max(0, ...section.items.map((i) => i.y + i.height));
-  const height = name === "body" ? Math.max(section.height, content) : section.height;
 
   const dragEdge = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const before = section.height;
     const key = dragKey();
+    // The footer stands on the bottom margin, so it grows upwards.
+    const direction = name === "page_footer" ? -1 : 1;
     const apply = (clientY: number) => {
-      const wanted = before + (clientY - e.clientY) / scale;
+      const wanted = before + (direction * (clientY - e.clientY)) / scale;
       edit((draft) => {
         draft[name].height = Math.max(0, Math.round(wanted / 1000) * 1000);
       }, key);
@@ -123,8 +157,14 @@ function SectionView({ name, section, width, scale, active, setActive }: Section
   };
 
   return (
-    <section className={`band ${selected ? "selected" : ""}`} aria-label={TITLES[name]}>
-      <button type="button" className="band-title" aria-pressed={selected} onClick={() => select({ section: name })}>
+    <section className={`band ${name} ${selected ? "selected" : ""}`} aria-label={TITLES[name]}>
+      <button
+        type="button"
+        className="band-title"
+        style={{ right: `calc(100% + ${margin * scale}px)` }}
+        aria-pressed={selected}
+        onClick={() => select({ section: name })}
+      >
         {TITLES[name]}
       </button>
       <div
@@ -138,7 +178,12 @@ function SectionView({ name, section, width, scale, active, setActive }: Section
         <Items items={section.items} container={name} scale={scale} active={active} setActive={setActive} />
         {count === 0 && <p className="band-empty">{name === "body" ? "Drag components or fields here" : ""}</p>}
         {active?.lines?.container === name && <Lines lines={active.lines.at} scale={scale} />}
-        {width > 0 && <div className="band-edge" onPointerDown={dragEdge} title="Drag to change the height" />}
+        {pageEnd !== null && (
+          <div className="page-end" style={{ top: pageEnd * scale }}>
+            <span>End of the first page</span>
+          </div>
+        )}
+        {name !== "body" && <div className="band-edge" onPointerDown={dragEdge} title="Drag to change the height" />}
       </div>
     </section>
   );
