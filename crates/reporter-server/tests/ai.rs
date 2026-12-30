@@ -338,7 +338,7 @@ async fn the_life_of_a_report() {
     switch(&server, true, false).await;
     let (preview, sample) = (look("preview_report").await, look("get_sample_data").await);
     assert!(preview.contains("An admin has not allowed") && !preview.contains("52.5"), "{preview}");
-    assert!(!sample.contains("Secret") && sample.contains("\"row_count\":2"), "{sample}");
+    assert!(!sample.contains("Secret") && !sample.contains("row_count"), "{sample}");
     assert!(sample.contains("customer"), "{sample}");
 
     // Scripts need the same permission as in the app.
@@ -400,6 +400,33 @@ async fn data_that_models_can_use() {
     assert!(!ok && !message.contains("SecretValue") && message.contains("admin"), "{message}");
     switch(&server, true, true).await;
     failed(run(&server, &mine, "get_sample_data", sample).await, "SecretValue");
+
+    // A script can turn values into names of columns, and a pick list tells what is in it.
+    let script = "rows.map(|r| { let m = #{}; m[r.who] = 1; m })";
+    let source = json!({"type": "manual", "columns": [{"name": "who", "type": "text"}],
+        "rows": [["SecretValue"]]});
+    let plain = json!({"name": "P", "source": source});
+    let turned = json!({"name": "T", "source": source, "transform": script});
+    let shared = json!({"folder_id": home, "definition": turned});
+    let shared = text(&designer.post("/datasets", shared).await.ok());
+    let shared = json!({"name": "S", "source": {"type": "shared", "id": shared}});
+    let mut asks = common::report("Asks", json!([plain, turned, shared]));
+    asks["parameters"] = json!([{"name": "who", "type": "text",
+        "options": {"from": "dataset", "dataset": "P", "value": "who", "label": "who"}}]);
+    let form = json!({"folder_id": home, "definition": asks});
+    let id = text(&designer.post("/reports", form).await.ok());
+    let look = async |dataset: &str, who: &str| {
+        let form = json!({"report_id": id, "dataset": dataset, "parameters": {"who": who}});
+        run(&server, &mine, "get_sample_data", form).await
+    };
+    assert!(worked(look("T", "SecretValue").await).contains("\"name\":\"SecretValue\""));
+    failed(look("T", "Other").await, "not one of the choices");
+    switch(&server, true, false).await;
+    for dataset in ["P", "T", "S"] {
+        let shown = worked(look(dataset, "SecretValue").await);
+        assert!(shown.contains("\"name\":\"who\"") && !shown.contains("SecretValue"), "{shown}");
+        assert_eq!(worked(look(dataset, "Other").await), shown);
+    }
 }
 
 /// Models copy these, so they have to work as they are.

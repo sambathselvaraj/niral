@@ -235,8 +235,8 @@ pub fn remote() -> Vec<Tool> {
         Tool {
             name: "get_sample_data",
             title: "Look at the data of a dataset",
-            description: "Runs one dataset of a saved report. Shows its columns, the number of rows and, \
-                if an admin allows it, the first rows.",
+            description: "Runs one dataset of a saved report. Shows its columns and, if an admin allows \
+                it, the number of rows and the first ones.",
             arguments: json!({
                 "report_id": id(),
                 "dataset": text("The name of the dataset in the report."),
@@ -333,8 +333,8 @@ pub fn drafting() -> Vec<Tool> {
         Tool {
             name: "get_sample_data",
             title: "Look at the data",
-            description: "Runs one dataset of the report. Shows its columns, the number of rows and, if \
-                an admin allows it, the first rows.",
+            description: "Runs one dataset of the report. Shows its columns and, if an admin allows it, \
+                the number of rows and the first ones.",
             arguments: json!({
                 "dataset": text("The name of the dataset in the report."), "parameters": values()
             }),
@@ -658,8 +658,7 @@ async fn save(
 /// What is still wrong with a report that can be saved.
 pub async fn problems(app: &Arc<App>, report: Report) -> ApiResult<String> {
     let (shared, script) = (app.clone(), report.design.is_some());
-    let found =
-        runs::examine(app, move || reporter_engine::check(&report, &shared.fonts)).await?;
+    let found = runs::examine(app, move || reporter_engine::check(&report, &shared.fonts)).await?;
     if found.is_empty() {
         let more = if script { " Mistakes inside layout only show in a preview." } else { "" };
         return Ok(format!("No problems were found.{more}"));
@@ -698,20 +697,24 @@ pub async fn sample(
     if !report.datasets.iter().any(|d| d.name == of.dataset) {
         return Err(ApiError::Invalid(format!("there is no dataset {:?}", of.dataset)));
     }
-    let made = runs::sample(app.clone(), &caller.user, report, &of.dataset, of.parameters).await;
-    let mut sample = made.map_err(|e| private(caller, e))?;
-    sample.rows.truncate(if caller.rows { SAMPLE_ROWS } else { 0 });
-    let mut answer = json!(sample).to_string();
+    let (app, user) = (app.clone(), &caller.user);
     if !caller.rows {
-        answer.push_str("\nThe rows are not shown, because an admin has not allowed it.");
+        let made = runs::columns(app, user, report, &of.dataset, of.parameters).await;
+        let columns = json!({"columns": made.map_err(private)?});
+        return Ok(cut(format!(
+            "{columns}\nThese are the columns before a script of the dataset changes them. The rows \
+             and their number are not shown, because an admin has not allowed it."
+        )));
     }
-    Ok(cut(answer))
+    let mut sample = runs::sample(app, user, report, &of.dataset, of.parameters).await?;
+    sample.rows.truncate(SAMPLE_ROWS);
+    Ok(cut(json!(sample).to_string()))
 }
 
 /// Databases quote the data in some of their messages.
-fn private(caller: &Caller, error: ApiError) -> ApiError {
+fn private(error: ApiError) -> ApiError {
     match error {
-        ApiError::Invalid(_) if !caller.rows => ApiError::Invalid(
+        ApiError::Invalid(_) => ApiError::Invalid(
             "the data could not be loaded. The message of the database is not shown here, because \
              it can contain data and an admin has not allowed that. The person can see it in the \
              designer, with \"Show the data\" in the dataset"

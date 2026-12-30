@@ -185,7 +185,15 @@ async fn work(
         .await?;
     let timeout = app.config.run_timeout;
     let control = Arc::new(Control::with_deadline(Instant::now() + timeout));
-    let loader = Loader { app, report, user, run_at: Utc::now(), control: control.clone(), permit };
+    let loader = Loader {
+        app,
+        report,
+        user,
+        run_at: Utc::now(),
+        control: control.clone(),
+        permit,
+        scripts: true,
+    };
     tokio::select! {
         () = cancelled.notified() => {
             control.cancel();
@@ -315,6 +323,7 @@ pub async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loa
         run_at: Utc::now(),
         control: Arc::new(Control::with_deadline(Instant::now() + timeout)),
         permit: Arc::new(permit),
+        scripts: true,
     })
 }
 
@@ -553,7 +562,7 @@ pub struct Sample {
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct SampleColumn {
+pub struct SampleColumn {
     name: String,
     #[serde(rename = "type")]
     data_type: DataType,
@@ -571,21 +580,47 @@ pub async fn sample_data(
     sample(app, &user, draft.definition, &form.dataset, draft.params).await.map(Json)
 }
 
+/// Only the columns of a dataset, before a script changes them. They say nothing about its rows.
+pub async fn columns(
+    app: Arc<App>,
+    user: &User,
+    report: Report,
+    dataset: &str,
+    params: Supplied,
+) -> ApiResult<Vec<SampleColumn>> {
+    Ok(try_out(app, user, report, dataset, params, false).await?.columns)
+}
+
 pub async fn sample(
+    app: Arc<App>,
+    user: &User,
+    report: Report,
+    dataset: &str,
+    params: Supplied,
+) -> ApiResult<Sample> {
+    try_out(app, user, report, dataset, params, true).await
+}
+
+async fn try_out(
     app: Arc<App>,
     user: &User,
     mut report: Report,
     dataset: &str,
     params: Supplied,
+    values: bool,
 ) -> ApiResult<Sample> {
     // The columns are worth showing even before anyone has thought of values to try.
     for parameter in &mut report.parameters {
         parameter.required = false;
     }
     let timeout = app.config.run_timeout;
-    let loader = loader(app, user, report).await?;
+    let mut loader = loader(app, user, report).await?;
+    loader.scripts = values;
     let table = tokio::time::timeout(timeout, async {
-        let params = loader.resolve(params).await?;
+        let params = match values {
+            true => loader.resolve(params).await?,
+            false => loader.unchecked(params).await?,
+        };
         loader.prepared(dataset, &params).await
     })
     .await

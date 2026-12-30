@@ -32,6 +32,9 @@ pub struct Loader {
     pub control: Arc<Control>,
     /// Held by blocking work too, so abandoned work still counts as a busy worker.
     pub permit: Arc<OwnedSemaphorePermit>,
+    /// Whether datasets are changed by their scripts. Only somebody who may not see values gets
+    /// them unchanged, because a script can turn values into the names of columns.
+    pub scripts: bool,
 }
 
 impl From<RenderError> for ApiError {
@@ -81,13 +84,17 @@ impl Loader {
     }
 
     pub async fn resolve(&self, supplied: Supplied) -> ApiResult<BTreeMap<String, ParamValue>> {
-        let (report, user, run_at) = (self.report.clone(), self.user.clone(), self.run_at);
-        let values = self
-            .blocking(move || resolve_params(&report, &supplied, &user, run_at))
-            .await?
-            .map_err(ApiError::Problems)?;
+        let values = self.unchecked(supplied).await?;
         self.check_choices(&values).await?;
         Ok(values)
+    }
+
+    /// Without telling whether a value is among choices that come from data.
+    pub async fn unchecked(&self, supplied: Supplied) -> ApiResult<BTreeMap<String, ParamValue>> {
+        let (report, user, run_at) = (self.report.clone(), self.user.clone(), self.run_at);
+        self.blocking(move || resolve_params(&report, &supplied, &user, run_at))
+            .await?
+            .map_err(ApiError::Problems)
     }
 
     /// Values that must come from a dataset can only be checked once it is loaded.
@@ -204,10 +211,13 @@ impl Loader {
     async fn shape(
         &self,
         report: Arc<Report>,
-        dataset: Dataset,
+        mut dataset: Dataset,
         table: DataTable,
         params: &BTreeMap<String, ParamValue>,
     ) -> ApiResult<DataTable> {
+        if !self.scripts {
+            dataset.transform = None;
+        }
         let (params, user, run_at) = (params.clone(), self.user.clone(), self.run_at);
         let control = self.control.clone();
         let shaped = self

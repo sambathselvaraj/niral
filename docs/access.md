@@ -73,6 +73,8 @@ The server fills these in, and the person running the report cannot change them.
   For people without a password it works only for 12 hours after each single sign-on, so that blocking them at the
   provider is enough.
 - Without *see rows of data*, tools and the assistant get names of columns and layouts, and no values from databases or files.
+  They do not get the number of rows either, nor columns that a script makes. With *write code*, SQL can still ask yes-or-no
+  questions about the data, for example by failing or taking long. Where that matters, do not combine the two.
 - Text in a database or a report can try to give orders to an AI. It can then do harm within the rights of the person, so
   give out *Manage* and *write code* with that in mind. The assistant can only change the draft on the screen. It cannot
   save, publish or delete.
