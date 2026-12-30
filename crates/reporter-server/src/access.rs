@@ -94,7 +94,7 @@ struct Sensitive<'a> {
 
 impl<'a> Sensitive<'a> {
     fn dataset(&mut self, dataset: &'a Dataset) {
-        if let Some(code) = dataset.transform.as_deref().filter(|t| !t.trim().is_empty()) {
+        if let Some(code) = script_of(dataset) {
             self.code.insert(code);
         }
         match &dataset.source {
@@ -192,8 +192,36 @@ async fn check_report(
     report: &Report,
     before: Option<&Report>,
 ) -> ApiResult<()> {
+    if let Some(before) = before
+        && !user.writes_code()
+        && report.datasets.iter().any(|d| unprotected(d, &before.datasets))
+    {
+        return Err(script_kept());
+    }
     let before = before.map(Sensitive::report).unwrap_or_default();
     check(app, user, Sensitive::report(report), before).await
+}
+
+fn script_of(dataset: &Dataset) -> Option<&str> {
+    dataset.transform.as_deref().filter(|t| !t.trim().is_empty())
+}
+
+/// Whether a dataset lost the script it had. The script may be what shows people only their own
+/// rows, so taking it away needs the same permission as writing it.
+fn unprotected(dataset: &Dataset, before: &[Dataset]) -> bool {
+    let same_script = |b: &Dataset| script_of(b) == script_of(dataset);
+    let known = before.iter().any(|b| b.source == dataset.source && same_script(b));
+    // Another name does not make it another dataset.
+    let was = |b: &&Dataset| b.name == dataset.name || b.source == dataset.source;
+    !known && before.iter().filter(was).any(|b| script_of(b).is_some() && !same_script(b))
+}
+
+fn script_kept() -> ApiError {
+    ApiError::Forbidden(
+        "you may not remove or change the script of a dataset, because it can decide who sees \
+         which rows"
+            .into(),
+    )
 }
 
 pub async fn check_dataset(
@@ -202,6 +230,10 @@ pub async fn check_dataset(
     dataset: &Dataset,
     before: Option<&Dataset>,
 ) -> ApiResult<()> {
+    let had = before.and_then(script_of);
+    if had.is_some() && had != script_of(dataset) && !user.writes_code() {
+        return Err(script_kept());
+    }
     let collect = |dataset| {
         let mut found = Sensitive::default();
         found.dataset(dataset);

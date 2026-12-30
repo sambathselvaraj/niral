@@ -58,7 +58,8 @@ The server fills these in, and the person running the report cannot change them.
   table or chart, and totals elsewhere still count all rows. Dataset scripts need *write code*. A script that fails stops
   the run, while a component whose *Visible* condition fails is shown.
 - **A parameter is not protection.** The person running the report chooses its value, also when it has a default.
-- **People with *Edit* can see all the data**, because they can change the condition.
+- **People with *Edit* can see all the data**, because they can use the dataset or the file in a report of their own.
+  Without *write code* they cannot remove or change the script of a dataset, which would change published reports at once.
 - **The condition runs after the data is read.** All rows still come from the database and count towards the row limit.
 - **A scheduled report runs as its owner.** Everyone who receives it gets what the owner would see.
 - **Renaming a group** does not change the conditions that name it.

@@ -723,7 +723,8 @@ visible: expr("\"Finance\" in globals.groups")
   totals elsewhere still count them. A component whose *Visible* condition fails with an error is shown.
 - **A parameter does not protect anything.** `=globals.username` as its *Value to start with* is handy, but people can
   change it.
-- **People who can design in the folder can see all the data,** because they can change the condition.
+- **People who can design in the folder can see all the data,** because they can use the dataset or the file in a report of
+  their own. Removing or changing the script of a dataset needs *write code*.
 - **Capital letters count,** in usernames as well as in the names of groups. When an administrator renames a group,
   change the conditions that name it.
 - **Finished reports stay under *My runs* for a while,** also for somebody who has lost access to the folder since.

@@ -648,6 +648,50 @@ async fn code_needs_permission() {
     assert_eq!((&run["status"], &run["warnings"]), (&json!("done"), &json!([])), "{run}");
 }
 
+/// A script can show people only their own rows, so not everyone who designs may take it away.
+#[tokio::test]
+async fn scripts_of_datasets_stay() {
+    let server = Server::new("scripts_stay").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let designer = server.user("designer", Role::Designer, false).await;
+    let grants = [(&coder, "manage"), (&designer, "manage")];
+    let folder = folder(&admin, "Sales", &grants).await;
+    let set = |name: &str, person: &str, script: Option<&str>| {
+        json!({"name": name, "transform": script, "source": {"type": "manual",
+            "columns": [{"name": "who", "type": "text"}], "rows": [[person]]}})
+    };
+    let own = Some("rows.filter(|r| r.who == globals.username)");
+    let why = "remove or change the script";
+
+    let new = json!({"folder_id": folder, "definition": set("d", "a", own)});
+    let path = format!("/datasets/{}", text(&coder.post("/datasets", new).await.ok()));
+    for changed in [set("d", "a", None), set("e", "b", None), set("d", "a", Some(" "))] {
+        designer.put(&path, changed).await.refused(StatusCode::FORBIDDEN, why);
+    }
+    designer.put(&path, set("e", "b", own)).await.ok();
+    coder.put(&path, set("e", "b", None)).await.ok();
+    designer.put(&path, set("d", "a", None)).await.ok();
+
+    // The same in a report, where a dataset can go together with its script.
+    let start = report("R", json!([set("own", "a", own), set("all", "b", None)]));
+    let new = json!({"folder_id": folder, "definition": start});
+    let path = format!("/reports/{}", text(&coder.post("/reports", new).await.ok()));
+    let save = |version: i32, sets: Value| json!({"base_version": version, "definition": report("R", sets)});
+    for sets in [
+        json!([set("own", "a", None)]),
+        json!([set("own", "c", None)]),
+        json!([set("other", "a", None)]),
+        json!([set("own", "a", own), set("copy", "a", None)]),
+    ] {
+        let reply = designer.put(&path, save(1, sets)).await;
+        reply.refused(StatusCode::FORBIDDEN, why);
+    }
+    let renamed = json!([set("mine", "a", own), set("all", "c", None), set("new", "d", None)]);
+    designer.put(&path, save(1, renamed)).await.ok();
+    designer.put(&path, save(2, json!([set("all", "c", None)]))).await.ok();
+}
+
 /// Whoever may run a report sees its pages before that, without its data or definition.
 #[tokio::test]
 async fn a_report_shows_its_pages_before_it_is_run() {
