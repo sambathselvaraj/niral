@@ -282,6 +282,8 @@ export function DatasetEditor(props: Props) {
               { label: "rows", detail: "the data" },
               ...(sample?.columns ?? []).map((c) => ({ label: `r.${c.name}`, detail: "field" })),
               ...known.map((p) => ({ label: `params.${p.name}`, detail: "parameter" })),
+              { label: "globals.username", detail: "who runs the report" },
+              { label: "globals.groups", detail: "groups of who runs the report" },
             ]}
           />
           {!canCode && <p className="hint">Changing this needs permission to write code.</p>}

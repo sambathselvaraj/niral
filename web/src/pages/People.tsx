@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { useUser } from "../session";
-import type { Role, User } from "../types";
+import type { Role, User, UserGroup } from "../types";
 import { Button, Checkbox, Dialog, ErrorNote, Field, List, ListRow, Select, Tag, TextField, useTitle } from "../ui";
 
 const ROLES = [
@@ -17,6 +17,7 @@ export function People() {
   const queries = useQueryClient();
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users") });
+  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.get<UserGroup[]>("/groups") });
   return (
     <div className="page">
       <div className="page-head">
@@ -25,9 +26,9 @@ export function People() {
           Add a person
         </Button>
       </div>
-      <ErrorNote error={users.error} />
+      <ErrorNote error={users.error ?? groups.error} />
       {users.data && (
-        <List heads={["Name", "Username", "Role", "Code"]}>
+        <List heads={["Name", "Username", "Role", "Groups", "Code"]}>
           {users.data.map((u) => (
             <ListRow
               key={u.id}
@@ -39,6 +40,10 @@ export function People() {
               cells={[
                 u.username,
                 ROLES.find(([r]) => r === u.role)?.[1].split(":")[0],
+                (groups.data ?? [])
+                  .filter((g) => g.members.includes(u.id))
+                  .map((g) => g.name)
+                  .join(", "),
                 u.role === "admin" || (u.role === "designer" && u.can_write_code)
                   ? "Can write queries and scripts"
                   : "",

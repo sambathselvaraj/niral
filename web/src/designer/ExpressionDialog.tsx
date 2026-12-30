@@ -32,6 +32,16 @@ const FUNCTIONS: [string, string][] = [
   ["if condition { a } else { b }", "One value or another"],
 ];
 
+const GLOBALS: [string, string][] = [
+  ["report_name", "report"],
+  ["run_at", "report"],
+  ["user", "name of who runs it, to print"],
+  ["username", "who runs it, for conditions"],
+  ["groups", "groups of who runs it"],
+  ["page", "headers and footers only"],
+  ["total_pages", "headers and footers only"],
+];
+
 /** Functions written in the report's own script. */
 export function scriptFunctions(script: string): Suggestion[] {
   return [...script.matchAll(/^\s*fn\s+(\w+)\s*\(([^)]*)\)/gm)].map((m) => ({
@@ -47,10 +57,7 @@ export function useSuggestions(dataset: string | undefined): Suggestion[] {
     () => [
       ...(fields ?? []).map((f) => ({ label: fieldRef(f.name), detail: "field" })),
       ...report.parameters.map((p) => ({ label: `params.${p.name}`, detail: "parameter" })),
-      ...["report_name", "run_at", "user", "page", "total_pages"].map((g) => ({
-        label: `globals.${g}`,
-        detail: g.includes("page") ? "headers and footers only" : "report",
-      })),
+      ...GLOBALS.map(([name, detail]) => ({ label: `globals.${name}`, detail })),
       ...scriptFunctions(report.script),
       ...FUNCTIONS.map(([label, detail]) => ({ label, detail })),
       ...groupNames(report).map((g) => ({ label: JSON.stringify(g), detail: "group" })),

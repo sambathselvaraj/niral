@@ -13,7 +13,7 @@ use reporter_data::{
 };
 use reporter_engine::model::{Dataset, Options, Report, Source};
 use reporter_engine::value::{DataTable, Value};
-use reporter_engine::{Control, ParamValue, Problem, RenderError, resolve_params};
+use reporter_engine::{Control, ParamValue, Person, Problem, RenderError, resolve_params};
 use serde::Serialize;
 use sqlx::types::{Json, Uuid};
 use std::collections::{BTreeMap, HashMap};
@@ -27,7 +27,7 @@ pub type Supplied = BTreeMap<String, serde_json::Value>;
 pub struct Loader {
     pub app: Arc<App>,
     pub report: Arc<Report>,
-    pub user: String,
+    pub user: Person,
     pub run_at: DateTime<Utc>,
     pub control: Arc<Control>,
     /// Held by blocking work too, so abandoned work still counts as a busy worker.

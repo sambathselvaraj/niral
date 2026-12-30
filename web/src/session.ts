@@ -55,6 +55,12 @@ export function useUser(): User {
 
 export const canWriteCode = (user: User) => user.role === "admin" || user.can_write_code;
 
+/** Whether reports can be made and changed there. */
+export const canDesign = (folder: Folder | undefined) => folder !== undefined && folder.access !== "view";
+
+/** Whether reports can be published and deleted there, and others invited. */
+export const canManage = (folder: Folder | undefined) => folder?.access === "manage";
+
 export function useFolders() {
   return useQuery({ queryKey: ["folders"], queryFn: () => api.get<Folder[]>("/folders") });
 }

@@ -2,7 +2,7 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, FolderClosed, History, Plug, Plus, Users } from "lucide-react";
+import { CalendarClock, FolderClosed, History, Plug, Plus, UserRound, Users } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
@@ -78,7 +78,8 @@ export function Layout() {
         {admin && (
           <SideNavSection title="Manage">
             {page("/admin/connections", "Connections", Plug)}
-            {page("/admin/users", "People", Users)}
+            {page("/admin/users", "People", UserRound)}
+            {page("/admin/groups", "Groups", Users)}
           </SideNavSection>
         )}
       </SideNav>

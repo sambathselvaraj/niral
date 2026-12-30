@@ -1,5 +1,6 @@
 // The generated types, under one roof. Regenerate them with:
 // cargo run -p reporter-server --features types --example export-types
+export type { Access } from "./generated/Access";
 export type { Align } from "./generated/Align";
 export type { Barcode } from "./generated/Barcode";
 export type { Border } from "./generated/Border";
@@ -9,6 +10,7 @@ export type { Chart } from "./generated/Chart";
 export type { ChartForm } from "./generated/ChartForm";
 export type { ColumnType } from "./generated/ColumnType";
 export type { ConnectionEntry } from "./generated/ConnectionEntry";
+export type { ConnectionGrants } from "./generated/ConnectionGrants";
 export type { ConnectionSettings } from "./generated/ConnectionSettings";
 export type { Contents } from "./generated/Contents";
 export type { Dialect } from "./generated/Dialect";
@@ -16,8 +18,8 @@ export type { Dataset } from "./generated/Dataset";
 export type { DataType } from "./generated/DataType";
 export type { FileEntry } from "./generated/FileEntry";
 export type { Folder } from "./generated/Folder";
-export type { Grant } from "./generated/Grant";
 export type { Group } from "./generated/Group";
+export type { Guest } from "./generated/Guest";
 export type { DataSource } from "./generated/DataSource";
 export type { Imported } from "./generated/Imported";
 export type { Item } from "./generated/Item";
@@ -51,6 +53,7 @@ export type { Tablix } from "./generated/Tablix";
 export type { Timing } from "./generated/Timing";
 export type { Tls } from "./generated/Tls";
 export type { User } from "./generated/User";
+export type { UserGroup } from "./generated/UserGroup";
 export type { VAlign } from "./generated/VAlign";
 export type { Version } from "./generated/Version";
 export type { Warning } from "./generated/Warning";

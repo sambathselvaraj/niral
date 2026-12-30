@@ -97,9 +97,9 @@ async fn permissions() {
     let viewer = server.user("viewer", Role::Viewer, false).await;
     let outsider = server.user("outsider", Role::Designer, true).await;
     let stranger = server.stranger();
-    // The viewer is granted `edit` by mistake, which must not matter.
-    let folder =
-        folder(&admin, "Sales", &[(&coder, "edit"), (&designer, "edit"), (&viewer, "edit")]).await;
+    // The viewer is granted `manage` by mistake, which must not matter.
+    let grants = [(&coder, "manage"), (&designer, "edit"), (&viewer, "manage")];
+    let folder = folder(&admin, "Sales", &grants).await;
     let connection = connection(&admin, &[&coder]).await;
     let manual = json!({"name": "d", "source": {"type": "manual",
         "columns": [{"name": "a", "type": "integer"}], "rows": [[1]]}});
@@ -168,8 +168,22 @@ async fn permissions() {
         ("GET", format!("/folders/{folder}"), json!(null), [401, 0, 404, 0, 0, 0]),
         ("PUT", format!("/folders/{folder}"), json!({"name": "Sales"}), [401, 403, 404, 0, 0, 0]),
         ("DELETE", format!("/folders/{folder}"), json!(null), [401, 403, 404, 409, 409, 409]),
-        ("GET", format!("/folders/{folder}/grants"), json!(null), [401, 403, 403, 403, 403, 0]),
-        ("PUT", format!("/folders/{none}/grants"), json!([]), [401, 403, 403, 403, 403, 0]),
+        ("GET", format!("/folders/{folder}/grants"), json!(null), [401, 403, 404, 403, 0, 0]),
+        ("POST", format!("/folders/{folder}/grants"), json!([]), [401, 403, 404, 403, 0, 0]),
+        ("GET", "/groups".into(), json!(null), [401, 403, 403, 403, 403, 0]),
+        (
+            "POST",
+            "/groups".into(),
+            json!({"name": "", "members": []}),
+            [401, 403, 403, 403, 403, 422],
+        ),
+        (
+            "PUT",
+            format!("/groups/{none}"),
+            json!({"name": "x", "members": []}),
+            [401, 403, 403, 403, 403, 404],
+        ),
+        ("DELETE", format!("/groups/{none}"), json!(null), [401, 403, 403, 403, 403, 404]),
         ("GET", "/connections".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("POST", "/connections".into(), settings.clone(), [401, 403, 403, 403, 403, 409]),
         ("PUT", format!("/connections/{connection}"), settings, [401, 403, 403, 403, 403, 0]),
@@ -191,7 +205,12 @@ async fn permissions() {
             json!(null),
             [401, 403, 403, 403, 403, 0],
         ),
-        ("PUT", format!("/connections/{none}/grants"), json!([]), [401, 403, 403, 403, 403, 0]),
+        (
+            "PUT",
+            format!("/connections/{none}/grants"),
+            json!({"users": [], "groups": []}),
+            [401, 403, 403, 403, 403, 0],
+        ),
         ("GET", format!("/files/{file}"), json!(null), [401, 404, 404, 0, 0, 0]),
         ("DELETE", format!("/files/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
         (
@@ -228,7 +247,7 @@ async fn permissions() {
             "PUT",
             format!("/reports/{id}/published"),
             json!({"version": 1}),
-            [401, 403, 404, 0, 0, 0],
+            [401, 403, 404, 403, 0, 0],
         ),
         ("DELETE", format!("/reports/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("GET", format!("/reports/{id}/prompts"), json!(null), [401, 0, 404, 0, 0, 0]),
@@ -305,6 +324,138 @@ async fn permissions() {
     assert_eq!(outsider.get("/connections").await.ok(), json!([]));
     // Only admins see where a connection leads.
     assert_eq!(coder.get("/connections").await.ok()[0]["settings"], json!(null));
+}
+
+#[tokio::test]
+async fn groups() {
+    let server = Server::new("groups").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let lead = server.user("lead", Role::Designer, false).await;
+    let helper = server.user("helper", Role::Designer, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let top = folder(&admin, "Sales", &[(&lead, "manage")]).await;
+    let inner = text(&admin.post("/folders", json!({"parent_id": top, "name": "2026"})).await.ok());
+    let north = group(&admin, "North", &[&helper, &viewer]).await;
+    let taken = admin.post("/groups", json!({"name": "north", "members": []})).await;
+    taken.refused(StatusCode::CONFLICT, "already in use");
+
+    let access = async |who: &Client, folder: &str| {
+        let folders = who.get("/folders").await.ok();
+        let mut folders = folders.as_array().unwrap().iter();
+        folders.find(|f| f["id"] == folder).map_or(json!(null), |f| f["access"].clone())
+    };
+    // Whoever manages a folder invites others, also to the folders inside.
+    assert_eq!(access(&helper, &top).await, json!(null));
+    invite(&lead, &top, "group", &north, json!("edit")).await.ok();
+    assert_eq!(access(&helper, &inner).await, "edit");
+    assert_eq!(access(&viewer, &inner).await, "view");
+    let refused = invite(&helper, &top, "user", &helper.id, json!("manage")).await;
+    refused.refused(StatusCode::FORBIDDEN, "who manage this folder");
+    // The strongest one counts, whichever way it was given.
+    invite(&lead, &inner, "user", &helper.id, json!("view")).await.ok();
+    assert_eq!(access(&helper, &inner).await, "edit");
+    invite(&lead, &inner, "group", &north, json!("manage")).await.ok();
+    assert_eq!(access(&helper, &inner).await, "manage");
+    assert_eq!(access(&viewer, &inner).await, "view");
+    assert_eq!(access(&helper, &top).await, "edit");
+    let wrong = invite(&lead, &top, "user", &helper.id, json!("own")).await;
+    assert!(wrong.status.is_client_error());
+
+    // Someone who manages a folder sees whom to invite, but nothing else about them.
+    let guests = lead.get(&format!("/folders/{inner}/grants")).await.ok();
+    assert_eq!(
+        guests,
+        json!([
+            {"kind": "group", "id": north, "name": "North", "username": null, "viewer": false,
+             "access": "manage", "inherited": "edit"},
+            {"kind": "user", "id": helper.id, "name": "HELPER", "username": "helper", "viewer": false,
+             "access": "view", "inherited": null},
+            {"kind": "user", "id": lead.id, "name": "LEAD", "username": "lead", "viewer": false,
+             "access": null, "inherited": "manage"},
+            {"kind": "user", "id": viewer.id, "name": "VIEWER", "username": "viewer", "viewer": true,
+             "access": null, "inherited": null},
+        ])
+    );
+
+    // A connection reaches only the designers in a group.
+    let main = connection(&admin, &[]).await;
+    let tables = format!("/connections/{main}/tables");
+    assert_eq!(helper.get(&tables).await.status, StatusCode::FORBIDDEN);
+    let grants = json!({"users": [], "groups": [north]});
+    admin.put(&format!("/connections/{main}/grants"), grants.clone()).await.ok();
+    assert_eq!(admin.get(&format!("/connections/{main}/grants")).await.ok(), grants);
+    helper.get(&tables).await.ok();
+    assert_eq!(helper.get("/connections").await.ok()[0]["name"], "main");
+    assert_eq!(viewer.get(&tables).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(viewer.get("/connections").await.ok(), json!([]));
+    assert_eq!(lead.get(&tables).await.status, StatusCode::FORBIDDEN);
+
+    // Leaving a group and deleting it take effect at once.
+    let form = json!({"name": "North", "members": [viewer.id]});
+    admin.put(&format!("/groups/{north}"), form).await.ok();
+    assert_eq!(access(&helper, &top).await, json!(null));
+    assert_eq!(access(&helper, &inner).await, "view");
+    assert_eq!(helper.get(&tables).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.get("/groups").await.ok()[0]["members"], json!([viewer.id]));
+    admin.call("DELETE", &format!("/groups/{north}"), json!(null)).await.ok();
+    assert_eq!(viewer.get("/folders").await.ok(), json!([]));
+    invite(&lead, &inner, "user", &helper.id, json!(null)).await.ok();
+    assert_eq!(helper.get("/folders").await.ok(), json!([]));
+}
+
+/// A report can show each person something else, and they cannot change who they are.
+#[tokio::test]
+async fn reports_know_who_runs_them() {
+    let server = Server::new("person").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let asha = server.user("asha", Role::Viewer, false).await;
+    let ben = server.user("ben", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[]).await;
+    let staff = group(&admin, "Staff", &[&asha, &ben]).await;
+    group(&admin, "Finance", &[&ben]).await;
+    invite(&admin, &folder, "group", &staff, json!("view")).await.ok();
+    let mut definition = report(
+        "Mine",
+        json!([{"name": "d",
+            "source": {"type": "manual",
+                "columns": [{"name": "rep", "type": "text"}, {"name": "amount", "type": "integer"}],
+                "rows": [["asha", 11], ["ben", 22], ["carl", 33]]},
+            "transform": "if \"Finance\" in globals.groups { rows } \
+                          else { rows.filter(|r| r.rep == globals.username) }"}]),
+    );
+    definition["parameters"] =
+        json!([{"name": "who", "type": "text", "default": "=globals.username"}]);
+    let cell = |text: &str| json!({"content": {"type": "text", "text": text}});
+    definition["body"]["items"] = json!([{"name": "t", "type": "tablix", "dataset": "d",
+        "width": 80000, "height": 8000, "columns": [40000, 40000],
+        "rows": [{"height": 8000, "cells": [cell("=fields.rep"), cell("=fields.amount")]}],
+        "row_groups": [{"group": {"name": "Rows"}}]}]);
+    let form = json!({"folder_id": folder, "definition": definition});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+
+    let rows = async |who: &Client, path: &str, body: Value| {
+        let run = who.post(path, body).await.ok();
+        let state = who.wait(run.clone()).await;
+        assert_eq!(state["status"], "done", "{state}");
+        let file = who.get(&format!("/runs/{}/file", run.as_str().unwrap())).await;
+        String::from_utf8(file.bytes).unwrap()
+    };
+    let path = format!("/reports/{id}/runs");
+    let csv = json!({"format": "csv"});
+    let mine = rows(&asha, &path, csv.clone()).await;
+    assert!(mine.contains("11") && !mine.contains("22") && !mine.contains("33"), "{mine}");
+    let all = rows(&ben, &path, csv).await;
+    assert!(all.contains("11") && all.contains("22") && all.contains("33"), "{all}");
+    // A parameter only starts with who they are. Changing it does not change the rows.
+    let prompts = asha.get(&format!("/reports/{id}/prompts")).await.ok();
+    assert_eq!(prompts[0]["default"], "asha");
+    let other = json!({"format": "csv", "params": {"who": "ben"}});
+    assert_eq!(rows(&asha, &path, other).await, mine);
+    // A preview is run for the person who designs. This one is in no group.
+    let draft = json!({"definition": definition, "format": "csv"});
+    let none = rows(&admin, "/draft/runs", draft).await;
+    assert!(!none.contains("11") && !none.contains("22"), "{none}");
 }
 
 #[tokio::test]
@@ -524,7 +675,7 @@ async fn exporting_tables() {
     let admin = server.user("admin", Role::Admin, false).await;
     let coder = server.user("coder", Role::Designer, true).await;
     let viewer = server.user("viewer", Role::Viewer, false).await;
-    let shared = folder(&admin, "Shared", &[(&coder, "edit"), (&viewer, "view")]).await;
+    let shared = folder(&admin, "Shared", &[(&coder, "manage"), (&viewer, "view")]).await;
     let source = json!({"name": "d", "source": {"type": "manual",
         "columns": [{"name": "shown", "type": "text"}, {"name": "hidden", "type": "text"}],
         "rows": [["=1+1", "salary"], ["b", "salary"]]}});
@@ -655,7 +806,7 @@ async fn choosing_tables() {
     second["name"] = json!("hidden");
     let hidden = text(&admin.post("/connections", second).await.ok());
     let grants = format!("/connections/{shop}/grants");
-    admin.put(&grants, json!([designer.id, coder.id])).await.ok();
+    admin.put(&grants, json!({"users": [designer.id, coder.id], "groups": []})).await.ok();
 
     // Looking around.
     assert_eq!(designer.get("/connections").await.ok()[0]["name"], "shop");
@@ -756,9 +907,9 @@ async fn choosing_tables() {
         assert_eq!(designer.get(&tables).await.status, StatusCode::FORBIDDEN, "{now}");
         assert_eq!(designer.get("/connections").await.ok(), json!([]), "{now}");
     }
-    assert_eq!(admin.get(&grants).await.ok(), json!([coder.id]));
-    admin.put(&grants, json!([admin.id, coder.id])).await.ok();
-    assert_eq!(admin.get(&grants).await.ok(), json!([coder.id]));
+    assert_eq!(admin.get(&grants).await.ok()["users"], json!([coder.id]));
+    admin.put(&grants, json!({"users": [admin.id, coder.id], "groups": []})).await.ok();
+    assert_eq!(admin.get(&grants).await.ok()["users"], json!([coder.id]));
 }
 
 #[tokio::test]

@@ -43,13 +43,14 @@ pub struct Folder {
     id: Uuid,
     parent_id: Option<Uuid>,
     name: String,
-    can_edit: bool,
+    /// What the user may do in it.
+    access: Access,
 }
 
 pub async fn folders(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Folder>>> {
-    let sql = "SELECT id, parent_id, name, access = 2 AS can_edit
+    let sql = "SELECT id, parent_id, name, access
         FROM folders, LATERAL (SELECT folder_access($1, folders.id) AS access) a
-        WHERE access > 0 ORDER BY lower(name)";
+        WHERE access IS NOT NULL ORDER BY lower(name)";
     Ok(Json(sqlx::query_as(sql).bind(user.id).fetch_all(&app.db).await?))
 }
 
@@ -108,46 +109,95 @@ pub async fn delete_folder(
     }
 }
 
+/// Who can be invited to a folder.
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
-#[derive(Serialize, Deserialize, sqlx::FromRow)]
-pub struct Grant {
-    user_id: Uuid,
-    #[cfg_attr(feature = "types", ts(type = "\"view\" | \"edit\""))]
-    access: String,
+#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum GuestKind {
+    User,
+    Group,
 }
 
-pub async fn folder_grants(
+/// Someone who has been invited to a folder, or could be.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Guest {
+    kind: GuestKind,
+    id: Uuid,
+    name: String,
+    /// Only for people. Tells apart those with the same name.
+    username: Option<String>,
+    /// Viewers can only view, whatever they are given.
+    viewer: bool,
+    access: Option<Access>,
+    /// What an invitation to a folder above gives them here.
+    inherited: Option<Access>,
+}
+
+/// Leaves out admins, who need no invitation, and people who cannot sign in.
+pub async fn folder_guests(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Vec<Grant>>> {
-    user.need_admin()?;
-    let sql = "SELECT user_id, access FROM folder_grants WHERE folder_id = $1";
+) -> ApiResult<Json<Vec<Guest>>> {
+    need_folder(&app, &user, id, Access::Manage).await?;
+    let sql = "WITH RECURSIVE above AS (
+            SELECT parent_id AS id FROM folders WHERE id = $1
+            UNION
+            SELECT f.parent_id FROM folders f JOIN above ON f.id = above.id
+        ), given AS (
+            SELECT folder_id, user_id AS guest, access FROM folder_grants
+            UNION ALL
+            SELECT folder_id, group_id, access FROM folder_group_grants
+        ), guests AS (
+            SELECT 'group' AS kind, id, name, NULL AS username, false AS viewer FROM groups
+            UNION ALL
+            SELECT 'user', id, display_name, username, role = 'viewer' FROM users
+            WHERE role <> 'admin' AND NOT disabled
+        )
+        SELECT *,
+            (SELECT access FROM given WHERE guest = guests.id AND folder_id = $1) AS access,
+            (SELECT access FROM given WHERE guest = guests.id
+                AND folder_id IN (SELECT id FROM above)
+                ORDER BY array_position(ARRAY['manage', 'edit', 'view'], access) LIMIT 1
+            ) AS inherited
+        FROM guests ORDER BY kind, lower(name), username";
     Ok(Json(sqlx::query_as(sql).bind(id).fetch_all(&app.db).await?))
 }
 
-pub async fn set_folder_grants(
+#[derive(Deserialize)]
+pub struct Invitation {
+    kind: GuestKind,
+    id: Uuid,
+    /// `null` takes the invitation back.
+    access: Option<Access>,
+}
+
+/// Changes only the invitations it is given, so that two people can invite at the same time.
+pub async fn invite(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
-    Json(grants): Json<Vec<Grant>>,
+    Json(changes): Json<Vec<Invitation>>,
 ) -> ApiResult<StatusCode> {
-    user.need_admin()?;
-    if grants.iter().any(|g| !matches!(g.access.as_str(), "view" | "edit")) {
-        return Err(ApiError::Invalid("access must be view or edit".into()));
-    }
+    need_folder(&app, &user, id, Access::Manage).await?;
     let mut tx = app.db.begin().await?;
-    sqlx::query("DELETE FROM folder_grants WHERE folder_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    for grant in grants {
-        sqlx::query("INSERT INTO folder_grants (folder_id, user_id, access) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(grant.user_id)
-            .bind(grant.access)
-            .execute(&mut *tx)
-            .await?;
+    for Invitation { kind, id: guest, access } in changes {
+        let (remove, add) = match kind {
+            GuestKind::User => (
+                "DELETE FROM folder_grants WHERE folder_id = $1 AND user_id = $2",
+                "INSERT INTO folder_grants (folder_id, user_id, access) VALUES ($1, $2, $3)",
+            ),
+            GuestKind::Group => (
+                "DELETE FROM folder_group_grants WHERE folder_id = $1 AND group_id = $2",
+                "INSERT INTO folder_group_grants (folder_id, group_id, access) VALUES ($1, $2, $3)",
+            ),
+        };
+        sqlx::query(remove).bind(id).bind(guest).execute(&mut *tx).await?;
+        if let Some(access) = access {
+            sqlx::query(add).bind(id).bind(guest).bind(access).execute(&mut *tx).await?;
+        }
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -385,7 +435,7 @@ pub async fn publish_report(
     Path(id): Path<Uuid>,
     Json(form): Json<Publish>,
 ) -> ApiResult<StatusCode> {
-    need_report(&app, &user, id, Access::Edit).await?;
+    need_report(&app, &user, id, Access::Manage).await?;
     if let Some(version) = form.version {
         let report = stored_report(&app, id, version).await?;
         let problems = reporter_engine::check(&report, &app.fonts);
@@ -406,7 +456,7 @@ pub async fn delete_report(
     user: User,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-    need_report(&app, &user, id, Access::Edit).await?;
+    need_report(&app, &user, id, Access::Manage).await?;
     sqlx::query("DELETE FROM reports WHERE id = $1").bind(id).execute(&app.db).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -609,7 +659,7 @@ pub async fn download_file(
             .fetch_one(&app.db)
             .await?;
     // Data files can hold more than a report shows, so viewers do not get them.
-    if user.role == Role::Viewer || folder_access(&app, &user, folder).await? == Access::None {
+    if user.role == Role::Viewer || folder_access(&app, &user, folder).await?.is_none() {
         return Err(ApiError::NotFound);
     }
     let bytes = tokio::fs::read(file_path(&app, id)).await?;

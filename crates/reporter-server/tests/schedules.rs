@@ -110,7 +110,7 @@ async fn setup(name: &str) -> Setup {
     .await;
     let admin = server.user("admin", Role::Admin, false).await;
     let owner = server.user("owner", Role::Designer, false).await;
-    let folder = folder(&admin, "Shared", &[(&owner, "edit")]).await;
+    let folder = folder(&admin, "Shared", &[(&owner, "manage")]).await;
     let mut definition = report("Umsätze Süd", json!([]));
     definition["parameters"] = json!([
         {"name": "day", "type": "date", "required": true, "default": "=today()"},
@@ -246,12 +246,12 @@ async fn rights_are_checked_every_time() {
         assert!(text(&state["last_error"]).contains(why), "{state}");
         assert_eq!(s.inbox.take().len(), 0);
     };
-    let grants = format!("/folders/{}/grants", s.folder);
-    s.admin.put(&grants, json!([{"user_id": s.owner.id, "access": "view"}])).await.ok();
+    let give = |access: Value| invite(&s.admin, &s.folder, "user", &s.owner.id, access);
+    give(json!("view")).await.ok();
     fails("no longer change").await;
-    s.admin.put(&grants, json!([])).await.ok();
+    give(json!(null)).await.ok();
     fails("no longer change").await;
-    s.admin.put(&grants, json!([{"user_id": s.owner.id, "access": "edit"}])).await.ok();
+    give(json!("edit")).await.ok();
     s.admin.put(&format!("/reports/{}/published", s.report), json!({"version": null})).await.ok();
     fails("not published").await;
     s.admin.put(&format!("/reports/{}/published", s.report), json!({"version": 1})).await.ok();

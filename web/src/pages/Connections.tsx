@@ -3,7 +3,14 @@ import { Pencil, Plug, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { api, errorText } from "../api";
 import { ContentPicker } from "../designer/ContentPicker";
-import type { ConnectionEntry, ConnectionSettings, ServerSettings, User } from "../types";
+import type {
+  ConnectionEntry,
+  ConnectionGrants,
+  ConnectionSettings,
+  ServerSettings,
+  User,
+  UserGroup,
+} from "../types";
 import {
   Button,
   Checkbox,
@@ -282,15 +289,32 @@ function ConnectionDialog({ entry, onClose }: { entry: ConnectionEntry | null; o
 
 function GrantsDialog({ entry, onClose }: { entry: ConnectionEntry; onClose: () => void }) {
   const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users") });
+  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.get<UserGroup[]>("/groups") });
   const grants = useQuery({
     queryKey: ["connection-grants", entry.id],
-    queryFn: () => api.get<string[]>(`/connections/${entry.id}/grants`),
+    queryFn: () => api.get<ConnectionGrants>(`/connections/${entry.id}/grants`),
     gcTime: 0,
   });
-  const [changed, setChanged] = useState<string[] | null>(null);
+  const [changed, setChanged] = useState<ConnectionGrants | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const chosen = changed ?? grants.data ?? [];
+  const chosen = changed ?? grants.data ?? { users: [], groups: [] };
   const people = (users.data ?? []).filter((u) => u.role === "designer" && !u.disabled);
+  const choices = (title: string, kind: keyof ConnectionGrants, list: { id: string; name: string }[]) =>
+    list.length > 0 && (
+      <fieldset>
+        <legend>{title}</legend>
+        {list.map(({ id, name }) => (
+          <Checkbox
+            key={id}
+            label={name}
+            checked={chosen[kind].includes(id)}
+            onChange={(on) =>
+              setChanged({ ...chosen, [kind]: on ? [...chosen[kind], id] : chosen[kind].filter((o) => o !== id) })
+            }
+          />
+        ))}
+      </fieldset>
+    );
   return (
     <Dialog
       title={`Who can use ${entry.name}`}
@@ -306,21 +330,17 @@ function GrantsDialog({ entry, onClose }: { entry: ConnectionEntry; onClose: () 
       }
     >
       <p className="muted">
-        These people can use everything the connection's login can read. With permission to write code they can also
-        write SQL. Others can still use it through shared datasets and reports.
+        These people, and the designers in these groups, can use everything the connection's login can read. With
+        permission to write code they can also write SQL. Others can still use it through shared datasets and reports.
       </p>
-      <ErrorNote error={users.error ?? grants.error ?? error} />
+      <ErrorNote error={users.error ?? groups.error ?? grants.error ?? error} />
       {users.isSuccess && people.length === 0 && <p>There are no designers yet.</p>}
-      <div>
-        {people.map((p) => (
-          <Checkbox
-            key={p.id}
-            label={p.display_name}
-            checked={chosen.includes(p.id)}
-            onChange={(on) => setChanged(on ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))}
-          />
-        ))}
-      </div>
+      {choices("Groups", "groups", groups.data ?? [])}
+      {choices(
+        "Designers",
+        "users",
+        people.map((p) => ({ id: p.id, name: p.display_name })),
+      )}
     </Dialog>
   );
 }

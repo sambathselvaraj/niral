@@ -103,7 +103,7 @@ fn run() -> Result<(), String> {
         params,
         assets: images_beside(report_path),
         fonts: &Fonts::bundled(),
-        user: String::new(),
+        user: Default::default(),
         run_at,
         control: Arc::default(),
     };

@@ -63,11 +63,28 @@ pub enum ParamValue {
     Many(Vec<Value>),
 }
 
+/// Who a report is run for. Reports may decide by this what to show, so it must never come from
+/// the person themselves.
+#[derive(Clone, Debug, Default)]
+pub struct Person {
+    /// For people to read. Others can have the same one.
+    pub name: String,
+    pub username: String,
+    pub groups: Vec<String>,
+}
+
+/// Someone in no group, whose username is also their name.
+impl From<&str> for Person {
+    fn from(name: &str) -> Self {
+        Person { name: name.into(), username: name.into(), groups: Vec::new() }
+    }
+}
+
 /// Facts about this run that expressions can read.
 #[derive(Clone)]
 pub struct RunInfo {
     pub report_name: String,
-    pub user: String,
+    pub user: Person,
     /// Wall-clock time in the report's time zone.
     pub run_at: NaiveDateTime,
     pub params: BTreeMap<String, ParamValue>,
@@ -333,7 +350,12 @@ fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engin
             Ok(match name.as_str() {
                 "run_at" => Dynamic::from(globals.info.run_at),
                 "report_name" => globals.info.report_name.clone().into(),
-                "user" => globals.info.user.clone().into(),
+                "user" => globals.info.user.name.clone().into(),
+                "username" => globals.info.user.username.clone().into(),
+                "groups" => {
+                    let groups = globals.info.user.groups.iter();
+                    Dynamic::from_array(groups.map(|g| g.clone().into()).collect())
+                }
                 "page" | "total_pages" => {
                     let (page, total) =
                         globals.page.ok_or_else(|| failure("the page number is not known here"))?;

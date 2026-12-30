@@ -7,6 +7,7 @@ mod connections;
 mod content;
 pub mod crypto;
 mod error;
+mod groups;
 mod import;
 mod load;
 pub mod mail;
@@ -141,6 +142,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/fonts", get(font_families))
         .route("/users", get(auth::list_users).post(auth::create_user))
         .route("/users/{id}", put(auth::update_user))
+        .route("/groups", get(groups::list).post(groups::create))
+        .route("/groups/{id}", put(groups::update).delete(groups::delete))
         .route("/folders", get(content::folders).post(content::create_folder))
         .route(
             "/folders/{id}",
@@ -148,7 +151,7 @@ pub fn router(app: Arc<App>) -> Router {
                 .put(content::rename_folder)
                 .delete(content::delete_folder),
         )
-        .route("/folders/{id}/grants", get(content::folder_grants).put(content::set_folder_grants))
+        .route("/folders/{id}/grants", get(content::folder_guests).post(content::invite))
         .route("/connections", get(connections::list).post(connections::create))
         .route("/connections/{id}", put(connections::update).delete(connections::delete))
         .route("/connections/{id}/test", post(connections::test))
@@ -230,7 +233,9 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     reporter_data::browse::TableList::export_all(&config)?;
     reporter_data::browse::TableDetails::export_all(&config)?;
     content::Folder::export_all(&config)?;
-    content::Grant::export_all(&config)?;
+    content::Guest::export_all(&config)?;
+    groups::UserGroup::export_all(&config)?;
+    connections::ConnectionGrants::export_all(&config)?;
     content::Contents::export_all(&config)?;
     content::Opened::export_all(&config)?;
     content::Version::export_all(&config)?;

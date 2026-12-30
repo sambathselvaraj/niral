@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use reporter_engine::model::{DataType, Report};
-use reporter_engine::{Control, Input, OutputFormat, Problem, Warning};
+use reporter_engine::{Control, Input, OutputFormat, Person, Problem, Warning};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::collections::HashMap;
@@ -80,7 +80,7 @@ struct Output {
 struct Recorded {
     id: Uuid,
     order: Order,
-    user: String,
+    user: Person,
     cancelled: Arc<Notify>,
 }
 
@@ -94,6 +94,7 @@ async fn record(
 ) -> ApiResult<Recorded> {
     let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format)
         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5) RETURNING id";
+    let person = user.person(app).await?;
     let id: Uuid = sqlx::query_scalar(sql)
         .bind(user.id)
         .bind(report_id)
@@ -103,7 +104,7 @@ async fn record(
         .fetch_one(&app.db)
         .await?;
     let cancelled = app.active.add(id, counts.then_some(user.id));
-    Ok(Recorded { id, order, user: user.display_name.clone(), cancelled })
+    Ok(Recorded { id, order, user: person, cancelled })
 }
 
 async fn perform(app: Arc<App>, run: Recorded) {
@@ -166,7 +167,7 @@ async fn work(
     app: Arc<App>,
     id: Uuid,
     order: Order,
-    user: String,
+    user: Person,
     cancelled: Arc<Notify>,
 ) -> ApiResult<Option<Output>> {
     let Order { report, params, format } = order;
@@ -305,10 +306,11 @@ pub async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loa
         .await
         .map_err(|_| ApiError::TooMany("the server is busy; try again shortly".into()))?
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let person = user.person(&app).await?;
     Ok(Loader {
         app,
         report: Arc::new(report),
-        user: user.display_name.clone(),
+        user: person,
         run_at: Utc::now(),
         control: Arc::new(Control::with_deadline(Instant::now() + timeout)),
         permit: Arc::new(permit),

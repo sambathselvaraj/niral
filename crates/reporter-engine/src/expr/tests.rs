@@ -38,7 +38,11 @@ impl Fixture {
     fn new(script: &str, control: Control) -> Self {
         let info = RunInfo {
             report_name: "Test".into(),
-            user: "someone".into(),
+            user: Person {
+                name: "Some One".into(),
+                username: "someone".into(),
+                groups: vec!["North".into(), "Sales".into()],
+            },
             run_at: NaiveDate::from_ymd_opt(2026, 1, 10).unwrap().and_hms_opt(9, 30, 0).unwrap(),
             params: BTreeMap::from([
                 ("rate".into(), ParamValue::One(dec("0.5"))),
@@ -95,6 +99,10 @@ fn values_and_nulls() {
         ("params.rate", dec("0.5")),
         ("1 in params.ids", Value::Bool(true)),
         ("globals.report_name", text("Test")),
+        ("globals.user + \" is \" + globals.username", text("Some One is someone")),
+        ("\"North\" in globals.groups", Value::Bool(true)),
+        ("\"South\" in globals.groups", Value::Bool(false)),
+        ("join(globals.groups, \", \")", text("North, Sales")),
         ("net(fields.qty, params.rate)", dec("1.5")),
         ("if fields.qty > 2 { \"red\" } else { \"black\" }", text("red")),
     ]);
@@ -270,6 +278,10 @@ fn transforms() {
     assert_eq!(names, ["region", "qty", "extra"]);
     assert_eq!(out.rows()[1], [text("N"), Value::Int(6), text("e")]);
     assert_eq!(out.columns()[1].data_type, DataType::Integer);
+    let kept = |source: &str| f.scripts.transform(source, &table()).unwrap().rows().len();
+    assert_eq!(kept("rows.filter(|r| r.region + \"orth\" in globals.groups)"), 2);
+    assert_eq!(kept("rows.filter(|r| r.region == globals.username)"), 0);
+    assert_eq!(kept("if \"South\" in globals.groups { rows } else { [] }"), 0);
     assert!(f.scripts.transform("5", &table()).unwrap_err().to_string().contains("list of rows"));
 }
 

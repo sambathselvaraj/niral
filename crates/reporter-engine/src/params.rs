@@ -3,7 +3,7 @@
 use crate::expr::{Context, DataSets, EvalError};
 use crate::model::{DataType, Options, Parameter, Report};
 use crate::value::Value;
-use crate::{ParamValue, Problem, start};
+use crate::{ParamValue, Person, Problem, start};
 use chrono::{DateTime, Utc};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -14,13 +14,13 @@ use std::sync::Arc;
 pub fn resolve(
     report: &Report,
     supplied: &BTreeMap<String, Json>,
-    user: &str,
+    user: &Person,
     run_at: DateTime<Utc>,
 ) -> Result<BTreeMap<String, ParamValue>, Vec<Problem>> {
     let control = Arc::new(crate::Control::with_deadline(
         std::time::Instant::now() + std::time::Duration::from_secs(5),
     ));
-    let (mut scripts, _) = start(report, BTreeMap::new(), user.into(), run_at, control)?;
+    let (mut scripts, _) = start(report, BTreeMap::new(), user.clone(), run_at, control)?;
     let context = Context::new(Arc::new(DataSets::default()), None);
 
     let mut problems = Vec::new();
@@ -142,7 +142,7 @@ mod tests {
         }))
         .unwrap();
         let supplied = serde_json::from_value(supplied).unwrap();
-        resolve(&report, &supplied, "", "2026-03-05T09:00:00Z".parse().unwrap())
+        resolve(&report, &supplied, &Person::default(), "2026-03-05T09:00:00Z".parse().unwrap())
             .map_err(|p| p.into_iter().map(|p| format!("{}: {}", p.component, p.message)).collect())
     }
 

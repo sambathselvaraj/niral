@@ -347,7 +347,7 @@ impl<'a> Converter<'a> {
                 _ => return Err(format!("Niral has no counterpart for Globals!{name}")),
             }),
             "user" if name.eq_ignore_ascii_case("userid") => {
-                Ok(Code::atom("globals.user", Kind::Text))
+                Ok(Code::atom("globals.username", Kind::Text))
             }
             _ => Err(format!("Niral has no counterpart for {collection}!{name}")),
         }

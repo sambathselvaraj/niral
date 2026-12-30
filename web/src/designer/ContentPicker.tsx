@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { api, errorText } from "../api";
-import { useFolders } from "../session";
+import { canDesign, useFolders } from "../session";
 import type { Contents } from "../types";
 import { Button, ErrorNote, Field, Select } from "../ui";
 
@@ -77,7 +77,7 @@ export function ContentPicker({ list, label, folderId, kinds, value, onChange }:
             </select>
           )}
         </Field>
-        {list === "files" && folders.data?.find((f) => f.id === folder)?.can_edit && (
+        {list === "files" && canDesign(folders.data?.find((f) => f.id === folder)) && (
           <Button onClick={() => input.current?.click()} icon={<Upload size={14} aria-hidden />}>
             Upload a file
           </Button>

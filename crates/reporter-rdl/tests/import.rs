@@ -33,7 +33,7 @@ fn pages(report: &Report) -> Vec<String> {
         params,
         assets: HashMap::new(),
         fonts: &Fonts::bundled(),
-        user: String::new(),
+        user: Default::default(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Arc::default(),
     };
@@ -250,7 +250,7 @@ fn filter_of_a_dataset() {
         &imported.report.datasets[0],
         table,
         BTreeMap::from([("Ids".into(), ParamValue::Many(vec![Value::Int(3)]))]),
-        String::new(),
+        Default::default(),
         "2026-03-05T09:30:00Z".parse().unwrap(),
         Arc::default(),
     )

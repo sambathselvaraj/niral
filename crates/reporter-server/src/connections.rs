@@ -118,11 +118,9 @@ pub struct Listed {
 
 pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Listed>>> {
     let sql = "SELECT id, name, settings FROM connections c
-        WHERE $2 OR EXISTS (SELECT FROM connection_grants g JOIN users u ON u.id = g.user_id
-                            WHERE g.connection_id = c.id AND u.id = $1 AND u.role = 'designer')
-        ORDER BY lower(name)";
+        WHERE can_use_connection($1, c.id) ORDER BY lower(name)";
     let rows: Vec<(Uuid, String, Db<Settings>)> =
-        sqlx::query_as(sql).bind(user.id).bind(user.is_admin()).fetch_all(&app.db).await?;
+        sqlx::query_as(sql).bind(user.id).fetch_all(&app.db).await?;
     let listed = rows.into_iter().map(|(id, name, Db(settings))| Listed {
         id,
         name,
@@ -255,36 +253,55 @@ pub async fn table(
     look(&app, id, async move |place| place.table(&table).await).await.map(Json)
 }
 
+/// Who may design with a connection.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Serialize, Deserialize)]
+pub struct ConnectionGrants {
+    users: Vec<Uuid>,
+    groups: Vec<Uuid>,
+}
+
 pub async fn grants(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Vec<Uuid>>> {
+) -> ApiResult<Json<ConnectionGrants>> {
     user.need_admin()?;
-    let sql = "SELECT user_id FROM connection_grants WHERE connection_id = $1";
-    Ok(Json(sqlx::query_scalar(sql).bind(id).fetch_all(&app.db).await?))
+    let users = "SELECT user_id FROM connection_grants WHERE connection_id = $1";
+    let groups = "SELECT group_id FROM connection_group_grants WHERE connection_id = $1";
+    Ok(Json(ConnectionGrants {
+        users: sqlx::query_scalar(users).bind(id).fetch_all(&app.db).await?,
+        groups: sqlx::query_scalar(groups).bind(id).fetch_all(&app.db).await?,
+    }))
 }
 
 pub async fn set_grants(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
-    Json(users): Json<Vec<Uuid>>,
+    Json(grants): Json<ConnectionGrants>,
 ) -> ApiResult<StatusCode> {
     user.need_admin()?;
     let mut tx = app.db.begin().await?;
-    sqlx::query("DELETE FROM connection_grants WHERE connection_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO connection_grants SELECT $1, id FROM users
-                 WHERE id = ANY($2) AND role = 'designer'",
-    )
-    .bind(id)
-    .bind(users)
-    .execute(&mut *tx)
-    .await?;
+    for sql in [
+        "DELETE FROM connection_grants WHERE connection_id = $1",
+        "DELETE FROM connection_group_grants WHERE connection_id = $1",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
+    for (sql, chosen) in [
+        (
+            "INSERT INTO connection_grants SELECT $1, id FROM users
+             WHERE id = ANY($2) AND role = 'designer'",
+            grants.users,
+        ),
+        (
+            "INSERT INTO connection_group_grants SELECT $1, id FROM groups WHERE id = ANY($2)",
+            grants.groups,
+        ),
+    ] {
+        sqlx::query(sql).bind(id).bind(chosen).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

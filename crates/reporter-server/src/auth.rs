@@ -9,6 +9,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Response};
+use reporter_engine::Person;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use std::collections::HashMap;
@@ -61,6 +62,17 @@ impl User {
     /// Whether SQL and scripts may be written or changed.
     pub fn writes_code(&self) -> bool {
         self.is_admin() || (self.role == Role::Designer && self.can_write_code)
+    }
+
+    /// What reports may know about them.
+    pub async fn person(&self, app: &App) -> ApiResult<Person> {
+        let sql = "SELECT name FROM groups JOIN group_members ON group_id = id
+                   WHERE user_id = $1 ORDER BY lower(name)";
+        Ok(Person {
+            name: self.display_name.clone(),
+            username: self.username.clone(),
+            groups: sqlx::query_scalar(sql).bind(self.id).fetch_all(&app.db).await?,
+        })
     }
 
     pub fn need_admin(&self) -> ApiResult<()> {
@@ -298,7 +310,7 @@ async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) ->
     Ok(tx.commit().await?)
 }
 
-/// For admins, and for designers choosing whom to share a folder with.
+/// For admins. Others who may invite people to a folder ask that folder.
 pub async fn list_users(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<User>>> {
     user.need_admin()?;
     let sql = format!("SELECT {USER_COLUMNS} FROM users ORDER BY lower(username)");

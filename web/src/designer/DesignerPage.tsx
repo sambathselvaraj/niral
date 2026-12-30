@@ -23,7 +23,7 @@ import { Fragment, type KeyboardEvent, useEffect, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
-import { useKeepOpen } from "../session";
+import { canManage, useFolders, useKeepOpen } from "../session";
 import type { Opened, Problem, Prompt } from "../types";
 import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, LoadingPage, useTitle } from "../ui";
 import { announce, notify } from "../ui/announce";
@@ -111,6 +111,8 @@ function Designer() {
   const navigate = useNavigate();
   const queries = useQueryClient();
   useTitle(report.name);
+  const folders = useFolders();
+  const manage = canManage(folders.data?.find((f) => f.id === folderId));
 
   // Leaving with unsaved work asks first, inside the app and when closing the tab.
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
@@ -287,13 +289,15 @@ function Designer() {
           <Button onClick={() => void saveAndSay()} disabled={busy || !dirty}>
             Save
           </Button>
-          <Button
-            kind="primary"
-            onClick={() => void publish()}
-            disabled={busy || (!dirty && publishedVersion === baseVersion)}
-          >
-            Publish
-          </Button>
+          {manage && (
+            <Button
+              kind="primary"
+              onClick={() => void publish()}
+              disabled={busy || (!dirty && publishedVersion === baseVersion)}
+            >
+              Publish
+            </Button>
+          )}
         </header>
       </MediaTheme>
       {previewing ? (

@@ -228,15 +228,27 @@ pub async fn connection(admin: &Client, users: &[&Client]) -> String {
     let form = json!({"name": "main", "settings": postgres_settings(), "password": db_password()});
     let id = text(&admin.post("/connections", form).await.ok());
     let ids: Vec<_> = users.iter().map(|u| &u.id).collect();
-    admin.put(&format!("/connections/{id}/grants"), json!(ids)).await.ok();
+    let grants = json!({"users": ids, "groups": []});
+    admin.put(&format!("/connections/{id}/grants"), grants).await.ok();
     id
 }
 
 /// A top-level folder and who may do what in it.
 pub async fn folder(admin: &Client, name: &str, grants: &[(&Client, &str)]) -> String {
     let id = text(&admin.post("/folders", json!({"parent_id": null, "name": name})).await.ok());
-    let grants: Vec<_> =
-        grants.iter().map(|(u, access)| json!({"user_id": u.id, "access": access})).collect();
-    admin.put(&format!("/folders/{id}/grants"), json!(grants)).await.ok();
+    for (user, access) in grants {
+        invite(admin, &id, "user", &user.id, json!(access)).await.ok();
+    }
     id
+}
+
+/// `kind` is `user` or `group`, and `access` may be null.
+pub async fn invite(by: &Client, folder: &str, kind: &str, id: &str, access: Value) -> Reply {
+    let changes = json!([{"kind": kind, "id": id, "access": access}]);
+    by.post(&format!("/folders/{folder}/grants"), changes).await
+}
+
+pub async fn group(admin: &Client, name: &str, members: &[&Client]) -> String {
+    let ids: Vec<_> = members.iter().map(|m| &m.id).collect();
+    text(&admin.post("/groups", json!({"name": name, "members": ids})).await.ok())
 }

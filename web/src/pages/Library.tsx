@@ -3,8 +3,8 @@ import { CalendarClock, FileInput, FolderPlus, Pencil, Plus, Share2, Trash2, Upl
 import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, errorText } from "../api";
-import { canWriteCode, shortDate, useFolders, useUser } from "../session";
-import type { Contents, Folder, Grant, Imported, User } from "../types";
+import { canDesign, canManage, canWriteCode, shortDate, useFolders, useUser } from "../session";
+import type { Contents, Imported } from "../types";
 import {
   Button,
   ConfirmDialog,
@@ -14,13 +14,13 @@ import {
   IconButton,
   List,
   ListRow,
-  Select,
   Tag,
   TextField,
   useTitle,
 } from "../ui";
 import { notify } from "../ui/announce";
 import { ScheduleDialog, useMail } from "./ScheduleDialog";
+import { ShareDialog } from "./ShareDialog";
 
 // Brings the code editor, which the rest of the page does without.
 const SharedDatasetDialog = lazy(() =>
@@ -63,7 +63,8 @@ export function Library() {
   };
   const close = () => setAsking(null);
   const admin = user.role === "admin";
-  const edit = folder?.can_edit ?? false;
+  const edit = canDesign(folder);
+  const manage = canManage(folder);
   const { reports = [], files = [], datasets = [] } = contents.data ?? {};
 
   const sendFile = async (file: File) => {
@@ -93,7 +94,7 @@ export function Library() {
       <ErrorNote error={folders.error ?? contents.error} />
       {folders.isSuccess && !folder && (
         <Empty title={id ? "This folder does not exist" : "No reports yet"}>
-          <p>{admin ? "Create a folder to keep reports in." : "Ask an administrator for access to a folder."}</p>
+          <p>{admin ? "Create a folder to keep reports in." : "Ask an administrator, or someone who manages a folder, to invite you."}</p>
         </Empty>
       )}
       {folder && (
@@ -125,11 +126,13 @@ export function Library() {
                   </IconButton>
                 </>
               )}
+              {manage && (
+                <IconButton label="Who can use this folder" onClick={() => setAsking({ what: "share" })}>
+                  <Share2 size={16} aria-hidden />
+                </IconButton>
+              )}
               {admin && (
                 <>
-                  <IconButton label="Who can see this folder" onClick={() => setAsking({ what: "share" })}>
-                    <Share2 size={16} aria-hidden />
-                  </IconButton>
                   <IconButton label="Rename the folder" onClick={() => setAsking({ what: "rename-folder" })}>
                     <Pencil size={16} aria-hidden />
                   </IconButton>
@@ -171,7 +174,7 @@ export function Library() {
                             <CalendarClock size={16} aria-hidden />
                           </IconButton>
                         )}
-                        {remove(`/reports/${r.id}`, r.name)}
+                        {manage && remove(`/reports/${r.id}`, r.name)}
                       </>
                     )
                   }
@@ -351,76 +354,6 @@ export function NameDialog({
       {children}
       <TextField label="Name" value={name} onChange={setName} required autoFocus />
       <ErrorNote error={error} />
-    </Dialog>
-  );
-}
-
-const ACCESS = [
-  ["", "No access"],
-  ["view", "Can run reports"],
-  ["edit", "Can design reports"],
-] as const;
-
-function ShareDialog({ folder, onClose }: { folder: Folder; onClose: () => void }) {
-  const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users") });
-  const grants = useQuery({
-    queryKey: ["grants", folder.id],
-    queryFn: () => api.get<Grant[]>(`/folders/${folder.id}/grants`),
-    gcTime: 0,
-  });
-  const [changed, setChanged] = useState<Record<string, "" | Grant["access"]>>({});
-  const [error, setError] = useState<unknown>(null);
-  const accessOf = (id: string) => changed[id] ?? grants.data?.find((g) => g.user_id === id)?.access ?? "";
-  // Administrators can always do everything.
-  const people = (users.data ?? []).filter((u) => u.role !== "admin" && !u.disabled);
-  const save = async () => {
-    const kept = (grants.data ?? []).map((g) => g.user_id).filter((id) => !people.some((p) => p.id === id));
-    const all = [...people.map((p) => p.id), ...kept].map((user_id) => ({ user_id, access: accessOf(user_id) }));
-    try {
-      await api.put(
-        `/folders/${folder.id}/grants`,
-        all.filter((g) => g.access),
-      );
-      onClose();
-    } catch (e) {
-      setError(e);
-    }
-  };
-  return (
-    <Dialog
-      title={`Who can see ${folder.name}`}
-      onClose={onClose}
-      onSubmit={() => void save()}
-      dirty={Object.keys(changed).length > 0}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={!grants.isSuccess || !users.isSuccess}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <p className="muted">Administrators can always see and change every folder.</p>
-      <ErrorNote error={users.error ?? grants.error ?? error} />
-      {users.isSuccess && people.length === 0 && <p>There is nobody else yet. Add people first.</p>}
-      {grants.isSuccess &&
-        people.map((p) => (
-          <div key={p.id} className="row">
-            <label className="grow" htmlFor={`access-${p.id}`}>
-              {p.display_name}
-            </label>
-            <div>
-              <Select
-                id={`access-${p.id}`}
-                value={accessOf(p.id)}
-                // Viewers cannot design, whatever a folder says.
-                options={p.role === "viewer" ? ACCESS.slice(0, 2) : ACCESS}
-                onChange={(access) => setChanged({ ...changed, [p.id]: access })}
-              />
-            </div>
-          </div>
-        ))}
     </Dialog>
   );
 }

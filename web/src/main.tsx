@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from "react-router";
 import { ApiError, errorText, setSignedOutHandler } from "./api";
 import { Connections } from "./pages/Connections";
+import { Groups } from "./pages/Groups";
 import { Layout } from "./pages/Layout";
 import { SessionEnded } from "./pages/SessionEnded";
 import { Library } from "./pages/Library";
@@ -92,6 +93,7 @@ const router = createBrowserRouter([
           { path: "/schedules", element: <Schedules /> },
           { path: "/admin/connections", element: <Connections /> },
           { path: "/admin/users", element: <People /> },
+          { path: "/admin/groups", element: <Groups /> },
           { path: "*", element: <NotFound /> },
         ],
       },

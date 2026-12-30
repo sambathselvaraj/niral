@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         params: Default::default(),
         assets: HashMap::new(),
         fonts: &fonts,
-        user: String::new(),
+        user: Default::default(),
         run_at: chrono::DateTime::UNIX_EPOCH,
         control: Default::default(),
     };

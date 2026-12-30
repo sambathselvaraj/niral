@@ -19,7 +19,7 @@ pub mod value;
 pub use compile::Problem;
 pub use control::{Control, Stop};
 pub use export::OutputFormat;
-pub use expr::ParamValue;
+pub use expr::{ParamValue, Person};
 pub use layout::{MAX_PAGES, Warning};
 pub use params::resolve as resolve_params;
 
@@ -40,7 +40,7 @@ pub struct Input<'a> {
     /// Images by name.
     pub assets: HashMap<String, Arc<Vec<u8>>>,
     pub fonts: &'a Fonts,
-    pub user: String,
+    pub user: Person,
     pub run_at: DateTime<Utc>,
     pub control: Arc<Control>,
 }
@@ -70,7 +70,7 @@ pub struct Rendered {
 
 /// Finds problems without needing any data.
 pub fn check(report: &Report, fonts: &Fonts) -> Vec<Problem> {
-    let started = start(report, BTreeMap::new(), String::new(), Utc::now(), Arc::default());
+    let started = start(report, BTreeMap::new(), Person::default(), Utc::now(), Arc::default());
     let result = started.and_then(|(mut scripts, _)| compile::compile(report, &mut scripts, fonts));
     result.err().unwrap_or_default()
 }
@@ -154,7 +154,7 @@ pub fn prepare_dataset(
     dataset: &model::Dataset,
     table: DataTable,
     params: BTreeMap<String, ParamValue>,
-    user: String,
+    user: Person,
     run_at: DateTime<Utc>,
     control: Arc<Control>,
 ) -> Result<DataTable, RenderError> {
@@ -182,7 +182,7 @@ fn shape(
 fn start(
     report: &Report,
     params: BTreeMap<String, ParamValue>,
-    user: String,
+    user: Person,
     run_at: DateTime<Utc>,
     control: Arc<Control>,
 ) -> Result<(Scripts, Locale), Vec<Problem>> {
