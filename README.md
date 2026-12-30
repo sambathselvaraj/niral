@@ -1,5 +1,7 @@
 # Niral
 
+[![Checks](https://github.com/sambathselvaraj/niral/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/sambathselvaraj/niral/actions/workflows/checks.yml)
+
 *Niral* (நிரல்) is Tamil for a row, a column, an order, and a computer program.
 
 A self-hosted web app for designing reports by drag and drop and producing PDFs from them.
@@ -507,6 +509,9 @@ cd web && npm run typecheck && npm run lint && npm test && npm run build
 The tests need the `db` service, and create and drop databases named `reporter_test_*` in it. The tests for
 MySQL, MariaDB and SQL Server are ignored unless asked for. `databases.rs` and `tables.rs` in
 `crates/reporter-data/tests` say how.
+
+GitHub runs all of these for every push, also on MySQL, MariaDB and SQL Server, and builds and starts the Docker image. The steps
+are in `.github/workflows/checks.yml`.
 
 | Folder | Contents |
 | --- | --- |

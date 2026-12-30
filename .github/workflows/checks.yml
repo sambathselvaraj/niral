@@ -1,0 +1,160 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # On main, every push gets its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # A newer compiler has new warnings, and they count as errors here. Change it on purpose.
+  RUST_VERSION: 1.99.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: reporter
+          POSTGRES_PASSWORD: reporter-dev
+          POSTGRES_DB: reporter
+        ports: ["5460:5432"]
+        options: >-
+          --health-cmd "pg_isready -U reporter" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: The types of the web app are up to date
+        run: |
+          cargo run --locked -p reporter-server --features types --example export-types
+          git add --intent-to-add web/src/generated
+          git diff --exit-code -- web/src/generated
+
+  databases:
+    name: MySQL, MariaDB and SQL Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # These databases exist only while this job runs.
+    env:
+      REPORTER_DB_PASSWORD: reporter-dev
+      REPORTER_TEST_MYSQL_PORT: 3306
+      REPORTER_TEST_MARIADB_PORT: 3307
+      REPORTER_TEST_MSSQL_PORT: 1433
+      REPORTER_TEST_MSSQL_PASSWORD: Only-for-tests-1
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: reporter-dev
+          MYSQL_DATABASE: reporter
+          MYSQL_USER: reporter
+          MYSQL_PASSWORD: reporter-dev
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u reporter -preporter-dev"
+          --health-interval 3s --health-retries 40
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: reporter-dev
+          MARIADB_DATABASE: reporter
+          MARIADB_USER: reporter
+          MARIADB_PASSWORD: reporter-dev
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 3s --health-retries 40
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Only-for-tests-1
+        ports: ["1433:1433"]
+        options: >-
+          --name mssql
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -U sa -P Only-for-tests-1 -Q 'SELECT 1'"
+          --health-interval 5s --health-retries 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Create the database in SQL Server
+        run: >-
+          docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -U sa
+          -P "$REPORTER_TEST_MSSQL_PASSWORD" -Q "CREATE DATABASE reporter"
+      - run: cargo test --locked -p reporter-data -- --ignored
+
+  web:
+    name: Web app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose build
+      - name: It starts and lets an administrator sign in
+        run: |
+          REPORTER_SECRET_KEY=$(openssl rand -base64 32)
+          export REPORTER_SECRET_KEY
+          docker compose up -d
+          ask() { curl --silent --show-error --fail --retry 30 --retry-delay 2 --retry-all-errors "$@"; }
+          ask http://localhost:8080/api/health
+          ask http://localhost:8080/ | grep -qi "<!doctype html>"
+          password=$(openssl rand -hex 16)
+          docker compose exec -T -e REPORTER_ADMIN_PASSWORD="$password" app reporter-server create-admin admin
+          curl --silent --show-error --fail http://localhost:8080/api/session \
+            -H "Origin: http://localhost:8080" --json "{\"username\":\"admin\",\"password\":\"$password\"}"
+      - name: Show what the server said
+        if: failure()
+        run: docker compose logs --no-color
