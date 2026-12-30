@@ -129,6 +129,8 @@ async fn permissions() {
     // Allowed for those who get 422, as this server cannot send email.
     let daily = json!({"timing": {"on": {"every": "day"}, "time": "07:00", "time_zone": "UTC"},
                        "format": "pdf", "recipients": ["a@example.com"]});
+    let ai = json!({"mcp_enabled": true, "mcp_rows": false, "assistant_enabled": false,
+                    "assistant_rows": false, "provider": null, "revision": none});
     let cases: Vec<(&str, String, Value, [u16; 6])> = vec![
         ("GET", "/me".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("GET", "/fonts".into(), json!(null), [401, 0, 0, 0, 0, 0]),
@@ -145,6 +147,24 @@ async fn permissions() {
             [401, 403, 403, 403, 0, 0],
         ),
         ("GET", "/users".into(), json!(null), [401, 403, 403, 403, 403, 0]),
+        // Everything for AI is turned off here.
+        ("GET", "/ai".into(), json!(null), [401, 0, 0, 0, 0, 0]),
+        ("GET", "/ai/settings".into(), json!(null), [401, 403, 403, 403, 403, 0]),
+        ("PUT", "/ai/settings".into(), ai, [401, 403, 403, 403, 403, 409]),
+        ("GET", "/ai/access".into(), json!(null), [401, 0, 0, 0, 0, 0]),
+        ("DELETE", format!("/ai/access/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
+        (
+            "POST",
+            "/ai/keys".into(),
+            json!({"name": "x", "days": 1}),
+            [401, 403, 422, 422, 422, 422],
+        ),
+        (
+            "POST",
+            "/ai/chat".into(),
+            json!({"folder_id": folder, "definition": hidden, "text": "x"}),
+            [401, 403, 422, 422, 422, 422],
+        ),
         (
             "POST",
             "/users".into(),

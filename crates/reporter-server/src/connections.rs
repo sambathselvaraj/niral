@@ -116,6 +116,13 @@ pub struct Listed {
     settings: Option<Settings>,
 }
 
+impl Listed {
+    /// Without its address, which is of no use to an AI model.
+    pub fn brief(&self) -> serde_json::Value {
+        serde_json::json!({"id": self.id, "name": self.name, "kind": self.kind})
+    }
+}
+
 pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Listed>>> {
     let sql = "SELECT id, name, settings FROM connections c
         WHERE can_use_connection($1, c.id) ORDER BY lower(name)";

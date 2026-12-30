@@ -37,6 +37,8 @@ interface ButtonProps {
   hint?: string;
   icon?: ReactNode;
   disabled?: boolean | undefined;
+  /** For a button that stays on or off. */
+  pressed?: boolean;
   autoFocus?: boolean;
   describedBy?: string;
   onClick?: () => void;
@@ -45,7 +47,7 @@ interface ButtonProps {
 
 const VARIANTS = { primary: "primary", danger: "destructive", quiet: "ghost" } as const;
 
-export function Button({ kind, label, hint, disabled, describedBy, children, ...rest }: ButtonProps) {
+export function Button({ kind, label, hint, disabled, describedBy, pressed, children, ...rest }: ButtonProps) {
   return (
     <AstryxButton
       label={label ?? children}
@@ -53,6 +55,7 @@ export function Button({ kind, label, hint, disabled, describedBy, children, ...
       isDisabled={disabled ?? false}
       {...(hint ? { tooltip: hint } : {})}
       {...(describedBy ? { "aria-describedby": describedBy } : {})}
+      {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...rest}
     >
       {children}

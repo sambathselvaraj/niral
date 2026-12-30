@@ -1,6 +1,7 @@
 //! The web API: accounts, folders, connections, report versions and runs.
 
 mod access;
+mod ai;
 pub mod auth;
 pub mod config;
 mod connections;
@@ -46,6 +47,8 @@ pub struct App {
     /// How many emails with their files may be under way at once.
     mailing: Semaphore,
     sso: sso::Providers,
+    calls: ai::mcp::Calls,
+    chats: ai::assistant::Chats,
 }
 
 impl App {
@@ -79,6 +82,8 @@ impl App {
             active: runs::Active::default(),
             mailing: Semaphore::new(4),
             sso,
+            calls: ai::mcp::Calls::default(),
+            chats: ai::assistant::Chats::default(),
             config,
         }))
     }
@@ -130,6 +135,7 @@ const CONTENT_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inlin
 
 const MAX_UPLOAD: usize = 50_000_000;
 const MAX_BODY: usize = 10_000_000;
+const SMALL_BODY: usize = 50_000;
 
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
@@ -148,6 +154,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/users/{id}", put(auth::update_user))
         .route("/groups", get(groups::list).post(groups::create))
         .route("/groups/{id}", put(groups::update).delete(groups::delete))
+        .route("/ai", get(ai::info))
+        .route("/ai/settings", get(ai::settings::show).put(ai::settings::save))
+        .route("/ai/chat", post(ai::assistant::chat))
+        .route("/ai/access", get(ai::access::list))
+        .route("/ai/access/{id}", delete(ai::access::end))
+        .route("/ai/keys", post(ai::access::create_key))
+        .route("/ai/request", get(ai::oauth::show).post(ai::oauth::decide))
         .route("/folders", get(content::folders).post(content::create_folder))
         .route(
             "/folders/{id}",
@@ -202,10 +215,28 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check_origin));
 
-    let mut router = Router::new().nest("/api", api);
+    // For programs and not for browsers, so these do not need to come from our own page.
+    let outside = Router::new()
+        .route("/mcp", post(ai::mcp::serve))
+        .route("/.well-known/oauth-protected-resource", get(ai::mcp::resource))
+        .route("/.well-known/oauth-protected-resource/mcp", get(ai::mcp::resource))
+        .route("/.well-known/oauth-authorization-server", get(ai::oauth::metadata))
+        .route(
+            "/oauth/register",
+            post(ai::oauth::register).layer(DefaultBodyLimit::max(SMALL_BODY)),
+        )
+        .route("/oauth/token", post(ai::oauth::token).layer(DefaultBodyLimit::max(SMALL_BODY)))
+        .route("/oauth/revoke", post(ai::oauth::revoke).layer(DefaultBodyLimit::max(SMALL_BODY)))
+        // Programs look for more than there is, and must not get the start page.
+        .route("/.well-known/{*rest}", get(not_found))
+        .route("/oauth/{*rest}", get(not_found).post(not_found))
+        .layer(DefaultBodyLimit::max(MAX_BODY));
+
+    let mut router = Router::new().nest("/api", api).merge(outside);
     if let Some(dir) = &app.config.web_dir {
         // Unknown paths get the app itself, which has its own routes.
         let index = ServeFile::new(dir.join("index.html"));
+        router = router.route_service("/oauth/authorize", index.clone());
         router = router.fallback_service(ServeDir::new(dir).fallback(index));
     }
     let set = |name: HeaderName, value: &'static str| {
@@ -244,6 +275,11 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     reporter_data::browse::TableDetails::export_all(&config)?;
     content::Folder::export_all(&config)?;
     content::Guest::export_all(&config)?;
+    ai::AiInfo::export_all(&config)?;
+    ai::settings::AiSettings::export_all(&config)?;
+    ai::assistant::AiEvent::export_all(&config)?;
+    ai::access::AiAccess::export_all(&config)?;
+    ai::oauth::AiRequest::export_all(&config)?;
     groups::UserGroup::export_all(&config)?;
     connections::ConnectionGrants::export_all(&config)?;
     content::Contents::export_all(&config)?;

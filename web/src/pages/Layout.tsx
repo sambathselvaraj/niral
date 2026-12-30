@@ -2,12 +2,23 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, FolderClosed, History, KeyRound, Plug, Plus, UserRound, Users } from "lucide-react";
+import {
+  Bot,
+  CalendarClock,
+  FolderClosed,
+  History,
+  KeyRound,
+  Plug,
+  Plus,
+  Sparkles,
+  UserRound,
+  Users,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { api, errorText } from "../api";
 import { BRAND } from "../brand";
-import { setMe, useFolders, useUser } from "../session";
+import { setMe, useAi, useFolders, useUser } from "../session";
 import { clearResult, lastResult, useSso } from "../sso";
 import type { SsoChoice, User } from "../types";
 import { Button, Dialog, ErrorNote, Field, IconButton, Logo } from "../ui";
@@ -23,6 +34,7 @@ export function Layout() {
   const { pathname } = useLocation();
   const [asking, setAsking] = useState<"account" | "password" | "folder" | SsoChoice | null>(null);
   const sso = useSso();
+  const ai = useAi();
   useEffect(() => {
     const result = lastResult();
     if (result) notify(result.text, result.error);
@@ -77,6 +89,7 @@ export function Layout() {
         <SideNavSection title="Activity">
           {page("/runs", "My runs", History)}
           {user.role !== "viewer" && page("/schedules", "Schedules", CalendarClock)}
+          {ai.data?.mcp && page("/ai-tools", "AI tools", Bot)}
         </SideNavSection>
         {admin && (
           <SideNavSection title="Manage">
@@ -84,6 +97,7 @@ export function Layout() {
             {page("/admin/users", "People", UserRound)}
             {page("/admin/groups", "Groups", Users)}
             {page("/admin/sign-in", "Sign-in", KeyRound)}
+            {page("/admin/ai", "AI", Sparkles)}
           </SideNavSection>
         )}
       </SideNav>

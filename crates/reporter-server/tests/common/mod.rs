@@ -66,6 +66,8 @@ impl Server {
             mail: None,
             sso: None,
             sso_test_issuer: None,
+            ai_test_url: None,
+            claude_code: None,
         };
         change(&mut config);
         let app = App::new(config).await.unwrap();

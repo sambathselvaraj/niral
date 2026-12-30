@@ -76,6 +76,20 @@ export const api = {
     const response = await send("/draft/import", { method: "POST", body: form });
     return (await response.json()) as Imported;
   },
+  /** Calls `heard` with each line of an answer as it arrives. */
+  async lines<T>(path: string, body: unknown, signal: AbortSignal, heard: (line: T) => void) {
+    const reader = (await send(path, { signal, ...sending(body) })).body?.getReader();
+    const decoder = new TextDecoder();
+    let rest = "";
+    for (;;) {
+      const chunk = await reader?.read();
+      if (!chunk || chunk.done) return;
+      const lines = (rest + decoder.decode(chunk.value, { stream: true })).split("\n");
+      rest = lines.pop() ?? "";
+      // The server sends empty lines to keep the connection open.
+      for (const line of lines) if (line) heard(JSON.parse(line) as T);
+    }
+  },
   /** A file. With a body, it is made from that. */
   async bytes(path: string, signal: AbortSignal, body?: unknown) {
     return (await send(path, { signal, ...sending(body) })).arrayBuffer();

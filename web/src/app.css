@@ -187,3 +187,12 @@ p.loading { color: var(--muted); }
   .unsaved { flex: 1 0 100%; }
   .unsaved.idle { display: none; }
 }
+
+/* AI */
+.sign-in > .wide { inline-size: min(480px, 100%); }
+.end-buttons { justify-content: flex-end; }
+.command { display: flex; align-items: start; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius-element); background: var(--panel); padding: 4px; }
+.command pre { flex: 1; min-inline-size: 0; margin: 0; padding: 6px 8px; overflow-x: auto; font-family: var(--mono); font-size: 0.8125rem; }
+.settings { max-inline-size: 720px; gap: 24px; }
+.settings > fieldset { border: 0; margin: 0; padding-inline: 0; }
+.settings > button { align-self: start; }

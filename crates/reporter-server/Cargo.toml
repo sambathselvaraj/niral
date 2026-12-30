@@ -10,12 +10,15 @@ publish.workspace = true
 types = ["dep:ts-rs", "reporter-engine/types", "reporter-data/types", "reporter-rdl/types"]
 
 [dependencies]
+# Claude, directly and on Amazon Bedrock.
+anthropic = { version = "0.5.0", default-features = false, features = ["bedrock", "reqwest-0_13", "rustls-no-provider"] }
 argon2 = "0.6.0"
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 chacha20poly1305 = "0.11.0"
 chrono.workspace = true
 chrono-tz.workspace = true
+futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4.4"
 openidconnect = { version = "4.1", default-features = false }
 reporter-data.workspace = true
@@ -31,7 +34,7 @@ sha2 = "0.11.3"
 sqlx.workspace = true
 thiserror.workspace = true
 ts-rs = { version = "12", features = ["chrono-impl", "serde-json-impl", "uuid-impl"], optional = true }
-tokio = { workspace = true, features = ["fs", "net", "signal"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "signal"] }
 tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -43,6 +46,9 @@ lettre = { version = "0.11.26", default-features = false, features = ["smtp-tran
 workspace = true
 
 [dev-dependencies]
+# Bedrock sends its answers in this format.
+aws-smithy-eventstream = "0.61"
+aws-smithy-types = "1"
 # The version `openidconnect` uses, for a key made by the tests.
 rsa = "0.9"
 rusqlite = { version = "0.43", features = ["bundled"] }

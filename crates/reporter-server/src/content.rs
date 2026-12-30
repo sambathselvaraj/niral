@@ -211,6 +211,13 @@ pub struct Contents {
     datasets: Vec<DatasetEntry>,
 }
 
+impl Contents {
+    /// What a report can be made of.
+    pub fn material(&self) -> serde_json::Value {
+        serde_json::json!({"files": self.files, "shared_datasets": self.datasets})
+    }
+}
+
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[derive(Serialize, sqlx::FromRow)]
 struct ReportEntry {
@@ -298,8 +305,8 @@ fn check_schema(report: &Report) -> ApiResult<()> {
 
 #[derive(Deserialize)]
 pub struct NewReport {
-    folder_id: Uuid,
-    definition: Report,
+    pub folder_id: Uuid,
+    pub definition: Report,
 }
 
 pub async fn create_report(
@@ -341,15 +348,15 @@ pub struct Opened {
     id: Uuid,
     folder_id: Uuid,
     /// The version of `definition`.
-    version: i32,
-    latest_version: i32,
-    published_version: Option<i32>,
-    definition: Report,
+    pub version: i32,
+    pub latest_version: i32,
+    pub published_version: Option<i32>,
+    pub definition: Report,
 }
 
 #[derive(Deserialize)]
 pub struct WhichVersion {
-    version: Option<i32>,
+    pub version: Option<i32>,
 }
 
 /// Definitions contain SQL and scripts, so only people who may edit can read them.
@@ -371,8 +378,8 @@ pub async fn open_report(
 #[derive(Deserialize)]
 pub struct SaveReport {
     /// The version the changes were made to.
-    base_version: i32,
-    definition: Report,
+    pub base_version: i32,
+    pub definition: Report,
 }
 
 /// Saves a new version and returns its number.
@@ -426,7 +433,7 @@ pub async fn report_versions(
 #[derive(Deserialize)]
 pub struct Publish {
     /// `null` withdraws the report.
-    version: Option<i32>,
+    pub version: Option<i32>,
 }
 
 pub async fn publish_report(

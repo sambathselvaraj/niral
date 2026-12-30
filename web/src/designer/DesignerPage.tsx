@@ -14,20 +14,23 @@ import {
   Magnet,
   Redo2,
   SendToBack,
+  Sparkles,
   Trash2,
   Undo2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Fragment, type KeyboardEvent, useEffect, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
-import { canManage, useFolders, useKeepOpen } from "../session";
+import { canManage, useAi, useFolders, useKeepOpen } from "../session";
 import type { Opened, Problem, Prompt } from "../types";
 import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, LoadingPage, useTitle } from "../ui";
 import { announce, notify } from "../ui/announce";
 import { noted, selectAll, selectProblem } from "./actions";
+import { leave, useAssistant } from "./assistant";
+import { AssistantPanel } from "./AssistantPanel";
 import { Canvas } from "./Canvas";
 import { DESIGN_SCRIPT } from "./designScript";
 import { useDialog } from "./dialogs";
@@ -112,7 +115,19 @@ function Designer() {
   useKeepOpen(dirty);
   const scripted = report.design !== undefined;
   const [view, setView] = useState<View>(scripted ? "script" : "design");
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const ai = useAi();
+  const assistant = useAssistant();
+  // The report must stay as the assistant knows it until it is done.
+  const working = assistant.stop !== null;
+  const busy = saving || working;
+  useEffect(() => leave, []);
+  // A script the assistant wrote can only be seen in the preview.
+  const wasScripted = useRef(scripted);
+  useEffect(() => {
+    if (scripted && !wasScripted.current && working) setView((v) => (v === "design" ? "preview" : v));
+    wasScripted.current = scripted;
+  }, [scripted, working]);
   const navigate = useNavigate();
   const queries = useQueryClient();
   useTitle(report.name);
@@ -149,7 +164,7 @@ function Designer() {
   }, [report]);
 
   const save = async () => {
-    setBusy(true);
+    setSaving(true);
     try {
       let version = 1;
       let reportId = id;
@@ -166,7 +181,7 @@ function Designer() {
       notify(errorText(e), true);
       return null;
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   };
 
@@ -196,8 +211,9 @@ function Designer() {
       return;
     }
     // Everything else is about the page, which must not change while it is out of sight.
-    if (view !== "design" || scripted) return;
+    if (view !== "design" || scripted || working) return;
     const target = e.target as HTMLElement;
+    if (target.closest(".assistant")) return;
     if (target.closest("input, textarea, select, [contenteditable=true]")) return;
     const done = () => e.preventDefault();
     if (command) {
@@ -271,6 +287,7 @@ function Designer() {
             className="report-name"
             aria-label="Name of the report"
             value={report.name}
+            disabled={working}
             onCommit={(name) =>
               name.trim() &&
               edit((draft) => {
@@ -292,6 +309,15 @@ function Designer() {
             <SegmentedControlItem value="script" label="Script" />
             <SegmentedControlItem value="preview" label="Preview" />
           </SegmentedControl>
+          {ai.data?.assistant && (
+            <Button
+              icon={<Sparkles size={16} aria-hidden />}
+              pressed={assistant.open}
+              onClick={() => useAssistant.setState({ open: !assistant.open })}
+            >
+              Assistant
+            </Button>
+          )}
           <Button onClick={() => void saveAndSay()} disabled={busy || !dirty}>
             Save
           </Button>
@@ -307,9 +333,10 @@ function Designer() {
         </header>
       </MediaTheme>
       <div className="designer-body">
-        <div className="designer-view">
+        <div className="designer-view" inert={working}>
           {view === "preview" ? (
-            <Preview />
+            // It keeps the report it started with, so changes from the panel need a new one.
+            <Preview key={assistant.changes} />
           ) : view === "script" ? (
             <ScriptView />
           ) : scripted ? (
@@ -355,6 +382,7 @@ function Designer() {
             </>
           )}
         </div>
+        {assistant.open && ai.data?.assistant && <AssistantPanel />}
       </div>
       <Dialogs />
       {blocker.state === "blocked" && (

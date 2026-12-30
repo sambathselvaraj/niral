@@ -652,9 +652,19 @@ pub async fn file(
     Ok(attachment(bytes, format.content_type(), &name, format == OutputFormat::Pdf))
 }
 
-/// Deletes expired sessions and runs, and output files that no run refers to.
+/// Deletes expired sessions, access of AI tools and runs, and output files that no run refers to.
 pub async fn clean_up(app: &App) -> ApiResult<()> {
-    sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&app.db).await?;
+    for sql in [
+        "DELETE FROM sessions WHERE expires_at < now()",
+        "DELETE FROM ai_access WHERE expires_at < now()",
+        "DELETE FROM ai_tokens WHERE expires_at < now()",
+        "DELETE FROM oauth_codes WHERE expires_at < now()",
+        // Anyone can register a tool. Most that nobody agrees to at once are never used.
+        "DELETE FROM oauth_clients WHERE approved_at IS NULL AND created_at < now() - interval '1 day'",
+        "DELETE FROM oauth_clients WHERE approved_at < now() - interval '1 year'",
+    ] {
+        sqlx::query(sql).execute(&app.db).await?;
+    }
     sqlx::query(
         "DELETE FROM runs WHERE expires_at < now() AND status NOT IN ('queued', 'running')",
     )

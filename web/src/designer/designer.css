@@ -10,6 +10,26 @@
 
 .designer-body { flex: 1; min-block-size: 0; display: flex; }
 .designer-view { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+.designer-view[inert] { cursor: progress; opacity: 0.75; }
+.assistant { flex: none; inline-size: 360px; display: flex; flex-direction: column; background: var(--panel); border-inline-start: 1px solid var(--line); }
+.assistant > header { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-block-end: 1px solid var(--line); }
+.assistant > header h2 { flex: 1; font-size: 1rem; }
+/* Leaves room for a whole page. */
+@media (max-width: 1700px) {
+  .designer-view:has(+ .assistant) .workspace { grid-template-columns: 232px minmax(0, 1fr); }
+  .designer-view:has(+ .assistant) .property-panel { display: none; }
+}
+.said { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
+.said:focus-visible { outline-offset: -2px; }
+.said > .mine { align-self: end; max-inline-size: 90%; padding: 8px 12px; border-radius: var(--radius-container); background: var(--selected); white-space: pre-wrap; }
+.answer { display: flex; flex-direction: column; gap: 8px; }
+.did { list-style: none; margin: 0; padding: 0 0 0 10px; border-inline-start: 2px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
+.ideas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ideas button { inline-size: 100%; text-align: start; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-element); background: transparent; cursor: pointer; }
+.ideas button:hover { background: var(--hover); }
+.assistant > .back { padding: 4px 8px; border-block-start: 1px solid var(--line); gap: 0; }
+.assistant > form { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.assistant textarea { resize: vertical; min-block-size: 64px; max-block-size: 40dvh; }
 
 .workspace { flex: 1; min-block-size: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 300px; }
 .workspace > main { min-block-size: 0; display: flex; flex-direction: column; min-inline-size: 0; }
@@ -186,6 +206,8 @@
 .text-layer .markedContent { display: contents; }
 
 @media (max-width: 1000px) {
+  .assistant { position: absolute; inset-block: 0; inset-inline-end: 0; inline-size: min(380px, 100%); z-index: 5; box-shadow: var(--shadow-med); }
+  .designer-body { position: relative; }
   .workspace { grid-template-columns: 212px minmax(0, 1fr) 256px; }
   .palette button { padding-inline: 4px; gap: 4px; }
   .expression { grid-template-columns: minmax(0, 1fr); }

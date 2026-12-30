@@ -294,7 +294,8 @@ pub async fn need_password(app: &App, user: &User, password: String) -> ApiResul
     Ok(())
 }
 
-/// Also signs the user out everywhere, except for the session in `keep`.
+/// Also signs the user out everywhere, except for the session in `keep`, and ends the access of
+/// their AI tools and API keys.
 async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) -> ApiResult<()> {
     let mut tx = app.db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
@@ -307,6 +308,7 @@ async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) ->
         .bind(keep)
         .execute(&mut *tx)
         .await?;
+    crate::ai::access::end_all(&mut *tx, id).await?;
     Ok(tx.commit().await?)
 }
 
@@ -401,6 +403,7 @@ pub async fn update_user(
     }
     if update.disabled {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&app.db).await?;
+        crate::ai::access::end_all(&app.db, id).await?;
     }
     if let Some(hash) = hash {
         set_password(&app, id, &hash, None).await?;
@@ -413,6 +416,7 @@ pub async fn update_user(
             .bind(id)
             .execute(&app.db)
             .await?;
+        crate::ai::access::end_all(&app.db, id).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -6,6 +6,9 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from "react-router";
 import { ApiError, errorText, setSignedOutHandler } from "./api";
+import { AiSettings } from "./pages/AiSettings";
+import { AiTools } from "./pages/AiTools";
+import { Authorize } from "./pages/Authorize";
 import { Connections } from "./pages/Connections";
 import { Groups } from "./pages/Groups";
 import { Layout } from "./pages/Layout";
@@ -84,6 +87,7 @@ const router = createBrowserRouter([
     errorElement: <Failed />,
     children: [
       { path: "/design/:id", element: <DesignerPage /> },
+      { path: "/oauth/authorize", element: <Authorize /> },
       {
         element: <Layout />,
         children: [
@@ -91,11 +95,13 @@ const router = createBrowserRouter([
           { path: "/folders/:id", element: <Library /> },
           { path: "/reports/:id", element: <ReportPage /> },
           { path: "/runs", element: <Runs /> },
+          { path: "/ai-tools", element: <AiTools /> },
           { path: "/schedules", element: <Schedules /> },
           { path: "/admin/connections", element: <Connections /> },
           { path: "/admin/users", element: <People /> },
           { path: "/admin/groups", element: <Groups /> },
           { path: "/admin/sign-in", element: <SignInSettings /> },
+          { path: "/admin/ai", element: <AiSettings /> },
           { path: "*", element: <NotFound /> },
         ],
       },

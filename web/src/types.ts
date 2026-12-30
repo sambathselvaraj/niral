@@ -1,6 +1,12 @@
 // The generated types, under one roof. Regenerate them with:
 // cargo run -p reporter-server --features types --example export-types
 export type { Access } from "./generated/Access";
+export type { AiAccess } from "./generated/AiAccess";
+export type { AiEvent } from "./generated/AiEvent";
+export type { AiInfo } from "./generated/AiInfo";
+export type { AiProvider } from "./generated/AiProvider";
+export type { AiRequest } from "./generated/AiRequest";
+export type { AiSettings } from "./generated/AiSettings";
 export type { Align } from "./generated/Align";
 export type { Barcode } from "./generated/Barcode";
 export type { Border } from "./generated/Border";

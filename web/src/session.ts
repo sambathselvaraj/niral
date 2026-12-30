@@ -2,7 +2,7 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, ApiError } from "./api";
-import type { Folder, User } from "./types";
+import type { AiInfo, Folder, User } from "./types";
 
 /** The signed-in person, or null. */
 export function useMe() {
@@ -63,6 +63,11 @@ export const canManage = (folder: Folder | undefined) => folder?.access === "man
 
 export function useFolders() {
   return useQuery({ queryKey: ["folders"], queryFn: () => api.get<Folder[]>("/folders") });
+}
+
+/** What an administrator turned on for AI. */
+export function useAi() {
+  return useQuery({ queryKey: ["ai"], queryFn: () => api.get<AiInfo>("/ai") });
 }
 
 export function shortDate(iso: string) {

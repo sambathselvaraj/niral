@@ -7,7 +7,13 @@ export default defineConfig({
     // Set REPORTER_PUBLIC_URL to http://localhost:5173 while developing.
     port: 5173,
     strictPort: true,
-    proxy: { "/api": "http://127.0.0.1:8080" },
+    // Signing in AI tools begins at /oauth/authorize, which is a page of this app.
+    proxy: Object.fromEntries(
+      ["/api", "/mcp", "/.well-known", "/oauth/register", "/oauth/token", "/oauth/revoke"].map((path) => [
+        path,
+        "http://127.0.0.1:8080",
+      ]),
+    ),
     // The bundled fonts live outside this folder.
     fs: { allow: [".", "../assets"] },
   },
