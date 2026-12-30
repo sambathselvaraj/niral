@@ -136,16 +136,19 @@ impl Loader {
         Ok(Some(choices))
     }
 
-    /// What to ask before running the report.
-    pub async fn prompts(&self) -> ApiResult<Vec<Prompt>> {
-        // Nothing is entered yet, so required values are not missed here.
+    /// The parameters before anything is entered, so required values are not missed here.
+    pub async fn defaults(&self) -> ApiResult<BTreeMap<String, ParamValue>> {
         let mut relaxed = (*self.report).clone();
         relaxed.parameters.iter_mut().for_each(|p| p.required = false);
         let (user, run_at) = (self.user.clone(), self.run_at);
-        let defaults = self
-            .blocking(move || resolve_params(&relaxed, &Supplied::new(), &user, run_at))
+        self.blocking(move || resolve_params(&relaxed, &Supplied::new(), &user, run_at))
             .await?
-            .map_err(ApiError::Problems)?;
+            .map_err(ApiError::Problems)
+    }
+
+    /// What to ask before running the report.
+    pub async fn prompts(&self) -> ApiResult<Vec<Prompt>> {
+        let defaults = self.defaults().await?;
         let mut prompts = Vec::new();
         for p in &self.report.parameters {
             let options = match &p.options {

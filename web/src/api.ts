@@ -42,11 +42,16 @@ export function sentence(text: string): string {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
+const sending = (body: unknown): RequestInit =>
+  body === undefined
+    ? {}
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) {
   const response = await send(path, {
+    ...sending(body),
     method,
     signal: signal ?? null,
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -71,8 +76,9 @@ export const api = {
     const response = await send("/draft/import", { method: "POST", body: form });
     return (await response.json()) as Imported;
   },
-  async bytes(path: string, signal: AbortSignal) {
-    return (await send(path, { signal })).arrayBuffer();
+  /** A file. With a body, it is made from that. */
+  async bytes(path: string, signal: AbortSignal, body?: unknown) {
+    return (await send(path, { signal, ...sending(body) })).arrayBuffer();
   },
 };
 

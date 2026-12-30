@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { problemText, sentence } from "../api";
 import type { OutputFormat, Prompt } from "../types";
@@ -16,10 +17,12 @@ interface Props {
   begin: (values: Values, format: OutputFormat) => Promise<string>;
   initial?: Values | undefined;
   onValues?: (values: Values) => void;
+  /** Where the API has the pages with placeholders, to show until the report is run. */
+  outline?: { path: string; body?: unknown };
 }
 
 /** Asks for the parameters, runs the report and shows its pages. */
-export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues }: Props) {
+export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues, outline }: Props) {
   const prompts = useQuery({ queryKey: ["prompts", ...promptsKey], queryFn: loadPrompts, gcTime: 0 });
   const { run, busy, error, start, cancel } = useRun();
   // An export has to match the pages on screen, whatever has been typed into the form since.
@@ -43,6 +46,12 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
   }, [prompts.data]);
 
   const asks = (prompts.data?.length ?? 0) > 0;
+  const waiting = asks && !busy && !run && !error;
+  const invitation = (
+    <div className="run-state" role="status">
+      <p>Fill in the values and run the report.</p>
+    </div>
+  );
   return (
     <div className={`runner ${asks ? "" : "plain"}`}>
       {asks && prompts.data && (
@@ -54,12 +63,38 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
         {run?.status === "done" ? (
           <PdfView
             key={run.id}
-            runId={run.id}
-            name={name}
-            exports={<Export name={name} begin={(format) => begin(shown, format)} />}
+            path={`/runs/${run.id}/file`}
+            label={`Pages of ${name}`}
+            exports={
+              <>
+                <Button
+                  href={`/api/runs/${run.id}/file`}
+                  download={`${name}.pdf`}
+                  icon={<Download size={16} aria-hidden />}
+                >
+                  PDF
+                </Button>
+                <Export name={name} begin={(format) => begin(shown, format)} />
+              </>
+            }
           >
             {!asks && <Button onClick={() => go({})}>Run again</Button>}
           </PdfView>
+        ) : waiting && outline ? (
+          <PdfView
+            path={outline.path}
+            body={outline.body}
+            label={`Layout of ${name}, with placeholders`}
+            note={
+              <p className="outline-note" role="status">
+                <strong>Layout only.</strong> Names in [brackets] stand in for your data, and charts are examples. Fill
+                in the values and run the report to see the real pages.
+              </p>
+            }
+            otherwise={invitation}
+          />
+        ) : waiting ? (
+          invitation
         ) : (
           <div className="run-state" role="status">
             {prompts.isPending && (
@@ -75,7 +110,6 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
                 <Button onClick={cancel}>Stop</Button>
               </>
             )}
-            {!busy && !run && asks && !error && <p>Fill in the values and run the report.</p>}
             {run?.status === "cancelled" && <p>The run was stopped.</p>}
             <ErrorNote error={prompts.error ?? error} />
             {run?.status === "failed" && (

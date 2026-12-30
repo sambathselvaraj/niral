@@ -27,9 +27,21 @@ pub(super) struct Scanned {
     /// Line and column, in the rewritten source, just after each inserted prefix.
     shifts: Vec<(usize, usize)>,
     pub uses_page: bool,
+    /// Whether the result depends on rows. `row_number` only counts them.
+    pub uses_data: bool,
+    /// The fields it names, each once.
+    pub fields: Vec<String>,
+    /// The first aggregate it calls.
+    pub aggregate: Option<String>,
 }
 
 impl Scanned {
+    fn name_field(&mut self, name: &str) {
+        if !self.fields.iter().any(|f| f == name) {
+            self.fields.push(name.to_owned());
+        }
+    }
+
     /// Maps a one-based column of the rewritten source back to the original.
     pub fn original_column(&self, line: usize, column: usize) -> usize {
         let before = self.shifts.iter().filter(|(l, after)| *l == line && *after <= column).count();
@@ -93,12 +105,23 @@ pub(super) fn scan(source: &str) -> Scanned {
                 out.source.push_str(PREFIX);
                 column += PREFIX.len();
                 out.shifts.push((line, column));
+                if word != "row_number" {
+                    out.uses_data = true;
+                    out.aggregate.get_or_insert_with(|| word.clone());
+                }
+            }
+            out.uses_data |= word == "fields" && !after_dot;
+            if after_dot && previous[0] == "fields" {
+                out.name_field(&word);
             }
             if after_dot && matches!(word.as_str(), "page" | "total_pages") {
                 out.uses_page |= previous[0] == "globals.";
             }
             previous = [std::mem::take(&mut previous[1]), word];
         } else if !c.is_whitespace() && !is_comment(&chars, i) {
+            if c == '"' && previous == ["fields", "["] {
+                out.name_field(token.iter().collect::<String>().trim_matches('"'));
+            }
             let nested = modes.len() > 1;
             match (c, modes.last_mut()) {
                 ('`', _) => modes.push(Mode::Template),

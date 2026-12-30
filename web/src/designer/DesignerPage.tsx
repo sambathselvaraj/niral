@@ -494,15 +494,15 @@ function Notes() {
 /** Runs the report as it is on the screen, saved or not. */
 function Preview() {
   const { report, id, values } = useDesigner.getState();
-  const [definition] = useState(report);
-  const body = { report_id: id, definition };
+  const [body] = useState({ report_id: id, definition: report });
   return (
     <main className="preview" aria-label="Preview">
       <Runner
         name={report.name}
-        promptsKey={["draft", id, definition]}
+        promptsKey={["draft", body]}
         loadPrompts={() => api.post<Prompt[]>("/draft/prompts", body)}
         begin={(params, format) => api.post<string>("/draft/runs", { ...body, params, format })}
+        outline={{ path: "/draft/outline", body }}
         initial={values}
         onValues={(values) => useDesigner.setState({ values })}
       />

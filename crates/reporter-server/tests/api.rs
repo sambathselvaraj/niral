@@ -252,11 +252,15 @@ async fn permissions() {
         ("DELETE", format!("/reports/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("GET", format!("/reports/{id}/prompts"), json!(null), [401, 0, 404, 0, 0, 0]),
         ("GET", format!("/reports/{draft}/prompts"), json!(null), [401, 404, 404, 404, 404, 404]),
+        ("GET", format!("/reports/{id}/outline"), json!(null), [401, 0, 404, 0, 0, 0]),
+        ("GET", format!("/reports/{draft}/outline"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("POST", format!("/reports/{id}/runs"), json!({}), [401, 0, 404, 0, 0, 0]),
         ("POST", format!("/reports/{draft}/runs"), json!({}), [401, 404, 404, 404, 404, 404]),
         ("POST", "/draft/check".into(), plain.clone(), [401, 0, 0, 0, 0, 0]),
         ("POST", "/draft/prompts".into(), json!({"definition": plain}), [401, 403, 0, 0, 0, 0]),
         ("POST", "/draft/prompts".into(), json!({"definition": coded}), [401, 403, 403, 403, 0, 0]),
+        ("POST", "/draft/outline".into(), json!({"definition": plain}), [401, 403, 0, 0, 0, 0]),
+        ("POST", "/draft/outline".into(), json!({"definition": coded}), [401, 403, 403, 403, 0, 0]),
         (
             "POST",
             "/draft/data".into(),
@@ -524,7 +528,7 @@ async fn code_needs_permission() {
     for (what, definition, allowed) in changes {
         // Previewing and loading data must obey the same rule as saving.
         let draft = json!({"report_id": id, "definition": definition, "dataset": "q"});
-        for path in ["/draft/runs", "/draft/prompts", "/draft/data"] {
+        for path in ["/draft/runs", "/draft/prompts", "/draft/outline", "/draft/data"] {
             let status = designer.post(path, draft.clone()).await.status;
             let forbidden = status == StatusCode::FORBIDDEN;
             assert_eq!(forbidden, !allowed, "{what} on {path}: {status}");
@@ -578,6 +582,39 @@ async fn code_needs_permission() {
     let run = coder.post("/draft/runs", json!({"definition": with_image})).await.ok();
     let run = coder.wait(run).await;
     assert_eq!((&run["status"], &run["warnings"]), (&json!("done"), &json!([])), "{run}");
+}
+
+/// Whoever may run a report sees its pages before that, without its data or definition.
+#[tokio::test]
+async fn a_report_shows_its_pages_before_it_is_run() {
+    let server = Server::new("outline").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[(&viewer, "view")]).await;
+    let connection = connection(&admin, &[]).await;
+    // Neither the queries nor the choices work, and that does not matter yet.
+    let query = |name: &str| {
+        json!({"name": name, "source": {"type": "query",
+        "connection": connection, "sql": "SELECT * FROM missing WHERE id = :region"}})
+    };
+    let mut designed = report("Designed", json!([query("orders")]));
+    designed["parameters"] = json!([{"name": "region", "type": "text", "required": true,
+        "options": {"from": "dataset", "dataset": "orders", "value": "id", "label": "id"}}]);
+    designed["body"]["items"] = json!([{"name": "t", "type": "text", "width": 50000,
+        "height": 5000, "text": "=`${fields.customer} in ${params.region}`"}]);
+    // The designer gets them without saving.
+    let pages = admin.post("/draft/outline", json!({"definition": designed})).await;
+    assert!(pages.status.is_success() && pages.bytes.starts_with(b"%PDF"));
+    let form = json!({"folder_id": folder, "definition": designed});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+    let pages = viewer.get(&format!("/reports/{id}/outline")).await;
+    let shown = String::from_utf8_lossy(&pages.bytes);
+    assert!(pages.status.is_success() && shown.starts_with("%PDF"), "{shown}");
+    assert_eq!(pages.headers[header::CONTENT_TYPE], "application/pdf");
+    for client in [&viewer, &admin] {
+        assert_eq!(client.get("/runs").await.ok(), json!([]));
+    }
 }
 
 #[tokio::test]
@@ -864,7 +901,7 @@ async fn choosing_tables() {
     let changed = with(query(&shop, "is_not"));
     let reply = other.put(&report_path, version(2, &changed)).await;
     reply.refused(StatusCode::FORBIDDEN, "one of the connections");
-    for path in ["/draft/runs", "/draft/prompts", "/draft/data"] {
+    for path in ["/draft/runs", "/draft/prompts", "/draft/outline", "/draft/data"] {
         let draft = json!({"report_id": id, "definition": changed, "dataset": "q"});
         other.post(path, draft).await.refused(StatusCode::FORBIDDEN, "one of the connections");
     }

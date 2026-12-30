@@ -5,7 +5,7 @@ use super::tablix::Rows;
 use super::{Renderer, Result};
 use crate::compile::{CChart, CGroup};
 use crate::display::{Color, Path, Point, Prim, Rect, Step};
-use crate::expr::{Context, RowScope};
+use crate::expr::{Context, Expr, RowScope};
 use crate::model::{ChartForm, Legend};
 use crate::text::{HAlign, SANS, ShapedText, TextStyle};
 use crate::units::Um;
@@ -31,9 +31,9 @@ const MAX_CATEGORIES: usize = 1000;
 
 const OTHER: Color = Color([0x8a, 0x90, 0xa3]);
 const INK: Color = Color([0x1f, 0x22, 0x33]);
-const SOFT_INK: Color = Color([0x55, 0x5a, 0x70]);
+pub(super) const SOFT_INK: Color = Color([0x55, 0x5a, 0x70]);
 const AXIS: Color = Color([0x95, 0x99, 0xab]);
-const GRID: Color = Color([0xe2, 0xe4, 0xec]);
+pub(super) const GRID: Color = Color([0xe2, 0xe4, 0xec]);
 const WHITE: Color = Color([0xff; 3]);
 
 const MAX_BAR: f64 = 7000.0;
@@ -157,6 +157,26 @@ impl Axis {
     }
 }
 
+/// Something to draw while there is no data. No numbers are printed with it.
+fn made_up(c: &CChart) -> Data {
+    let stand_in = |group: &CGroup| group.by.first().map_or("[…]".into(), Expr::stand_in);
+    let names: Vec<Arc<str>> = match (&c.form, &c.series) {
+        (ChartForm::Pie, _) => vec![stand_in(&c.category).into(); 3],
+        (_, Some(series)) => vec![stand_in(series).into(); 2],
+        _ => c.values.iter().map(|(_, label)| label.clone()).collect(),
+    };
+    let categories = match c.form {
+        ChartForm::Pie => Vec::new(),
+        _ => vec![stand_in(&c.category); 4],
+    };
+    let series = names.into_iter().enumerate().map(|(slot, label)| {
+        let color = c.colors.get(slot).or(PALETTE.get(slot)).copied().unwrap_or(OTHER);
+        let value = |at| Some(Decimal::from([5, 3, 4, 6][(slot + at) % 4]));
+        Series { label, color, values: (0..categories.len().max(1)).map(value).collect() }
+    });
+    Data { ordinal: false, series: series.collect(), categories }
+}
+
 impl Renderer<'_> {
     pub(super) fn chart(
         &mut self,
@@ -173,7 +193,10 @@ impl Renderer<'_> {
         let line = f64::from(style.size) / 100.0 * 1.25 * 25_400.0 / 72.0;
         let labels = Labels { name, style, line };
 
-        let title = self.prop(&c.title, context, name, "".into())?;
+        let title = match self.stand_in(&c.title) {
+            Some(stand_in) => stand_in,
+            None => self.prop(&c.title, context, name, "".into())?,
+        };
         if !title.trim().is_empty() {
             let size = labels.style.size * 5 / 4;
             let style = TextStyle { size, bold: true, ..labels.style.clone() };
@@ -183,7 +206,10 @@ impl Renderer<'_> {
             area.top = shaped.height().0 as f64 + line * 0.6;
         }
 
-        let data = self.chart_data(c, name, context)?;
+        let data = match self.outline {
+            true => made_up(c),
+            false => self.chart_data(c, name, context)?,
+        };
         if !data.series.iter().any(|s| s.values.iter().any(Option::is_some)) {
             if let Some(text) = &c.no_rows_text {
                 let shaped = self.shaper.shape(text, &labels.style, HAlign::Center, width);
@@ -392,6 +418,9 @@ impl Renderer<'_> {
 
     /// A number as it appears next to a mark.
     fn amount(&mut self, c: &CChart, name: &str, number: Decimal) -> String {
+        if self.outline {
+            return String::new();
+        }
         let format = if c.format.is_empty() { "#,##0.##" } else { &c.format };
         self.locale.format(&Value::Decimal(number), format).unwrap_or_else(|message| {
             self.warn(name, &message);
@@ -401,6 +430,9 @@ impl Renderer<'_> {
 
     /// Like `amount`, with only the decimals that the steps of the axis need.
     fn tick(&mut self, c: &CChart, name: &str, number: Decimal, step: Decimal) -> String {
+        if self.outline {
+            return String::new();
+        }
         let places = step.scale();
         let format = match c.format.chars().next() {
             None => format!("N{places}"),
@@ -416,12 +448,22 @@ impl Renderer<'_> {
 
     /// One line, shortened if it is wider than `width`.
     fn fit(&mut self, text: &str, l: &Labels, width: f64) -> Arc<ShapedText> {
+        let shaped = self.one_line(text, &l.style, width);
+        self.check_characters(&shaped, l.name);
+        shaped
+    }
+
+    pub(super) fn one_line(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        width: f64,
+    ) -> Arc<ShapedText> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut shape =
-            |text: &str| self.shaper.shape(&text.into(), &l.style, HAlign::Left, UNWRAPPED);
+            |text: &str| self.shaper.shape(&text.into(), style, HAlign::Left, UNWRAPPED);
         let shaped = shape(&text);
         if wide(&shaped) <= width {
-            self.check_characters(&shaped, l.name);
             return shaped;
         }
         let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
@@ -431,9 +473,7 @@ impl Renderer<'_> {
             let middle = usize::midpoint(fits, too_long);
             if wide(&shorten(middle)) <= width { fits = middle } else { too_long = middle }
         }
-        let shaped = shorten(fits);
-        self.check_characters(&shaped, l.name);
-        shaped
+        shorten(fits)
     }
 
     /// Names the colours, and takes the room for it from `area`.
@@ -842,13 +882,19 @@ impl Renderer<'_> {
             let part = Value::Decimal(value / total);
             let thin = share(*value) < 0.035;
             let format = if thin { "P1" } else { "P0" };
-            let percent = self.locale.format(&part, format).unwrap_or_default();
+            let percent = match self.outline {
+                true => String::new(),
+                false => self.locale.format(&part, format).unwrap_or_default(),
+            };
             let mut entry = Entry::new(&series.label, series.color);
-            if c.show_values {
+            if c.show_values && !self.outline {
                 entry.number = format!(": {}", self.amount(c, l.name, *value));
             }
             if c.legend == Legend::None {
-                let text = format!("{}{}, {percent}", entry.name, entry.number);
+                let text = match self.outline {
+                    true => entry.name,
+                    false => format!("{}{}, {percent}", entry.name, entry.number),
+                };
                 tags.push(Some(self.fit(&text, l, area.width() * 0.3)));
             } else {
                 tags.push((!thin).then(|| self.fit(&percent, l, area.width() * 0.3)));

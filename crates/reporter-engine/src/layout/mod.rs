@@ -13,7 +13,7 @@ use crate::expr::{Context, EvalError, Expr, Scripts};
 use crate::format::Locale;
 use crate::image::ImageData;
 use crate::model::{Align, Fit, PageSetup, Report, VAlign};
-use crate::text::{HAlign, ShapedText, Shaper, TextStyle};
+use crate::text::{HAlign, SANS, ShapedText, Shaper, TextStyle};
 use crate::units::Um;
 use crate::value::Value;
 use fragment::{Cursor, Fragment, Pager, shifted};
@@ -43,6 +43,7 @@ pub(crate) enum LayoutError {
 type Result<T> = std::result::Result<T, LayoutError>;
 
 pub(crate) use chart::MAX_SERIES;
+use chart::{GRID, SOFT_INK};
 pub(crate) use export::{Cell, Look, MAX_CELLS, Sheet};
 
 pub const MAX_PAGES: usize = 20_000;
@@ -53,6 +54,8 @@ pub(crate) struct Renderer<'a> {
     control: &'a Control,
     assets: &'a HashMap<String, Arc<Vec<u8>>>,
     shaper: Shaper,
+    /// There is no data. Names of fields are printed in its place.
+    outline: bool,
     images: HashMap<Arc<str>, Option<Arc<ImageData>>>,
     warnings: Vec<Warning>,
     warning_index: HashMap<(String, String), usize>,
@@ -220,6 +223,7 @@ impl<'a> Renderer<'a> {
         control: &'a Control,
         assets: &'a HashMap<String, Arc<Vec<u8>>>,
         shaper: Shaper,
+        outline: bool,
     ) -> Self {
         Renderer {
             scripts,
@@ -227,6 +231,7 @@ impl<'a> Renderer<'a> {
             control,
             assets,
             shaper,
+            outline,
             images: HashMap::new(),
             warnings: Vec::new(),
             cells: 0,
@@ -316,6 +321,9 @@ impl<'a> Renderer<'a> {
 
     /// Evaluates an expression. A failure becomes a warning and `None`.
     fn value(&mut self, expr: &Expr, context: &Context, component: &str) -> Result<Option<Value>> {
+        if self.outline && expr.uses_data() {
+            return Ok(None);
+        }
         match self.scripts.eval(expr, context) {
             Ok(value) => Ok(Some(value)),
             Err(EvalError::Stop(stop)) => Err(stop.into()),
@@ -395,9 +403,19 @@ impl<'a> Renderer<'a> {
             CProp::Fixed(text) => return Ok((Some(Value::Text(text.clone())), text.clone())),
             CProp::Expr(expr) => expr,
         };
-        let failed = (None, "#Error".into());
+        if let Some(stand_in) = self.stand_in(&t.text) {
+            let mut kind = t.format.chars();
+            let number = match (kind.next(), kind.as_str()) {
+                (None, _) => expr.is_total(),
+                (Some('N' | 'C' | 'P' | 'F'), places) => places.parse::<u8>().is_ok(),
+                _ => t.format.contains(['0', '#']),
+            };
+            // Only its kind matters, which decides about the alignment.
+            return Ok((number.then_some(Value::Int(0)), stand_in));
+        }
+        let failed = (None, if self.outline { "[…]" } else { "#Error" }.into());
         let Some(value) = self.value(expr, context, component)? else { return Ok(failed) };
-        if let (Value::Text(text), true) = (&value, t.format.is_empty()) {
+        if let (Value::Text(text), true) = (&value, self.outline || t.format.is_empty()) {
             let text = text.clone();
             return Ok((Some(value), text));
         }
@@ -407,6 +425,28 @@ impl<'a> Renderer<'a> {
                 self.warn(component, &message);
                 Ok(failed)
             }
+        }
+    }
+
+    /// What an outline prints in place of something that depends on data.
+    fn stand_in(&self, prop: &CProp<Arc<str>>) -> Option<Arc<str>> {
+        match prop {
+            CProp::Expr(expr) if self.outline && expr.uses_data() => Some(expr.stand_in().into()),
+            _ => None,
+        }
+    }
+
+    /// An empty box with a name in it, for a picture that depends on data.
+    fn stand_in_box(&mut self, name: &str, width: Um) -> Boxed {
+        let style = TextStyle { family: SANS.into(), size: 800, bold: false, italic: false };
+        let text = self.one_line(name, &style, width.0 as f64);
+        let shaped = self.shaper.shape(&text.text, &style, HAlign::Center, width);
+        let (rect, color) = (Rect::new(Um::ZERO, Um::ZERO, width, shaped.height()), SOFT_INK);
+        let prims = vec![Prim::Text { rect, text: shaped.clone(), line: 0, color }];
+        Boxed {
+            background: Some(GRID),
+            valign: VAlign::Middle,
+            ..Boxed::plain(Content::Fragment(Fragment { height: shaped.height(), prims }))
         }
     }
 
@@ -433,7 +473,13 @@ impl<'a> Renderer<'a> {
             };
             let color = self.prop(&s.color, context, component, Color::default())?;
             let width = width - s.padding - s.padding;
-            let shaped = self.shaper.shape(&text, &style, align, width);
+            let mut shaped = self.shaper.shape(&text, &style, align, width);
+            // The name of a field can be longer than what will be there, and must not make
+            // its row taller.
+            if shaped.lines.len() > 1 && self.stand_in(&t.text).is_some() {
+                let short = self.one_line(&text, &style, width.0 as f64);
+                shaped = self.shaper.shape(&short.text, &style, align, width);
+            }
             self.check_characters(&shaped, component);
             content.height = shaped.height();
             content.prims = (0..shaped.lines.len())
@@ -493,6 +539,12 @@ impl<'a> Renderer<'a> {
                     border: self.borders(&r.border, context, name)?,
                     ..Boxed::plain(Content::Fragment(content))
                 }
+            }
+            CKind::Image { source: prop, .. } | CKind::Barcode { value: prop, .. }
+                if self.stand_in(prop).is_some() =>
+            {
+                let name = self.stand_in(prop).unwrap_or_default();
+                self.stand_in_box(&name, width)
             }
             CKind::Image { source, fit } => {
                 let source = self.prop(source, context, name, "".into())?;

@@ -163,6 +163,7 @@ p.loading { color: var(--muted); }
 .pdf-page { background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 0.3); flex: none; }
 .pdf-page canvas { display: block; }
 .run-state { margin: auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center; max-inline-size: 60ch; }
+.outline-note { margin: 0; padding: 8px 12px; background: var(--panel); border-block-end: 1px solid var(--line); }
 .warnings { background: var(--panel); border-block-end: 1px solid var(--line); padding: 6px 12px; max-block-size: 30%; overflow: auto; }
 .warnings ul { margin: 4px 0; padding-inline-start: 20px; }
 

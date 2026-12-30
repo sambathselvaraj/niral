@@ -3,10 +3,12 @@
 use crate::App;
 use crate::auth::User;
 use crate::error::{ApiError, ApiResult};
+use reporter_engine::Control;
 use reporter_engine::model::{Dataset, Report, Source, TableQuery};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// What someone may do in a folder. Each level includes the ones before it.
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -104,6 +106,15 @@ impl<'a> Sensitive<'a> {
         }
         found.images.extend(report.image_sources().into_iter().flat_map(image_ids));
         found
+    }
+}
+
+/// Ends work that nobody waits for any more.
+pub struct StopOnDrop(pub Arc<Control>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 

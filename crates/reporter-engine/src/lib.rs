@@ -31,7 +31,7 @@ use model::Report;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use text::{Fonts, Shaper};
-use value::DataTable;
+use value::{DataTable, Value};
 
 /// Everything a render needs besides the report itself.
 pub struct Input<'a> {
@@ -76,8 +76,26 @@ pub fn check(report: &Report, fonts: &Fonts) -> Vec<Problem> {
 }
 
 pub fn render(report: &Report, input: Input) -> Result<Rendered, RenderError> {
+    write_pdf(report, input, false)
+}
+
+/// The pages as they are designed, with the names of fields in place of data. Needs no data,
+/// and shows no formulas, because not everybody who runs a report may read its definition.
+pub fn outline(report: &Report, input: Input) -> Result<Rendered, RenderError> {
+    write_pdf(report, input, true)
+}
+
+/// Like `outline`, without writing the PDF.
+pub fn outline_layout(
+    report: &Report,
+    input: Input,
+) -> Result<(DisplayList, Vec<Warning>), RenderError> {
+    pages(report, input, true)
+}
+
+fn write_pdf(report: &Report, input: Input, outline: bool) -> Result<Rendered, RenderError> {
     let created = input.run_at;
-    let (list, warnings) = layout(report, input)?;
+    let (list, warnings) = pages(report, input, outline)?;
     let info = pdf::Info { title: &report.name, language: &report.locale.language, created };
     let pdf = pdf::write(&list, &info).map_err(RenderError::Pdf)?;
     Ok(Rendered { pdf, pages: list.pages.len(), warnings })
@@ -95,7 +113,8 @@ pub struct Exported {
 pub fn export(report: &Report, input: Input, as_csv: bool) -> Result<Exported, RenderError> {
     let (created, control) = (input.run_at, input.control.clone());
     let locale = Locale::new(&report.locale).map_err(RenderError::Export)?;
-    let (sheets, mut warnings) = evaluate(report, input, |r, compiled, c| r.export(compiled, c))?;
+    let (sheets, mut warnings) =
+        evaluate(report, input, false, |r, compiled, c| r.export(compiled, c))?;
     if sheets.is_empty() {
         return Err(RenderError::Export(
             "this report shows no table that could be exported".into(),
@@ -113,21 +132,61 @@ pub fn export(report: &Report, input: Input, as_csv: bool) -> Result<Exported, R
 
 /// Runs everything except writing the PDF.
 pub fn layout(report: &Report, input: Input) -> Result<(DisplayList, Vec<Warning>), RenderError> {
-    evaluate(report, input, |renderer, compiled, context| renderer.run(report, compiled, context))
+    pages(report, input, false)
+}
+
+fn pages(
+    report: &Report,
+    input: Input,
+    outline: bool,
+) -> Result<(DisplayList, Vec<Warning>), RenderError> {
+    evaluate(report, input, outline, |renderer, compiled, context| {
+        renderer.run(report, compiled, context)
+    })
+}
+
+/// Gives required parameters without a value a stand-in.
+fn fill_in(report: &Report, params: &mut BTreeMap<String, ParamValue>) {
+    for p in report.parameters.iter().filter(|p| p.required) {
+        let empty = match params.get(&p.name) {
+            Some(ParamValue::One(value)) => value.is_null(),
+            Some(ParamValue::Many(values)) => values.is_empty(),
+            None => true,
+        };
+        if empty {
+            let label = if p.label.is_empty() { &p.name } else { &p.label };
+            let stand_in = Value::Text(format!("[{label}]").into());
+            let value = match p.multi {
+                true => ParamValue::Many(vec![stand_in]),
+                false => ParamValue::One(stand_in),
+            };
+            params.insert(p.name.clone(), value);
+        }
+    }
 }
 
 fn evaluate<T>(
     report: &Report,
     input: Input,
+    outline: bool,
     work: impl FnOnce(layout::Renderer, &compile::CReport, &Context) -> Result<T, layout::LayoutError>,
 ) -> Result<T, RenderError> {
-    let Input { mut data, params, assets, fonts, user, run_at, control } = input;
+    let Input { mut data, mut params, assets, fonts, user, run_at, control } = input;
+    if outline {
+        fill_in(report, &mut params);
+    }
     let (mut scripts, locale) =
         start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
     let compiled = compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?;
 
     let mut tables = Vec::with_capacity(report.datasets.len());
     for dataset in &report.datasets {
+        if outline {
+            // One row, so that everything which repeats is there once.
+            let row = DataTable::new(Vec::new(), vec![Vec::new()]).map_err(RenderError::Export)?;
+            tables.push((dataset.name.clone(), Arc::new(row)));
+            continue;
+        }
         let fail = |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
         let table = data.remove(&dataset.name).ok_or_else(|| fail("no data was loaded".into()))?;
         let table = shape(dataset, table, &scripts)?;
@@ -137,7 +196,8 @@ fn evaluate<T>(
     // Components outside a table read the first dataset.
     let main = report.datasets.first().map(|d| d.name.as_str());
     let context = Context::new(Arc::new(DataSets::new(tables)), main);
-    let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, Shaper::new(fonts));
+    let shaper = Shaper::new(fonts);
+    let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, shaper, outline);
     work(renderer, &compiled, &context).map_err(|e| match e {
         layout::LayoutError::Stop(stop) => stop.into(),
         layout::LayoutError::TooLong => RenderError::TooLong,

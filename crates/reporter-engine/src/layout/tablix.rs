@@ -186,7 +186,9 @@ impl<'a> Renderer<'a> {
         context: &Context,
         whole: &Arc<RowScope>,
     ) -> Result<Rows> {
-        let Some(filter) = filter else { return Ok(whole.rows().clone()) };
+        let Some(filter) = filter.as_ref().filter(|_| !self.outline) else {
+            return Ok(whole.rows().clone());
+        };
         let mut inner = context.within(whole.clone());
         let mut kept = Vec::new();
         for &row in whole.rows().iter() {

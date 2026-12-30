@@ -97,6 +97,31 @@ pub struct Expr {
     scanned: scan::Scanned,
 }
 
+impl Expr {
+    /// Whether the result depends on rows.
+    pub(crate) fn uses_data(&self) -> bool {
+        self.scanned.uses_data
+    }
+
+    /// What to print while there are no rows. Names fields but does not give the formula away,
+    /// because people who run a report may not be allowed to read it.
+    pub(crate) fn stand_in(&self) -> String {
+        match (&self.scanned.fields[..], &self.scanned.aggregate) {
+            ([], Some(aggregate)) => format!("[{}]", aggregate.replace('_', " ")),
+            ([], None) => "[…]".into(),
+            (fields, _) => format!("[{}]", fields.join(", ")),
+        }
+    }
+
+    /// Whether it is a sum or a count of rows, perhaps with a calculation after it. A text
+    /// that only mentions one is not.
+    pub(crate) fn is_total(&self) -> bool {
+        let totals = ["sum", "avg", "count", "count_distinct", "running_sum"];
+        let called = self.scanned.source.trim_start().strip_prefix(scan::PREFIX);
+        called.and_then(|c| c.split('(').next()).is_some_and(|c| totals.contains(&c.trim_end()))
+    }
+}
+
 pub struct Scripts {
     /// Expressions: has the aggregate syntax.
     expressions: Engine,

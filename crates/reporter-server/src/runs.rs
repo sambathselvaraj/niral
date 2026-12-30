@@ -1,7 +1,7 @@
 //! Running reports: the queue, its results, and previews from the designer.
 
 use crate::App;
-use crate::access::{Access, check_report};
+use crate::access::{Access, StopOnDrop, check_report};
 use crate::auth::User;
 use crate::content::{attachment, need_report, stored_report};
 use crate::error::{ApiError, ApiResult};
@@ -12,13 +12,13 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use reporter_engine::model::{DataType, Report};
-use reporter_engine::{Control, Input, OutputFormat, Person, Problem, Warning};
+use reporter_engine::{Control, Input, OutputFormat, Person, Problem, RenderError, Warning};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 const MAX_PER_USER: usize = 5;
@@ -326,6 +326,51 @@ pub async fn report_prompts(
     loader(app, &user, report).await?.prompts().await.map(Json)
 }
 
+/// Nobody should wait long for pages without data.
+const OUTLINE_TIME: Duration = Duration::from_secs(3);
+
+/// What to make of a report and its data.
+type Work<T> = fn(&Report, Input) -> Result<T, RenderError>;
+
+/// Runs a report without its data, for its pages with the names of fields instead. It is not one
+/// of the person's runs.
+async fn without_data<T: Send + 'static>(
+    app: Arc<App>,
+    user: &User,
+    report: Report,
+    work: Work<T>,
+) -> ApiResult<T> {
+    let mut loader = loader(app, user, report).await?;
+    let time = OUTLINE_TIME.min(loader.app.config.run_timeout);
+    loader.control = Arc::new(Control::with_deadline(Instant::now() + time));
+    let _stop = StopOnDrop(loader.control.clone());
+    let params = loader.defaults().await?;
+    let assets = loader.images().await?;
+    let (app, report) = (loader.app.clone(), loader.report.clone());
+    let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+    let work = move || {
+        let data = HashMap::new();
+        let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+        work(&report, input)
+    };
+    Ok(loader.blocking(work).await??)
+}
+
+async fn outline(app: Arc<App>, user: &User, report: Report) -> ApiResult<Response> {
+    let name = format!("{}.pdf", report.name);
+    let made = without_data(app, user, report, reporter_engine::outline).await?;
+    Ok(attachment(made.pdf, OutputFormat::Pdf.content_type(), &name, true))
+}
+
+pub async fn report_outline(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let report = published(&app, &user, id).await?;
+    outline(app, &user, report).await
+}
+
 /// An unsaved definition from the designer.
 #[derive(Deserialize)]
 pub struct Draft {
@@ -373,6 +418,15 @@ pub async fn preview_prompts(
 ) -> ApiResult<Json<Vec<Prompt>>> {
     check_draft(&app, &user, &draft).await?;
     loader(app, &user, draft.definition).await?.prompts().await.map(Json)
+}
+
+pub async fn preview_outline(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(draft): Json<Draft>,
+) -> ApiResult<Response> {
+    check_draft(&app, &user, &draft).await?;
+    outline(app, &user, draft.definition).await
 }
 
 /// Finds mistakes in expressions and layout. Runs nothing, so it needs no code permission.

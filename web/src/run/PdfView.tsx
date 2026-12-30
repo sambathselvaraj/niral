@@ -1,9 +1,9 @@
-import { Download, ZoomIn, ZoomOut } from "lucide-react";
+import { ZoomIn, ZoomOut } from "lucide-react";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { Button, ErrorNote, IconButton, Loader } from "../ui";
+import { ErrorNote, IconButton, Loader } from "../ui";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -12,15 +12,23 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const CSS_PER_POINT = 96 / 72;
 
 interface PdfViewProps {
-  runId: string;
-  name: string;
+  /** Where the API has the file. */
+  path: string;
+  /** What the API makes the file from, if it needs something. A new object loads it again. */
+  body?: unknown;
+  /** What the pages are, for people who cannot see them. */
+  label: string;
   children?: ReactNode;
-  /** Buttons for other kinds of files. */
+  /** Something to know about the pages. */
+  note?: ReactNode;
+  /** Buttons for saving the report. */
   exports?: ReactNode;
+  /** Shown instead if the pages cannot be loaded. Without it, the reason is. */
+  otherwise?: ReactNode;
 }
 
-/** Shows the pages of a finished run. */
-export function PdfView({ runId, name, children, exports }: PdfViewProps) {
+/** Shows the pages of a PDF. */
+export function PdfView({ path, body, label, children, note, exports, otherwise }: PdfViewProps) {
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const [size, setSize] = useState({ width: 595, height: 842 });
   const [error, setError] = useState<unknown>(null);
@@ -32,7 +40,7 @@ export function PdfView({ runId, name, children, exports }: PdfViewProps) {
     const abort = new AbortController();
     let task: pdfjs.PDFDocumentLoadingTask | null = null;
     const load = async () => {
-      const data = await api.bytes(`/runs/${runId}/file`, abort.signal);
+      const data = await api.bytes(path, abort.signal, body);
       task = pdfjs.getDocument({ data });
       const loaded = await task.promise;
       // Every page of a report has the same size.
@@ -48,12 +56,13 @@ export function PdfView({ runId, name, children, exports }: PdfViewProps) {
       abort.abort();
       void task?.destroy();
     };
-  }, [runId]);
+  }, [path, body]);
 
   const step = (by: number) => {
     const next = ZOOMS[ZOOMS.indexOf(zoom) + by];
     if (next) setZoom(next);
   };
+  if (error && otherwise) return otherwise;
   const count = doc?.numPages ?? 0;
   const height = size.height * CSS_PER_POINT * zoom;
   return (
@@ -76,18 +85,16 @@ export function PdfView({ runId, name, children, exports }: PdfViewProps) {
         <IconButton label="Larger" onClick={() => step(1)} disabled={zoom === ZOOMS.at(-1)}>
           <ZoomIn size={18} aria-hidden />
         </IconButton>
-        <Button href={`/api/runs/${runId}/file`} download={`${name}.pdf`} icon={<Download size={16} aria-hidden />}>
-          PDF
-        </Button>
         {exports}
       </div>
+      {note}
       <ErrorNote error={error} />
       <div
         className="pdf-pages"
         ref={pages}
         tabIndex={0}
         role="region"
-        aria-label={`Pages of ${name}`}
+        aria-label={label}
         onScroll={(e) => {
           const at = e.currentTarget.scrollTop + e.currentTarget.clientHeight / 3;
           setCurrent(Math.min(count, Math.max(1, Math.ceil(at / (height + 16)))));
