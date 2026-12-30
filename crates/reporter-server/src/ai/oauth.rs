@@ -313,27 +313,32 @@ pub async fn token(
 
 /// Exchanges a code, which works once.
 async fn collect(app: &App, form: &TokenForm) -> ApiResult<Option<Uuid>> {
+    let mut tx = app.db.begin().await?;
     let sql = "DELETE FROM oauth_codes WHERE code_hash = $1
         RETURNING client_id, user_id, redirect_uri, challenge, expires_at > now()";
     let code = crypto::hash_token(form.code.as_deref().unwrap_or_default());
     let found: Option<(Uuid, Uuid, String, String, bool)> =
-        sqlx::query_as(sql).bind(code).fetch_optional(&app.db).await?;
+        sqlx::query_as(sql).bind(code).fetch_optional(&mut *tx).await?;
     let Some((client, user, redirect_uri, challenge, in_time)) = found else { return Ok(None) };
     let verifier = form.code_verifier.as_deref().unwrap_or_default();
     let proved = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())) == challenge;
     let same_client = form.client_id.as_deref() == Some(client.to_string().as_str());
     let same_target = form.redirect_uri.as_ref().is_none_or(|uri| *uri == redirect_uri);
     if !(in_time && proved && same_client && same_target) {
+        // It is used up all the same.
+        tx.commit().await?;
         return Ok(None);
     }
     // Signing in again takes the place of the last time.
     let sql = "DELETE FROM ai_access WHERE user_id = $1 AND client_id = $2";
-    sqlx::query(sql).bind(user).bind(client).execute(&app.db).await?;
+    sqlx::query(sql).bind(user).bind(client).execute(&mut *tx).await?;
     let sql = "INSERT INTO ai_access (user_id, client_id, name, expires_at)
         SELECT $1, id, name, now() + make_interval(days => $3) FROM oauth_clients WHERE id = $2
         RETURNING id";
     let access = sqlx::query_scalar(sql).bind(user).bind(client).bind(AGREED_DAYS);
-    Ok(access.fetch_optional(&app.db).await?)
+    let access = access.fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(access)
 }
 
 /// Exchanges a refresh token. One that turns up again later was stolen, or its successor was, so

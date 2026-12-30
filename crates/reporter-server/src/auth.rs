@@ -314,7 +314,7 @@ async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) ->
         .bind(keep)
         .execute(&mut *tx)
         .await?;
-    crate::ai::access::end_all(&mut *tx, id).await?;
+    crate::ai::access::end_all(&mut tx, id).await?;
     Ok(tx.commit().await?)
 }
 
@@ -409,7 +409,7 @@ pub async fn update_user(
     }
     if update.disabled {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&app.db).await?;
-        crate::ai::access::end_all(&app.db, id).await?;
+        crate::ai::access::end_all(&mut *app.db.acquire().await?, id).await?;
     }
     if let Some(hash) = hash {
         set_password(&app, id, &hash, None).await?;
@@ -422,7 +422,7 @@ pub async fn update_user(
             .bind(id)
             .execute(&app.db)
             .await?;
-        crate::ai::access::end_all(&app.db, id).await?;
+        crate::ai::access::end_all(&mut *app.db.acquire().await?, id).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }

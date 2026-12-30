@@ -55,7 +55,10 @@ pub fn need_designer(user: &User) -> ApiResult<()> {
 }
 
 /// For when somebody changes their password or may no longer sign in.
-pub async fn end_all(db: impl sqlx::PgExecutor<'_>, user: Uuid) -> ApiResult<()> {
+pub async fn end_all(db: &mut sqlx::PgConnection, user: Uuid) -> ApiResult<()> {
+    // First what was agreed to but not collected yet. If a tool is just doing that, this waits
+    // for it, and then finds the access it got.
+    sqlx::query("DELETE FROM oauth_codes WHERE user_id = $1").bind(user).execute(&mut *db).await?;
     sqlx::query("DELETE FROM ai_access WHERE user_id = $1").bind(user).execute(db).await?;
     Ok(())
 }

@@ -576,6 +576,7 @@ async fn signing_in_with_the_browser() {
             form.push(("code_verifier", VERIFIER));
         }
         assert_eq!(robot.token(&form).await.json()["error"], "invalid_grant", "{wrong:?}");
+        assert_eq!(robot.collect(&code).await.json()["error"], "invalid_grant", "{wrong:?}");
     }
     let other = [("grant_type", "password"), ("resource", "https://other.example/")];
     assert_eq!(robot.token(&other).await.json()["error"], "invalid_target");
@@ -611,6 +612,12 @@ async fn signing_in_with_the_browser() {
     let kind = [("content-type", "application/x-www-form-urlencoded")];
     outside(&server, "POST", "/oauth/revoke", &kind, &form).await.ok();
     assert_eq!(status(&server, &three).await, StatusCode::UNAUTHORIZED);
+
+    // Also when the tool has not collected its tokens yet.
+    let waiting = robot.code(&designer).await;
+    let form = json!({"current": PASSWORD, "new": "another password"});
+    designer.put("/me/password", form).await.ok();
+    assert_eq!(robot.collect(&waiting).await.json()["error"], "invalid_grant");
 
     // Turned off, nothing answers, and access comes back with the switch.
     let four = sign_in().await;
