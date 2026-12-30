@@ -5,13 +5,14 @@ mod context;
 mod functions;
 mod scan;
 
+pub(crate) use context::RowRef;
 pub use context::{Context, DataSets, RowScope};
+pub(crate) use scan::functions as function_texts;
 
 use crate::control::{Control, Stop};
 use crate::format::Locale;
 use crate::value::{Column, DataTable, Value};
 use chrono::{NaiveDate, NaiveDateTime};
-use context::RowRef;
 use rhai::{
     AST, ASTNode, Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, OptimizationLevel,
     Position, Scope, Stmt,
@@ -24,6 +25,14 @@ const MAX_OPERATIONS: u64 = 100_000_000;
 const MAX_STRING: usize = 1_000_000;
 const MAX_ARRAY: usize = 1_000_000;
 const MAX_MAP: usize = 10_000;
+
+/// How large the parts of a script may get.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Room {
+    Usual,
+    /// For scripts that make a whole report, with its tables and embedded images.
+    Report,
+}
 
 /// The scope variable that carries the [`Context`]. The space keeps scripts from naming it.
 const CONTEXT: &str = " context";
@@ -122,6 +131,10 @@ impl Expr {
     }
 }
 
+/// Stands in for a value that is not known until the report runs, such as `[customer]`.
+#[derive(Clone)]
+pub(crate) struct Placeholder(pub ImmutableString);
+
 pub struct Scripts {
     /// Expressions: has the aggregate syntax.
     expressions: Engine,
@@ -134,7 +147,7 @@ pub struct Scripts {
 }
 
 #[derive(Clone)]
-struct Params(Arc<RunInfo>);
+pub(crate) struct Params(pub Arc<RunInfo>);
 
 #[derive(Clone)]
 struct Globals {
@@ -148,15 +161,25 @@ impl Scripts {
         info: RunInfo,
         locale: Locale,
         control: Arc<Control>,
+        room: Room,
     ) -> Result<Self, ExprError> {
         let info = Arc::new(info);
-        let plain = engine(&info, &locale, &control);
-        let mut expressions = engine(&info, &locale, &control);
+        let plain = engine(&info, &locale, &control, room);
+        let mut expressions = engine(&info, &locale, &control, room);
         aggregate::register(&mut expressions);
-        let script = plain.compile(script).map_err(|e| parse_error(&e, None))?;
+        // Only its functions are used. The top level of a report's design is run by `script`.
+        let mut scope = Scope::new();
+        if room == Room::Report {
+            scope.push(crate::script::REPORT, ());
+        }
+        let script = plain.compile_with_scope(&scope, script).map_err(|e| parse_error(&e, None))?;
         let functions = script.clone_functions_only();
         check_calls(&plain, &functions, &functions, None)?;
         Ok(Scripts { expressions, plain, functions, info, control, next_unit: 0 })
+    }
+
+    pub fn info(&self) -> &RunInfo {
+        &self.info
     }
 
     /// Compiles an expression, without its leading `=`.
@@ -249,28 +272,35 @@ impl Scripts {
     }
 
     fn runtime_error(&self, error: EvalAltResult, scanned: Option<&scan::Scanned>) -> EvalError {
-        if let Err(stop) = self.control.check() {
-            return stop.into();
-        }
-        let mut error = error;
-        // Blame the call in the expression rather than the inside of the function.
-        while let EvalAltResult::ErrorInFunctionCall(_, _, inner, _) = error {
-            error = *inner;
-        }
-        if matches!(error, EvalAltResult::ErrorTooManyOperations(..)) {
-            return Stop::TooManySteps.into();
-        }
-        let position = error.take_position();
-        let message = match error {
-            EvalAltResult::ErrorRuntime(value, _) => value.to_string(),
-            other => other.to_string(),
-        };
-        locate(message, position, scanned).into()
+        runtime_error(&self.control, error, scanned)
     }
 }
 
+pub(crate) fn runtime_error(
+    control: &Control,
+    mut error: EvalAltResult,
+    scanned: Option<&scan::Scanned>,
+) -> EvalError {
+    if let Err(stop) = control.check() {
+        return stop.into();
+    }
+    // Blame the call in the expression rather than the inside of the function.
+    while let EvalAltResult::ErrorInFunctionCall(_, _, inner, _) = error {
+        error = *inner;
+    }
+    if matches!(error, EvalAltResult::ErrorTooManyOperations(..)) {
+        return Stop::TooManySteps.into();
+    }
+    let position = error.take_position();
+    let message = match error {
+        EvalAltResult::ErrorRuntime(value, _) => value.to_string(),
+        other => other.to_string(),
+    };
+    locate(message, position, scanned).into()
+}
+
 /// Rhai looks functions up only when it calls them. A misspelled one should not wait for that.
-fn check_calls(
+pub(crate) fn check_calls(
     engine: &Engine,
     ast: &AST,
     functions: &AST,
@@ -316,7 +346,7 @@ fn check_calls(
     unknown.map_or(Ok(()), Err)
 }
 
-fn parse_error(error: &rhai::ParseError, scanned: Option<&scan::Scanned>) -> ExprError {
+pub(crate) fn parse_error(error: &rhai::ParseError, scanned: Option<&scan::Scanned>) -> ExprError {
     locate(error.err_type().to_string(), error.position(), scanned)
 }
 
@@ -330,7 +360,12 @@ fn locate(message: String, position: Position, scanned: Option<&scan::Scanned>) 
     }
 }
 
-fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engine {
+pub(crate) fn engine(
+    info: &Arc<RunInfo>,
+    locale: &Locale,
+    control: &Arc<Control>,
+    room: Room,
+) -> Engine {
     let mut engine = Engine::new();
     // Overrides for nulls and division are ignored while the built-in fast paths are on.
     engine.set_fast_operators(false);
@@ -339,10 +374,14 @@ fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engin
     engine.disable_symbol("eval");
     engine.set_max_operations(MAX_OPERATIONS);
     engine.set_max_call_levels(32);
-    engine.set_max_expr_depths(64, 32);
-    engine.set_max_string_size(MAX_STRING);
+    let (times, depth, depth_in_functions) = match room {
+        Room::Usual => (1, 64, 32),
+        Room::Report => (10, 128, 128),
+    };
+    engine.set_max_expr_depths(depth, depth_in_functions);
+    engine.set_max_string_size(MAX_STRING * times);
     engine.set_max_array_size(MAX_ARRAY);
-    engine.set_max_map_size(MAX_MAP);
+    engine.set_max_map_size(MAX_MAP * times);
     engine.on_print(|_| {});
     engine.on_debug(|_, _, _| {});
     let progress = control.clone();
@@ -351,6 +390,7 @@ fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engin
     });
 
     functions::register(&mut engine, info.run_at, locale.clone());
+    crate::script::register(&mut engine);
     engine.register_type_with_name::<RowRef>("row").register_indexer_get(
         |row: &mut RowRef, name: ImmutableString| {
             let known = row.table.columns().iter().any(|c| c.name == name.as_str());
@@ -362,13 +402,7 @@ fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engin
         },
     );
     engine.register_type_with_name::<Params>("params").register_indexer_get(
-        |params: &mut Params, name: ImmutableString| match params.0.params.get(name.as_str()) {
-            Some(ParamValue::One(value)) => Ok(to_dynamic(value)),
-            Some(ParamValue::Many(values)) => {
-                Ok(Dynamic::from_array(values.iter().map(to_dynamic).collect()))
-            }
-            None => Err(failure(format!("there is no parameter \"{name}\""))),
-        },
+        |params: &mut Params, name: ImmutableString| parameter(params, &name),
     );
     engine.register_type_with_name::<Globals>("globals").register_indexer_get(
         |globals: &mut Globals, name: ImmutableString| {
@@ -393,11 +427,21 @@ fn engine(info: &Arc<RunInfo>, locale: &Locale, control: &Arc<Control>) -> Engin
     engine
 }
 
-fn failure(message: impl Into<String>) -> Box<EvalAltResult> {
+pub(crate) fn parameter(params: &Params, name: &str) -> Result<Dynamic, Box<EvalAltResult>> {
+    match params.0.params.get(name) {
+        Some(ParamValue::One(value)) => Ok(to_dynamic(value)),
+        Some(ParamValue::Many(values)) => {
+            Ok(Dynamic::from_array(values.iter().map(to_dynamic).collect()))
+        }
+        None => Err(failure(format!("there is no parameter \"{name}\""))),
+    }
+}
+
+pub(crate) fn failure(message: impl Into<String>) -> Box<EvalAltResult> {
     EvalAltResult::ErrorRuntime(message.into().into(), Position::NONE).into()
 }
 
-fn to_dynamic(value: &Value) -> Dynamic {
+pub(crate) fn to_dynamic(value: &Value) -> Dynamic {
     match value {
         Value::Null => Dynamic::UNIT,
         Value::Bool(b) => Dynamic::from_bool(*b),
@@ -409,7 +453,7 @@ fn to_dynamic(value: &Value) -> Dynamic {
     }
 }
 
-fn to_value(value: Dynamic) -> Result<Value, ExprError> {
+pub(crate) fn to_value(value: Dynamic) -> Result<Value, ExprError> {
     let value = value.flatten();
     if value.is_unit() {
         return Ok(Value::Null);
@@ -431,6 +475,9 @@ fn to_value(value: Dynamic) -> Result<Value, ExprError> {
     }
     if value.is_string() || value.is_char() {
         return Ok(Value::Text(value.to_string().into()));
+    }
+    if let Some(placeholder) = value.read_lock::<Placeholder>() {
+        return Ok(Value::Text(placeholder.0.as_str().into()));
     }
     Err(ExprError::new(format!("a {} cannot be used as a value", value.type_name())))
 }

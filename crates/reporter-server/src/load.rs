@@ -2,7 +2,7 @@
 //! definition was saved or submitted.
 
 use crate::App;
-use crate::access::{image_ids, parse_id};
+use crate::access::{image_ids, parse_id, scripted_images};
 use crate::connections::{self, Target};
 use crate::error::{ApiError, ApiResult};
 use chrono::{DateTime, Utc};
@@ -256,6 +256,7 @@ impl Loader {
         // A shared dataset must mean the same everywhere, so it cannot see report scripts.
         let mut plain = (*self.report).clone();
         plain.script = String::new();
+        plain.design = None;
         self.shape(Arc::new(plain), shared, table, params).await
     }
 
@@ -352,7 +353,12 @@ impl Loader {
 
     pub async fn images(&self) -> ApiResult<HashMap<String, Arc<Vec<u8>>>> {
         let mut images = HashMap::new();
-        for id in self.report.image_sources().into_iter().flat_map(image_ids) {
+        let mut ids: Vec<&str> =
+            self.report.image_sources().into_iter().flat_map(image_ids).collect();
+        if let Some(design) = &self.report.design {
+            ids.extend(scripted_images(&self.app, image_ids(design)).await?);
+        }
+        for id in ids {
             // A missing image is reported by the engine, next to where it is used.
             if let Ok(bytes) = tokio::fs::read(file_path(&self.app, parse_id(id)?)).await {
                 images.insert(id.to_owned(), Arc::new(bytes));

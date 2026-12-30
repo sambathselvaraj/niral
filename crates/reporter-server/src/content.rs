@@ -1,7 +1,7 @@
 //! Folders and what is inside them: reports, uploaded files and shared datasets.
 
 use crate::App;
-use crate::access::{Access, check_dataset, check_report, folder_access, name, need_folder};
+use crate::access::{Access, check_dataset, folder_access, name, need_folder, prepare};
 use crate::auth::{Role, User};
 use crate::connections::Settings;
 use crate::error::{ApiError, ApiResult};
@@ -309,15 +309,15 @@ pub async fn create_report(
 ) -> ApiResult<Json<Uuid>> {
     need_folder(&app, &user, form.folder_id, Access::Edit).await?;
     check_schema(&form.definition)?;
-    check_report(&app, &user, &form.definition, None).await?;
+    let definition = prepare(&app, &user, form.definition, None).await?;
     let mut tx = app.db.begin().await?;
     let id: Uuid =
         sqlx::query_scalar("INSERT INTO reports (folder_id, name) VALUES ($1, $2) RETURNING id")
             .bind(form.folder_id)
-            .bind(name(&form.definition.name)?)
+            .bind(name(&definition.name)?)
             .fetch_one(&mut *tx)
             .await?;
-    add_version(&mut tx, id, 1, form.definition, &user).await?;
+    add_version(&mut tx, id, 1, definition, &user).await?;
     tx.commit().await?;
     Ok(Json(id))
 }
@@ -385,7 +385,7 @@ pub async fn save_report(
     need_report(&app, &user, id, Access::Edit).await?;
     check_schema(&form.definition)?;
     let before = stored_report(&app, id, form.base_version).await?;
-    check_report(&app, &user, &form.definition, Some(&before)).await?;
+    let definition = prepare(&app, &user, form.definition, Some(&before)).await?;
     let mut tx = app.db.begin().await?;
     // Matching the version makes sure `before` is what is being replaced.
     let sql =
@@ -394,11 +394,11 @@ pub async fn save_report(
     let version: i32 = sqlx::query_scalar(sql)
         .bind(id)
         .bind(form.base_version)
-        .bind(name(&form.definition.name)?)
+        .bind(name(&definition.name)?)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::Conflict("someone else saved this report meanwhile".into()))?;
-    add_version(&mut tx, id, version, form.definition, &user).await?;
+    add_version(&mut tx, id, version, definition, &user).await?;
     tx.commit().await?;
     Ok(Json(version))
 }

@@ -24,17 +24,24 @@ export interface Suggestion {
   insert?: string;
 }
 
+export type Insert = (text: string, choose?: (code: string, line: number) => number) => void;
+
 interface Props {
   value: string;
-  onChange: (value: string) => void;
+  /** Not needed when `readOnly`. */
+  onChange?: (value: string) => void;
+  readOnly?: boolean;
   language: "script" | Dialect;
   label: string;
   suggestions?: Suggestion[];
   problems?: Problem[];
   placeholder?: string;
   autoFocus?: boolean;
-  /** Receives a function that types text at the cursor. */
-  onReady?: (insert: (text: string) => void) => void;
+  /**
+   * Receives functions that type text and move the cursor. Text goes to the cursor, or to the
+   * start of the line that `choose` returns for the code and the line of the cursor.
+   */
+  onReady?: (insert: Insert, goTo: (line: number, column: number) => void) => void;
 }
 
 const colors = HighlightStyle.define([
@@ -78,17 +85,23 @@ function source(suggestions: Suggestion[]): CompletionSource {
   };
 }
 
+/** The place of a line and column, both counted from 1, as near as the text allows. */
+function position(state: EditorState, line: number, column: number) {
+  const found = state.doc.line(Math.min(Math.max(line, 1), state.doc.lines));
+  return Math.min(found.from + Math.max(column - 1, 0), found.to);
+}
+
 function diagnostics(state: EditorState, problems: Problem[]): Diagnostic[] {
   return problems.map((p) => {
-    const line = state.doc.line(Math.min(Math.max(p.line, 1), state.doc.lines));
-    const from = Math.min(line.from + Math.max(p.column - 1, 0), line.to);
-    const word = /^\w+/.exec(state.sliceDoc(from, line.to))?.[0].length ?? 1;
-    return { from, to: Math.min(from + word, line.to), severity: "error", message: p.message };
+    const from = position(state, p.line, p.column);
+    const end = state.doc.lineAt(from).to;
+    const word = /^\w+/.exec(state.sliceDoc(from, end))?.[0].length ?? 1;
+    return { from, to: Math.min(from + word, end), severity: "error", message: p.message };
   });
 }
 
 export function CodeEditor(props: Props) {
-  const { value, language, label, suggestions, problems, placeholder, autoFocus } = props;
+  const { value, language, label, suggestions, problems, placeholder, autoFocus, readOnly = false } = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const completion = useRef(new Compartment());
@@ -112,24 +125,38 @@ export function CodeEditor(props: Props) {
           language === "script" ? rustLanguage : sql({ dialect: DIALECTS[language] }),
           completion.current.of([]),
           placeholderText(placeholder ?? ""),
-          EditorView.contentAttributes.of({ "aria-label": label }),
+          EditorState.readOnly.of(readOnly),
+          EditorView.contentAttributes.of({ "aria-label": label, ...(readOnly ? { "aria-readonly": "true" } : {}) }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) latest.current.onChange(update.state.doc.toString());
+            if (update.docChanged) latest.current.onChange?.(update.state.doc.toString());
           }),
         ],
       }),
     });
     view.current = editor;
     if (autoFocus) editor.focus();
-    latest.current.onReady?.((text) => {
-      editor.dispatch(editor.state.replaceSelection(text));
-      editor.focus();
-    });
+    latest.current.onReady?.(
+      (text, choose) => {
+        const { state } = editor;
+        if (choose) {
+          const line = choose(state.doc.toString(), state.doc.lineAt(state.selection.main.head).number);
+          const from = position(state, line, 1);
+          const changes = state.changes({ from, insert: text });
+          editor.dispatch({ changes, selection: { anchor: from + changes.newLength - state.doc.length } });
+        } else editor.dispatch(state.replaceSelection(text));
+        editor.dispatch({ scrollIntoView: true });
+        editor.focus();
+      },
+      (line, column) => {
+        editor.dispatch({ selection: { anchor: position(editor.state, line, column) }, scrollIntoView: true });
+        editor.focus();
+      },
+    );
     return () => {
       editor.destroy();
       view.current = null;
     };
-  }, [language, label, placeholder, autoFocus]);
+  }, [language, label, placeholder, autoFocus, readOnly]);
 
   useEffect(() => {
     const editor = view.current;

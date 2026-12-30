@@ -3,12 +3,14 @@
 use crate::App;
 use crate::auth::User;
 use crate::error::{ApiError, ApiResult};
-use reporter_engine::Control;
+use chrono::Utc;
 use reporter_engine::model::{Dataset, Report, Source, TableQuery};
+use reporter_engine::{Control, RenderError};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// What someone may do in a folder. Each level includes the ones before it.
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -64,6 +66,18 @@ pub fn image_ids(source: &str) -> Vec<&str> {
     parts.filter(|p| p.len() == 36 && p.parse::<Uuid>().is_ok()).collect()
 }
 
+/// The uploaded images among the ids in a design script. It can use every image whose id is
+/// written in it, but none that it puts together while it runs. Any other id is just a value.
+pub async fn scripted_images<'a>(app: &App, ids: Vec<&'a str>) -> ApiResult<Vec<&'a str>> {
+    let parsed: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    if parsed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = "SELECT id FROM files WHERE id = ANY($1) AND kind = 'image'";
+    let images: Vec<Uuid> = sqlx::query_scalar(sql).bind(parsed).fetch_all(&app.db).await?;
+    Ok(ids.into_iter().filter(|id| id.parse().is_ok_and(|id| images.contains(&id))).collect())
+}
+
 /// What a definition contains that ordinary designers may not add.
 #[derive(Default)]
 struct Sensitive<'a> {
@@ -74,6 +88,8 @@ struct Sensitive<'a> {
     files: HashSet<&'a str>,
     shared: HashSet<&'a str>,
     images: HashSet<&'a str>,
+    /// Every id in the design script, whatever it is for.
+    mentioned: HashSet<&'a str>,
 }
 
 impl<'a> Sensitive<'a> {
@@ -101,10 +117,12 @@ impl<'a> Sensitive<'a> {
         if !report.script.trim().is_empty() {
             found.code.insert(&report.script);
         }
+        found.code.extend(report.design.as_deref());
         for dataset in &report.datasets {
             found.dataset(dataset);
         }
         found.images.extend(report.image_sources().into_iter().flat_map(image_ids));
+        found.mentioned.extend(report.design.iter().flat_map(|design| image_ids(design)));
         found
     }
 }
@@ -118,10 +136,57 @@ impl Drop for StopOnDrop {
     }
 }
 
+/// How long the top level of a design script may take. It only declares things.
+const DECLARE: Duration = Duration::from_secs(10);
+
+/// Runs the top level of a design script. What it declares takes the place of whatever the
+/// browser sent along, so that the checks see what will really be used.
+pub async fn declared(app: &App, design: String, name: String) -> ApiResult<Report> {
+    let permit = tokio::time::timeout(app.config.run_timeout, app.workers.clone().acquire_owned())
+        .await
+        .map_err(|_| ApiError::TooMany("the server is busy; try again shortly".into()))?
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let timeout = DECLARE.min(app.config.run_timeout);
+    let control = Arc::new(Control::with_deadline(Instant::now() + timeout));
+    // Nobody waits for the answer any more once the browser has asked again.
+    let _stop = StopOnDrop(control.clone());
+    let run = move || {
+        let _permit = permit;
+        reporter_engine::declare(&design, &name, Utc::now(), &control)
+    };
+    let made = tokio::task::spawn_blocking(run).await;
+    made.map_err(|e| ApiError::Internal(e.to_string()))?.map_err(|e| match e {
+        RenderError::Stopped(_) => {
+            ApiError::Invalid("the design script takes too long outside of its functions".into())
+        }
+        other => other.into(),
+    })
+}
+
+/// Makes a definition from a browser ready to be saved or run, or refuses it. `before` is the
+/// stored version.
+pub async fn prepare(
+    app: &App,
+    user: &User,
+    mut report: Report,
+    before: Option<&Report>,
+) -> ApiResult<Report> {
+    if let Some(design) = report.design.take() {
+        // Not even its top level runs before it is allowed.
+        let approved = before.is_some_and(|b| b.design.as_ref() == Some(&design));
+        if !approved && !user.writes_code() {
+            return Err(ApiError::Forbidden("you may not add or change scripts".into()));
+        }
+        report = declared(app, design, report.name).await?;
+    }
+    check_report(app, user, &report, before).await?;
+    Ok(report)
+}
+
 /// Checks a definition before it is saved or previewed. Anything already in `before`, the
 /// stored version, was approved when it was saved, so an ordinary designer can still edit
 /// the layout of a report whose SQL someone else wrote.
-pub async fn check_report(
+async fn check_report(
     app: &App,
     user: &User,
     report: &Report,
@@ -165,8 +230,10 @@ async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>
     for id in connections.into_iter().filter(|id| !id.is_empty()) {
         need_connection(app, user, parse_id(id)?).await?;
     }
+    let mentioned = now.mentioned.difference(&before.mentioned).copied().collect();
+    let scripted = scripted_images(app, mentioned).await?;
     let files = now.files.difference(&before.files).chain(now.images.difference(&before.images));
-    for id in files {
+    for id in files.chain(&scripted) {
         need_item(app, user, "SELECT folder_id FROM files WHERE id = $1", parse_id(id)?).await?;
     }
     for id in now.shared.difference(&before.shared) {

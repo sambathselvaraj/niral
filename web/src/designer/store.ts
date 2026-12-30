@@ -5,6 +5,7 @@ import type { Item, JsonValue, Note, Problem, Report, Sample, SampleColumn } fro
 import {
   type CellRef,
   type ContainerId,
+  declaredNames,
   findItem,
   fitTable,
   getCell,
@@ -112,10 +113,15 @@ export const dragKey = () => `drag${++keys}`;
 
 /** Applies a change to the report and remembers how to undo it. */
 export function edit(change: (draft: Report) => void, mergeKey = "") {
-  const { report, past } = get();
-  const next = produce(report, (draft) => {
+  const next = produce(get().report, (draft) => {
     change(draft);
   });
+  replace(next, mergeKey);
+}
+
+/** Puts another report in place of this one, which can be undone like any change. */
+export function replace(next: Report, mergeKey = "") {
+  const { report, past } = get();
   if (next === report) return;
   const now = Date.now();
   // A drag is one step however long it takes.
@@ -252,8 +258,8 @@ export function isDirty(state: DesignerState) {
 /** Loads the first rows of a dataset as it is in `report`, saved or not. */
 export function loadSample(report: Report, dataset: string, signal?: AbortSignal) {
   const { id, values } = get();
-  const known = report.parameters.filter((p) => p.name in values);
-  const params = Object.fromEntries(known.map((p) => [p.name, values[p.name]]));
+  const known = declaredNames(report).parameters.filter((name) => name in values);
+  const params = Object.fromEntries(known.map((name) => [name, values[name]]));
   return api.post<Sample>("/draft/data", { report_id: id, definition: report, dataset, params }, signal);
 }
 

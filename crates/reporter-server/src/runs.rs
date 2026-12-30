@@ -1,7 +1,7 @@
 //! Running reports: the queue, its results, and previews from the designer.
 
 use crate::App;
-use crate::access::{Access, StopOnDrop, check_report};
+use crate::access::{Access, StopOnDrop, declared, prepare};
 use crate::auth::User;
 use crate::content::{attachment, need_report, stored_report};
 use crate::error::{ApiError, ApiResult};
@@ -334,7 +334,7 @@ type Work<T> = fn(&Report, Input) -> Result<T, RenderError>;
 
 /// Runs a report without its data, for its pages with the names of fields instead. It is not one
 /// of the person's runs.
-async fn without_data<T: Send + 'static>(
+pub async fn without_data<T: Send + 'static>(
     app: Arc<App>,
     user: &User,
     report: Report,
@@ -354,6 +354,33 @@ async fn without_data<T: Send + 'static>(
         work(&report, input)
     };
     Ok(loader.blocking(work).await??)
+}
+
+/// Runs a report with its data while the caller waits.
+pub async fn with_data<T: Send + 'static>(
+    app: Arc<App>,
+    user: &User,
+    report: Report,
+    params: Supplied,
+    work: Work<T>,
+) -> ApiResult<T> {
+    let timeout = app.config.run_timeout;
+    let loader = loader(app, user, report).await?;
+    let _stop = StopOnDrop(loader.control.clone());
+    tokio::time::timeout(timeout, async {
+        let params = loader.resolve(params).await?;
+        let data = loader.load_all(&params).await?;
+        let assets = loader.images().await?;
+        let (app, report) = (loader.app.clone(), loader.report.clone());
+        let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+        let work = move || {
+            let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+            work(&report, input)
+        };
+        Ok(loader.blocking(work).await??)
+    })
+    .await
+    .map_err(|_| ApiError::Invalid("the report took too long".into()))?
 }
 
 async fn outline(app: Arc<App>, user: &User, report: Report) -> ApiResult<Response> {
@@ -383,13 +410,23 @@ pub struct Draft {
     format: OutputFormat,
 }
 
+async fn check_draft(app: &App, user: &User, mut draft: Draft) -> ApiResult<Draft> {
+    draft.definition = approved(app, user, draft.report_id, draft.definition).await?;
+    Ok(draft)
+}
+
 /// A draft is held to the same rules as a save. Otherwise previewing would be a way to run
 /// SQL that could not be saved.
-async fn check_draft(app: &App, user: &User, draft: &Draft) -> ApiResult<()> {
+pub async fn approved(
+    app: &App,
+    user: &User,
+    report_id: Option<Uuid>,
+    definition: Report,
+) -> ApiResult<Report> {
     if user.role == crate::auth::Role::Viewer {
         return Err(ApiError::Forbidden("viewers cannot design reports".into()));
     }
-    let before = match draft.report_id {
+    let before = match report_id {
         Some(id) => {
             need_report(app, user, id, Access::Edit).await?;
             let latest = sqlx::query_scalar("SELECT latest_version FROM reports WHERE id = $1");
@@ -398,7 +435,7 @@ async fn check_draft(app: &App, user: &User, draft: &Draft) -> ApiResult<()> {
         }
         None => None,
     };
-    check_report(app, user, &draft.definition, before.as_ref()).await
+    prepare(app, user, definition, before.as_ref()).await
 }
 
 pub async fn preview(
@@ -406,7 +443,7 @@ pub async fn preview(
     user: User,
     Json(draft): Json<Draft>,
 ) -> ApiResult<Json<Uuid>> {
-    check_draft(&app, &user, &draft).await?;
+    let draft = check_draft(&app, &user, draft).await?;
     let order = Order { report: draft.definition, params: draft.params, format: draft.format };
     start(app, &user, draft.report_id, order).await.map(Json)
 }
@@ -416,7 +453,7 @@ pub async fn preview_prompts(
     user: User,
     Json(draft): Json<Draft>,
 ) -> ApiResult<Json<Vec<Prompt>>> {
-    check_draft(&app, &user, &draft).await?;
+    let draft = check_draft(&app, &user, draft).await?;
     loader(app, &user, draft.definition).await?.prompts().await.map(Json)
 }
 
@@ -425,20 +462,63 @@ pub async fn preview_outline(
     user: User,
     Json(draft): Json<Draft>,
 ) -> ApiResult<Response> {
-    check_draft(&app, &user, &draft).await?;
+    let draft = check_draft(&app, &user, draft).await?;
     outline(app, &user, draft.definition).await
 }
 
-/// Finds mistakes in expressions and layout. Runs nothing, so it needs no code permission.
+/// Finds mistakes in expressions and layout. Only for people who may write code does this run
+/// the top level of a design script, so nobody needs a permission.
 pub async fn check(
     State(app): State<Arc<App>>,
-    _: User,
-    Json(report): Json<Report>,
+    user: User,
+    Json(mut report): Json<Report>,
 ) -> ApiResult<Json<Vec<Problem>>> {
+    if user.writes_code()
+        && let Some(design) = report.design.take()
+    {
+        report = match declared(&app, design, report.name).await {
+            Err(ApiError::Problems(problems)) => return Ok(Json(problems)),
+            other => other?,
+        };
+    }
     tokio::task::spawn_blocking(move || reporter_engine::check(&report, &app.fonts))
         .await
         .map(Json)
         .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// The script that makes the same report as a definition.
+pub async fn script(_: User, Json(report): Json<Report>) -> ApiResult<Json<String>> {
+    tokio::task::spawn_blocking(move || reporter_engine::script::write(&report))
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// More would be too slow to work with in the browser.
+const MAX_DESIGNED: usize = 2000;
+
+/// Runs a design script and returns the result as a report to go on with by drag and drop.
+pub async fn design(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(draft): Json<Draft>,
+) -> ApiResult<Json<Report>> {
+    let draft = check_draft(&app, &user, draft).await?;
+    if draft.definition.design.is_none() {
+        return Err(ApiError::Invalid("this report is not made by a script".into()));
+    }
+    let made =
+        with_data(app, &user, draft.definition, draft.params, reporter_engine::design).await?;
+    let components =
+        made.page_header.items.len() + made.body.items.len() + made.page_footer.items.len();
+    if components > MAX_DESIGNED {
+        return Err(ApiError::Invalid(format!(
+            "the script made {components} components, and drag and drop works with up to \
+             {MAX_DESIGNED}; try values that give a shorter report"
+        )));
+    }
+    Ok(Json(made))
 }
 
 #[derive(Deserialize)]
@@ -452,7 +532,7 @@ pub struct DataDraft {
 #[derive(Serialize)]
 pub struct Sample {
     columns: Vec<SampleColumn>,
-    rows: Vec<Vec<serde_json::Value>>,
+    pub rows: Vec<Vec<serde_json::Value>>,
     row_count: usize,
 }
 
@@ -472,29 +552,38 @@ pub async fn sample_data(
     user: User,
     Json(form): Json<DataDraft>,
 ) -> ApiResult<Json<Sample>> {
-    let DataDraft { dataset, mut draft } = form;
-    check_draft(&app, &user, &draft).await?;
+    let draft = check_draft(&app, &user, form.draft).await?;
+    sample(app, &user, draft.definition, &form.dataset, draft.params).await.map(Json)
+}
+
+pub async fn sample(
+    app: Arc<App>,
+    user: &User,
+    mut report: Report,
+    dataset: &str,
+    params: Supplied,
+) -> ApiResult<Sample> {
     // The columns are worth showing even before anyone has thought of values to try.
-    for parameter in &mut draft.definition.parameters {
+    for parameter in &mut report.parameters {
         parameter.required = false;
     }
     let timeout = app.config.run_timeout;
-    let loader = loader(app, &user, draft.definition).await?;
+    let loader = loader(app, user, report).await?;
     let table = tokio::time::timeout(timeout, async {
-        let params = loader.resolve(draft.params).await?;
-        loader.prepared(&dataset, &params).await
+        let params = loader.resolve(params).await?;
+        loader.prepared(dataset, &params).await
     })
     .await
     .map_err(|_| ApiError::Invalid("loading the data took too long".into()))??;
     let columns = table.columns().iter();
     let rows = table.rows().iter().take(SAMPLE_ROWS);
-    Ok(Json(Sample {
+    Ok(Sample {
         columns: columns
             .map(|c| SampleColumn { name: c.name.clone(), data_type: c.data_type })
             .collect(),
         rows: rows.map(|r| r.iter().map(|v| v.to_json()).collect()).collect(),
         row_count: table.rows().len(),
-    }))
+    })
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]

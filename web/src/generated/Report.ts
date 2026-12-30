@@ -9,4 +9,9 @@ export type Report = { schema_version: number, name: string, page: PageSetup, lo
 /**
  * Functions callable from any expression.
  */
-script: string, page_header: Section, body: Section, page_footer: Section, };
+script: string, 
+/**
+ * Script that makes the whole report. The parameters, datasets and settings here are then
+ * what its top level declared, and its `layout` function fills the page on every run.
+ */
+design?: string, page_header: Section, body: Section, page_footer: Section, };

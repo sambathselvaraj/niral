@@ -19,8 +19,7 @@ fn sales() -> DataTable {
     DataTable::from_json(&json["Sales"]).unwrap()
 }
 
-/// The text on each page.
-fn pages(report: &Report) -> Vec<String> {
+fn input(fonts: &Fonts) -> Input<'_> {
     let params = BTreeMap::from([
         (
             "From".into(),
@@ -28,16 +27,30 @@ fn pages(report: &Report) -> Vec<String> {
         ),
         ("Region".into(), ParamValue::Many(vec![Value::Text("North".into())])),
     ]);
-    let input = Input {
+    Input {
         data: HashMap::from([("Sales".to_string(), sales())]),
         params,
         assets: HashMap::new(),
-        fonts: &Fonts::bundled(),
+        fonts,
         user: Default::default(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Arc::default(),
-    };
-    let (list, warnings) = reporter_engine::layout(report, input).unwrap();
+    }
+}
+
+/// Written as a script and made again, the report must be exactly the same.
+fn same_as_script(report: &Report) {
+    let script = reporter_engine::script::write(report);
+    let fonts = Fonts::bundled();
+    let input = input(&fonts);
+    let declared = reporter_engine::declare(&script, &report.name, input.run_at, &input.control);
+    let made = reporter_engine::design(&declared.unwrap(), input).unwrap();
+    assert_eq!(&made, report, "{script}");
+}
+
+/// The text on each page.
+fn pages(report: &Report) -> Vec<String> {
+    let (list, warnings) = reporter_engine::layout(report, input(&Fonts::bundled())).unwrap();
     assert_eq!(warnings.len(), 0, "{warnings:?}");
     let page_text = |page: &reporter_engine::display::Page| {
         let mut lines = Vec::new();
@@ -105,6 +118,7 @@ fn grouped_table() {
     let imported = import(fixture("rdl/sales.rdl").as_bytes(), "Sales").unwrap();
     let report = &imported.report;
     assert_eq!(problems(report), "");
+    same_as_script(report);
     let notes: Vec<_> = imported.notes.iter().map(|n| (n.must_fix, n.items.join(", "))).collect();
     assert_eq!(notes, [(false, "From".into()), (false, "D4 (in Tablix1)".into())]);
 
@@ -144,6 +158,7 @@ fn grouped_table() {
 fn matrix_and_chart_of_2008() {
     let imported = import(fixture("rdl/matrix.rdl").as_bytes(), "Matrix").unwrap();
     assert_eq!(problems(&imported.report), "");
+    same_as_script(&imported.report);
     assert!(has(&imported.notes, true, "A subreport was not imported"));
     assert!(has(&imported.notes, false, "stored procedure"));
     assert_eq!(imported.data_sources[0].name, "Shared1");

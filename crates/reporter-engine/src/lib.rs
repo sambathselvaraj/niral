@@ -12,6 +12,7 @@ mod layout;
 pub mod model;
 mod params;
 pub mod pdf;
+pub mod script;
 pub mod text;
 pub mod units;
 pub mod value;
@@ -25,10 +26,10 @@ pub use params::resolve as resolve_params;
 
 use chrono::{DateTime, Utc};
 use display::DisplayList;
-use expr::{Context, DataSets, EvalError, RunInfo, Scripts};
+use expr::{Context, DataSets, EvalError, Room, RunInfo, Scripts};
 use format::Locale;
 use model::Report;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use text::{Fonts, Shaper};
 use value::{DataTable, Value};
@@ -68,11 +69,35 @@ pub struct Rendered {
     pub warnings: Vec<Warning>,
 }
 
-/// Finds problems without needing any data.
+/// Finds problems without needing any data. Runs no scripts.
 pub fn check(report: &Report, fonts: &Fonts) -> Vec<Problem> {
+    if let Some(Err(RenderError::Invalid(problems))) = report.design.as_deref().map(script::check) {
+        return problems;
+    }
     let started = start(report, BTreeMap::new(), Person::default(), Utc::now(), Arc::default());
     let result = started.and_then(|(mut scripts, _)| compile::compile(report, &mut scripts, fonts));
     result.err().unwrap_or_default()
+}
+
+/// Runs the top level of a design script. The result has the settings, parameters and
+/// datasets it declares, and is what gets checked, saved and run.
+pub fn declare(
+    design: &str,
+    name: &str,
+    run_at: DateTime<Utc>,
+    control: &Arc<Control>,
+) -> Result<Report, RenderError> {
+    script::declare(design, name, run_at, control)
+}
+
+/// The report that a design script makes from this data, without the script.
+pub fn design(report: &Report, input: Input) -> Result<Report, RenderError> {
+    let fonts = input.fonts;
+    let report = evaluate(report, input, false, |_, report, _, _| Ok(report.clone()))?;
+    let report = script::plain(report);
+    // Its functions are on their own now.
+    let problems = check(&report, fonts);
+    if problems.is_empty() { Ok(report) } else { Err(RenderError::Invalid(problems)) }
 }
 
 pub fn render(report: &Report, input: Input) -> Result<Rendered, RenderError> {
@@ -114,7 +139,7 @@ pub fn export(report: &Report, input: Input, as_csv: bool) -> Result<Exported, R
     let (created, control) = (input.run_at, input.control.clone());
     let locale = Locale::new(&report.locale).map_err(RenderError::Export)?;
     let (sheets, mut warnings) =
-        evaluate(report, input, false, |r, compiled, c| r.export(compiled, c))?;
+        evaluate(report, input, false, |r, _, compiled, c| r.export(compiled, c))?;
     if sheets.is_empty() {
         return Err(RenderError::Export(
             "this report shows no table that could be exported".into(),
@@ -140,13 +165,14 @@ fn pages(
     input: Input,
     outline: bool,
 ) -> Result<(DisplayList, Vec<Warning>), RenderError> {
-    evaluate(report, input, outline, |renderer, compiled, context| {
+    evaluate(report, input, outline, |renderer, report, compiled, context| {
         renderer.run(report, compiled, context)
     })
 }
 
-/// Gives required parameters without a value a stand-in.
-fn fill_in(report: &Report, params: &mut BTreeMap<String, ParamValue>) {
+/// Gives required parameters without a value a stand-in, and returns their names.
+fn fill_in(report: &Report, params: &mut BTreeMap<String, ParamValue>) -> HashSet<String> {
+    let mut missing = HashSet::new();
     for p in report.parameters.iter().filter(|p| p.required) {
         let empty = match params.get(&p.name) {
             Some(ParamValue::One(value)) => value.is_null(),
@@ -161,23 +187,33 @@ fn fill_in(report: &Report, params: &mut BTreeMap<String, ParamValue>) {
                 false => ParamValue::One(stand_in),
             };
             params.insert(p.name.clone(), value);
+            missing.insert(p.name.clone());
         }
     }
+    missing
 }
 
 fn evaluate<T>(
     report: &Report,
     input: Input,
     outline: bool,
-    work: impl FnOnce(layout::Renderer, &compile::CReport, &Context) -> Result<T, layout::LayoutError>,
+    work: impl FnOnce(
+        layout::Renderer,
+        &Report,
+        &compile::CReport,
+        &Context,
+    ) -> Result<T, layout::LayoutError>,
 ) -> Result<T, RenderError> {
     let Input { mut data, mut params, assets, fonts, user, run_at, control } = input;
-    if outline {
-        fill_in(report, &mut params);
-    }
+    let missing = outline.then(|| fill_in(report, &mut params));
     let (mut scripts, locale) =
         start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
-    let compiled = compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?;
+    // A design script needs the data to make its pages. Otherwise problems are found first.
+    let mut compiled = None;
+    if report.design.is_none() {
+        compiled =
+            Some(compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?);
+    }
 
     let mut tables = Vec::with_capacity(report.datasets.len());
     for dataset in &report.datasets {
@@ -193,12 +229,23 @@ fn evaluate<T>(
         tables.push((dataset.name.clone(), Arc::new(table)));
     }
 
+    let mut built = None;
+    if let Some(design) = &report.design {
+        let info = scripts.info().clone();
+        built = Some(script::build(report, design, info, &locale, &tables, &control, missing)?);
+    }
+    let report = built.as_ref().unwrap_or(report);
+    let compiled = match compiled {
+        Some(compiled) => compiled,
+        None => compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?,
+    };
+
     // Components outside a table read the first dataset.
     let main = report.datasets.first().map(|d| d.name.as_str());
     let context = Context::new(Arc::new(DataSets::new(tables)), main);
     let shaper = Shaper::new(fonts);
     let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, shaper, outline);
-    work(renderer, &compiled, &context).map_err(|e| match e {
+    work(renderer, report, &compiled, &context).map_err(|e| match e {
         layout::LayoutError::Stop(stop) => stop.into(),
         layout::LayoutError::TooLong => RenderError::TooLong,
         layout::LayoutError::TooManyCells => RenderError::Export(format!(
@@ -256,7 +303,12 @@ fn start(
         run_at: format::local(run_at, locale.time_zone),
         params,
     };
-    let scripts = Scripts::new(&report.script, info, locale.clone(), control)
-        .map_err(|e| problem("Report script", e.message, e.line, e.column))?;
+    // A design script brings its own functions.
+    let (name, source, room) = match &report.design {
+        Some(design) => (script::COMPONENT, design, Room::Report),
+        None => ("Report script", &report.script, Room::Usual),
+    };
+    let scripts = Scripts::new(source, info, locale.clone(), control, room)
+        .map_err(|e| problem(name, e.message, e.line, e.column))?;
     Ok((scripts, locale))
 }

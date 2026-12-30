@@ -326,3 +326,22 @@ async fn mistakes_are_refused_when_saving() {
     let reply = s.owner.post(&path, form(json!(["one@example.com"]))).await;
     reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "publish the report");
 }
+
+/// The script runs without anybody there, and with the rights of an owner who may not write one.
+#[tokio::test]
+async fn a_report_made_by_a_script_is_sent() {
+    let s = setup("by_script").await;
+    let design =
+        "report.add_parameter(#{ name: \"day\", type: \"date\", \"default\": expr(\"today()\") });
+        fn layout(report, params, data) {
+            report.body.add(#{ type: \"text\", text: params.day, width: mm(50), height: mm(6) });
+        }";
+    let definition = json!({"schema_version": 1, "name": "R", "body": {}, "design": design});
+    let path = format!("/reports/{}", s.report);
+    s.admin.put(&path, json!({"base_version": 1, "definition": definition})).await.ok();
+    s.owner.put(&format!("{path}/published"), json!({"version": 2})).await.ok();
+    s.add(form(json!(["one@example.com"]))).await;
+    assert_eq!(s.tick(s.due().await).await, 1);
+    assert_eq!(s.inbox.to(), ["one@example.com"]);
+    assert_eq!(s.state().await["last_status"], "sent");
+}

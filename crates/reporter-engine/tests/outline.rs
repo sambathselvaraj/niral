@@ -4,8 +4,8 @@ mod common;
 
 use common::{Out, fixture, input, report};
 use reporter_engine::display::Prim;
-use reporter_engine::model::Report;
 use reporter_engine::text::Fonts;
+use reporter_engine::{ParamValue, model::Report, value::Value};
 use serde_json::json;
 use std::path::Path;
 
@@ -16,10 +16,20 @@ fn outline(report: &Report) -> Vec<Vec<String>> {
     Out { list, warnings }.texts()
 }
 
+fn scripted(layout: &str) -> Report {
+    let source = format!(
+        "report.add_parameter(#{{ name: \"from\", label: \"From\", type: \"date\", required: true }});
+        report.add_dataset(#{{ name: \"Lines\" }});
+        fn layout(report, params, data) {{\n{layout}\n}}"
+    );
+    let run_at = "2026-03-05T09:30:00Z".parse().unwrap();
+    reporter_engine::declare(&source, "Test", run_at, &Default::default()).unwrap()
+}
+
 #[test]
 fn every_sample_has_one() {
     for name in ["invoice", "charts", "grouped", "matrix"] {
-        let (report, _) = fixture(name);
+        let (mut report, _) = fixture(name);
         let fonts = Fonts::bundled();
         let pdf = reporter_engine::outline(&report, input(&json!({}), &fonts)).unwrap();
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -28,6 +38,13 @@ fn every_sample_has_one() {
         let all = texts.concat().join("\n");
         assert!(all.contains('[') && !all.contains("#Error"), "{name}: {all}");
         assert!(!all.contains("fields") && !all.contains("sum("), "{name}: {all}");
+
+        // Its script makes the same pages.
+        let source = reporter_engine::script::write(&report);
+        let run_at = input(&json!({}), &fonts).run_at;
+        report =
+            reporter_engine::declare(&source, &report.name, run_at, &Default::default()).unwrap();
+        assert_eq!(outline(&report), texts, "{name}");
     }
 }
 
@@ -80,4 +97,72 @@ fn stand_ins_for_numbers_are_on_the_right() {
         });
         assert_eq!(left.unwrap() > 0.0, right, "{text} {format}");
     }
+}
+
+#[test]
+fn scripts_work_with_stand_ins() {
+    let texts = outline(&scripted(
+        r##"
+        let y = 0;
+        let show = |value| { report.body.add(#{ type: "text", y: y, width: mm(150), height: mm(5), text: value }); y += mm(6); };
+        for who in data.Lines.distinct("who") {
+            let total = 0;
+            for line in data.Lines.matching("who", who) { total += line.n * 2 - 1; }
+            show.call(who);
+            show.call(total);
+            show.call(`${who} has ${total / 3} from ${format(params.from, "dd MMM")}`);
+            show.call(expr("format(" + quoted(total) + ", \"N2\")"));
+        }
+        let line = data.Lines[0];
+        show.call(format(line.price, "C2") + " " + format(round(line.price, 1), "N1"));
+        show.call(line.due.year);
+        show.call(if line.n > 5 || line.n == 0 { "many" } else { "few" });
+        while line.n > 0 { }
+        let sorted = [line.n, line.price];
+        sorted.sort(|a, b| if a > b { 1 } else if a < b { -1 } else { 0 });
+        show.call("first " + sorted[0]);
+        "##,
+    ));
+    let expected = [
+        "[who]",
+        "[n]",
+        "[who] has [n] from [From]",
+        // A formula made with a stand-in need not work.
+        "[…]",
+        "[price] [price]",
+        "[due]",
+        "few",
+        "first [n]",
+    ];
+    assert_eq!(texts, [expected]);
+}
+
+#[test]
+fn keeps_the_values_that_are_known() {
+    let report = scripted(
+        "report.body.add(#{ type: \"text\", width: mm(90), height: mm(5), text: format(params.from, \"yyyy\") });",
+    );
+    let fonts = Fonts::bundled();
+    let mut input = input(&json!({}), &fonts);
+    let date = "2026-01-31".parse().unwrap();
+    input.params.insert("from".into(), ParamValue::One(Value::Date(date)));
+    let (list, warnings) = reporter_engine::outline_layout(&report, input).unwrap();
+    assert_eq!(Out { list, warnings }.texts(), [["2026"]]);
+}
+
+#[test]
+fn what_cannot_be_shown_without_data_is_an_error() {
+    // Ends with a number, but not with a stand-in.
+    let endless = scripted("let n = data.Lines[0].n; while n != 0 { n -= 1; }");
+    let fonts = Fonts::bundled();
+    let mut limited = input(&json!({}), &fonts);
+    let soon = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    limited.control = std::sync::Arc::new(reporter_engine::Control::with_deadline(soon));
+    assert!(matches!(
+        reporter_engine::outline(&endless, limited),
+        Err(reporter_engine::RenderError::Stopped(_))
+    ));
+
+    let report = scripted("if data.Lines[0].paid { report.body.height = 0; }");
+    assert!(reporter_engine::outline(&report, input(&json!({}), &fonts)).is_err());
 }

@@ -32,6 +32,14 @@ fn check(name: &str) {
     let difference = approved.lines().zip(dump.lines()).position(|(a, b)| a != b);
     assert!(approved == dump, "{name}: layout differs from line {difference:?}");
 
+    // The equivalent script prints the same.
+    let script = reporter_engine::script::write(&report);
+    let run_at = input(&data, &fonts).run_at;
+    let scripted =
+        reporter_engine::declare(&script, &report.name, run_at, &Default::default()).unwrap();
+    let (list_of_script, _) = reporter_engine::layout(&scripted, input(&data, &fonts)).unwrap();
+    assert!(list_of_script.dump() == dump, "{name}: the script prints something else");
+
     let first = reporter_engine::render(&report, input(&data, &fonts)).unwrap().pdf;
     let second = reporter_engine::render(&report, input(&data, &fonts)).unwrap().pdf;
     assert!(first == second, "{name}: the PDF is not reproducible");

@@ -635,13 +635,25 @@ impl<'a> Renderer<'a> {
     ) -> Result<Cursor> {
         let mut ends: Vec<Option<Cursor>> = vec![None; items.len()];
         let mut lowest = origin;
+        // What was designed at height `top` goes to `origin`.
+        let (mut origin, mut top) = (origin, Um::ZERO);
+        let mut empty = true;
         for i in top_down(items) {
             self.control.check()?;
             let item = &items[i];
             if !self.prop(&item.visible, context, &item.name, true)? {
                 continue;
             }
-            let designed = pager.advance(origin, item.rect.y);
+            if item.new_page {
+                if !empty {
+                    origin = Cursor { page: lowest.page + 1, y: Um::ZERO };
+                    lowest = origin;
+                    ends.fill(None);
+                }
+                top = item.rect.y;
+            }
+            empty = false;
+            let designed = pager.advance(origin, item.rect.y - top);
             let at = blockers(items, i)
                 .filter_map(|b| Some(pager.advance(ends[b]?, item.rect.y - items[b].rect.bottom())))
                 .fold(designed, Cursor::max);

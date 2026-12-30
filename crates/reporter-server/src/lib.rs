@@ -187,6 +187,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/draft/outline", post(runs::preview_outline))
         .route("/draft/data", post(runs::sample_data))
         .route("/draft/runs", post(runs::preview))
+        .route("/draft/script", post(runs::script))
+        .route("/draft/design", post(runs::design))
         .route("/draft/import", post(import::import))
         .route("/runs", get(runs::list))
         .route("/runs/{id}", get(runs::status))

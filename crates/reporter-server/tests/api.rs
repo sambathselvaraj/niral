@@ -275,6 +275,13 @@ async fn permissions() {
             json!({"definition": plain, "report_id": id}),
             [401, 403, 404, 0, 0, 0],
         ),
+        ("POST", "/draft/script".into(), plain.clone(), [401, 0, 0, 0, 0, 0]),
+        (
+            "POST",
+            "/draft/design".into(),
+            json!({"definition": coded}),
+            [401, 403, 403, 403, 422, 422],
+        ),
         ("GET", "/runs".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("GET", format!("/runs/{none}"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("POST", format!("/runs/{none}/cancel"), json!(null), [401, 404, 404, 404, 404, 404]),
@@ -460,6 +467,36 @@ async fn reports_know_who_runs_them() {
     let draft = json!({"definition": definition, "format": "csv"});
     let none = rows(&admin, "/draft/runs", draft).await;
     assert!(!none.contains("11") && !none.contains("22"), "{none}");
+
+    // The same in a design script, where conditions stand in `transform` and `expr`.
+    let table = |name: &str, more: &str| {
+        format!(
+            r#"report.body.add(#{{ type: "tablix", name: "{name}", dataset: "D", width: mm(60),
+                height: mm(6), columns: [mm(60)], {more}
+                rows: [#{{ height: mm(6), cells: [#{{ content: #{{ type: "text",
+                    text: expr("\"{name}-\" + fields.rep") }} }}] }}],
+                row_groups: [#{{ group: #{{ name: "{name} rows" }} }}] }});"#
+        )
+    };
+    let script = format!(
+        r#"report.add_dataset(#{{ name: "D", source: #{{ type: "manual",
+            columns: [#{{ name: "rep", type: "text" }}], rows: [["asha"], ["ben"]] }},
+            transform: "rows.filter(|r| r.rep == globals.username)" }});
+        fn layout(report, params, data) {{ {} {} }}"#,
+        table("all", ""),
+        table("money", r#"y: mm(10), visible: expr("\"Finance\" in globals.groups"),"#)
+    );
+    let form = json!({"folder_id": folder, "definition": scripted("Scripted", &script)});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+    let path = format!("/reports/{id}/runs");
+    let mine = rows(&asha, &path, json!({"format": "csv"})).await;
+    assert!(
+        mine.contains("all-asha") && !mine.contains("ben") && !mine.contains("money"),
+        "{mine}"
+    );
+    let bens = rows(&ben, &path, json!({"format": "csv"})).await;
+    assert!(bens.contains("money-ben") && !bens.contains("asha"), "{bens}");
 }
 
 #[tokio::test]
@@ -602,16 +639,32 @@ async fn a_report_shows_its_pages_before_it_is_run() {
         "options": {"from": "dataset", "dataset": "orders", "value": "id", "label": "id"}}]);
     designed["body"]["items"] = json!([{"name": "t", "type": "text", "width": 50000,
         "height": 5000, "text": "=`${fields.customer} in ${params.region}`"}]);
-    // The designer gets them without saving.
-    let pages = admin.post("/draft/outline", json!({"definition": designed})).await;
-    assert!(pages.status.is_success() && pages.bytes.starts_with(b"%PDF"));
-    let form = json!({"folder_id": folder, "definition": designed});
-    let id = text(&admin.post("/reports", form).await.ok());
-    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
-    let pages = viewer.get(&format!("/reports/{id}/outline")).await;
-    let shown = String::from_utf8_lossy(&pages.bytes);
-    assert!(pages.status.is_success() && shown.starts_with("%PDF"), "{shown}");
-    assert_eq!(pages.headers[header::CONTENT_TYPE], "application/pdf");
+    let source = json!({"name": "orders", "source": query("orders")["source"]});
+    let mut scripted = report("Scripted", json!([]));
+    scripted["design"] = json!(format!(
+        "report.add_parameter(#{{ name: \"region\", type: \"text\", required: true }});
+        report.add_dataset(#{{ name: \"orders\", source: #{{ type: \"query\",
+            connection: \"{connection}\", sql: {} }} }});
+        fn layout(report, params, data) {{
+            for order in data.orders {{
+                report.body.add(#{{ type: \"text\", width: mm(50), height: mm(5),
+                    text: `${{order.customer}} in ${{params.region}}` }});
+            }}
+        }}",
+        source["source"]["sql"]
+    ));
+    for definition in [designed, scripted] {
+        // The designer gets them without saving.
+        let pages = admin.post("/draft/outline", json!({"definition": definition})).await;
+        assert!(pages.status.is_success() && pages.bytes.starts_with(b"%PDF"));
+        let form = json!({"folder_id": folder, "definition": definition});
+        let id = text(&admin.post("/reports", form).await.ok());
+        admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+        let pages = viewer.get(&format!("/reports/{id}/outline")).await;
+        let shown = String::from_utf8_lossy(&pages.bytes);
+        assert!(pages.status.is_success() && shown.starts_with("%PDF"), "{shown}");
+        assert_eq!(pages.headers[header::CONTENT_TYPE], "application/pdf");
+    }
     for client in [&viewer, &admin] {
         assert_eq!(client.get("/runs").await.ok(), json!([]));
     }
@@ -704,6 +757,199 @@ async fn running_reports() {
     assert_eq!(viewer.get(&path).await.status, StatusCode::NOT_FOUND);
     runs::clean_up(&server.app).await.unwrap();
     assert_eq!(count(), 1);
+}
+
+/// A definition made by a script, as the browser sends it.
+fn scripted(name: &str, design: &str) -> Value {
+    json!({"schema_version": 1, "name": name, "body": {}, "design": design})
+}
+
+fn source(connection: &str, sql: &str) -> String {
+    format!(
+        "report.add_dataset(#{{ name: \"q\", source: #{{ type: \"query\", \
+         connection: \"{connection}\", sql: \"{sql}\" }} }});\n"
+    )
+}
+
+const EMPTY_LAYOUT: &str = "fn layout(report, params, data) {}";
+
+#[tokio::test]
+async fn design_scripts_need_permission() {
+    let server = Server::with("scripts", |c| c.run_timeout = Duration::from_secs(2)).await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let coder = server.user("coder", Role::Designer, true).await;
+    let designer = server.user("designer", Role::Designer, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let grants = [(&coder, "edit"), (&designer, "edit"), (&viewer, "view")];
+    let folder = folder(&admin, "Sales", &grants).await;
+    let private = self::folder(&admin, "Private", &[(&coder, "edit")]).await;
+    let allowed = connection(&admin, &[&coder]).await;
+    let forbidden = {
+        let form = json!({"name": "other", "settings": postgres_settings(), "password": "x"});
+        text(&admin.post("/connections", form).await.ok())
+    };
+    let design = format!("{}{EMPTY_LAYOUT}", source(&allowed, "SELECT 1 AS a"));
+
+    // What the browser says about the datasets does not count.
+    let mut hiding = scripted("R", &format!("{}{EMPTY_LAYOUT}", source(&forbidden, "SELECT 1")));
+    hiding["datasets"] =
+        json!([{"name": "q", "source": {"type": "manual", "columns": [], "rows": []}}]);
+    let form = json!({"folder_id": folder, "definition": hiding});
+    coder.post("/reports", form).await.refused(StatusCode::FORBIDDEN, "one of the connections");
+    for path in ["/draft/runs", "/draft/prompts", "/draft/outline", "/draft/data", "/draft/design"]
+    {
+        let draft = json!({"definition": hiding, "dataset": "q"});
+        coder.post(path, draft).await.refused(StatusCode::FORBIDDEN, "one of the connections");
+        let draft = json!({"definition": scripted("R", &design), "dataset": "q"});
+        designer.post(path, draft).await.refused(StatusCode::FORBIDDEN, "scripts");
+        let draft = json!({"definition": scripted("R", EMPTY_LAYOUT), "dataset": "q"});
+        viewer.post(path, draft).await.refused(StatusCode::FORBIDDEN, "viewers");
+    }
+
+    let form = json!({"folder_id": folder, "definition": scripted("R", &design)});
+    let id = text(&coder.post("/reports", form).await.ok());
+    let path = format!("/reports/{id}");
+    let stored = designer.get(&path).await.ok()["definition"].clone();
+    assert_eq!(stored["datasets"][0]["source"]["connection"], json!(allowed));
+    // Someone who may not write code can keep the script and rename the report, and no more.
+    let mut renamed = stored.clone();
+    renamed["name"] = json!("Renamed");
+    let save = json!({"base_version": 1, "definition": renamed});
+    assert_eq!(designer.put(&path, save).await.ok(), json!(2));
+    let mut changed = stored.clone();
+    changed["design"] = json!(format!("{design} "));
+    let save = json!({"base_version": 2, "definition": changed});
+    designer.put(&path, save).await.refused(StatusCode::FORBIDDEN, "scripts");
+    // The script counts as a use of the connection.
+    let delete = admin.call("DELETE", &format!("/connections/{allowed}"), Value::Null).await;
+    delete.refused(StatusCode::CONFLICT, "still used by");
+
+    // Images are those written in the script.
+    let png = include_bytes!("../../../fixtures/logo.png");
+    let image = text(&admin.upload(&private, "logo.png", png).await.ok());
+    let show = |source: &str| {
+        let layout = format!(
+            "report.body.add(#{{ type: \"image\", source: {source}, width: 1000, height: 1000 }});"
+        );
+        json!({"definition": scripted("I", &format!("fn layout(report, params, data) {{ {layout} }}"))})
+    };
+    let run = coder.post("/draft/runs", show(&format!("\"{image}\""))).await.ok();
+    let run = coder.wait(run).await;
+    assert_eq!((&run["status"], &run["warnings"]), (&json!("done"), &json!([])), "{run}");
+    let (start, end) = image.split_at(9);
+    let run = coder.post("/draft/runs", show(&format!("\"{start}\" + \"{end}\""))).await.ok();
+    let run = coder.wait(run).await;
+    assert!(run["warnings"].to_string().contains("there is no image"), "{run}");
+    let outsider = server.user("outsider", Role::Designer, true).await;
+    let reply = outsider.post("/draft/runs", show(&format!("\"{image}\""))).await;
+    reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "cannot see");
+
+    // Other ids in a script are not images: values, and what is only mentioned in a remark.
+    let key = "0b2f4a1c-7d3e-4f5a-9b6c-1d2e3f4a5b6c";
+    let query = source(&allowed, &format!("SELECT '{key}'::uuid AS a"));
+    let ids = format!(
+        "// {}{query}fn layout(report, params, data) {{ data.q.matching(\"a\", \"{key}\"); }}",
+        source(&forbidden, "SELECT 1")
+    );
+    let form = json!({"folder_id": folder, "definition": scripted("Ids", &ids)});
+    coder.post("/reports", form.clone()).await.ok();
+    let run = coder.post("/draft/runs", form).await.ok();
+    let run = coder.wait(run).await;
+    assert_eq!((&run["status"], &run["warnings"]), (&json!("done"), &json!([])), "{run}");
+
+    // A file that is no image is not handed to the script, whoever may see it.
+    let csv = text(&admin.upload(&private, "a.csv", b"a\n1\n").await.ok());
+    let run = coder.post("/draft/runs", show(&format!("\"{csv}\""))).await.ok();
+    let run = coder.wait(run).await;
+    assert!(run["warnings"].to_string().contains("there is no image"), "{run}");
+
+    // Endless scripts end, wherever they start. Without permission they do not even start.
+    let endless = scripted("E", &format!("while true {{}}\n{EMPTY_LAYOUT}"));
+    let started = std::time::Instant::now();
+    let form = json!({"folder_id": folder, "definition": endless});
+    let (save, check, preview) = tokio::join!(
+        coder.post("/reports", form),
+        coder.post("/draft/check", endless.clone()),
+        coder.post("/draft/runs", json!({"definition": endless})),
+    );
+    for reply in [save, check, preview] {
+        reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "takes too long");
+    }
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    for person in [&designer, &viewer] {
+        assert_eq!(person.post("/draft/check", endless.clone()).await.ok(), json!([]));
+    }
+}
+
+#[tokio::test]
+async fn a_report_made_by_a_script() {
+    let server = Server::new("scripted").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[(&viewer, "view")]).await;
+    let connection = connection(&admin, &[]).await;
+    let query = "SELECT n % 2 AS who, n FROM generate_series(1, :top) n ORDER BY n";
+    let design = format!(
+        r##"report.add_parameter(#{{ name: "top", type: "integer", "default": 4 }});
+{}fn layout(report, params, data) {{
+    let y = 0;
+    for who in data.q.distinct("who") {{
+        report.body.add(#{{ type: "text", y: y, width: mm(60), height: mm(6), new_page: true,
+            text: `Customer ${{who}}` }});
+        report.body.add(#{{ type: "tablix", y: y + mm(8), width: mm(20), height: mm(6),
+            dataset: "q", filter: expr("fields.who == " + quoted(who)), columns: [mm(20)],
+            rows: [#{{ height: mm(6), cells: [#{{ content: #{{ type: "text", text: expr("double(fields.n)") }} }}] }}],
+            row_groups: [#{{ group: #{{ name: "Rows " + who }} }}] }});
+        y += mm(30);
+    }}
+}}
+fn double(x) {{ x * 2 }}"##,
+        source(&connection, query)
+    );
+    let definition = scripted("Orders", &design);
+    assert_eq!(admin.post("/draft/check", definition.clone()).await.ok(), json!([]));
+    let form = json!({"folder_id": folder, "definition": definition});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+
+    let prompts = viewer.get(&format!("/reports/{id}/prompts")).await.ok();
+    assert_eq!(prompts[0]["default"], json!(4));
+    let start = async |format: &str| {
+        let form = json!({"params": {"top": 3}, "format": format});
+        let run = viewer.post(&format!("/reports/{id}/runs"), form).await.ok();
+        let done = viewer.wait(run).await;
+        assert_eq!((&done["status"], &done["warnings"]), (&json!("done"), &json!([])), "{done}");
+        done
+    };
+    assert_eq!(start("pdf").await["pages"], json!(2));
+    let csv = start("csv").await;
+    let file = viewer.get(&format!("/runs/{}/file", text(&csv["id"]))).await;
+    assert_eq!(String::from_utf8(file.bytes).unwrap(), "\u{feff}2\r\n6\r\n\r\n4\r\n");
+
+    // Its result can be taken over by drag and drop.
+    let draft = json!({"definition": definition, "params": {"top": 1}});
+    let made = admin.post("/draft/design", draft).await.ok();
+    assert_eq!(made["design"], json!(null));
+    assert_eq!(made["script"], "fn double(x) { x * 2 }");
+    assert_eq!(made["body"]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(made["body"]["items"][0]["text"], "Customer 1");
+    let script = text(&admin.post("/draft/script", made.clone()).await.ok());
+    assert!(script.contains("text: \"Customer 1\""), "{script}");
+    let designed = json!({"definition": made});
+    admin
+        .post("/draft/design", designed)
+        .await
+        .refused(StatusCode::UNPROCESSABLE_ENTITY, "not made by a script");
+
+    // Mistakes come with their place.
+    let broken = scripted("Orders", "fn layout(report, params, data) {\n  data.none\n}");
+    let run = admin.post("/draft/runs", json!({"definition": broken})).await.ok();
+    let run = admin.wait(run).await;
+    let expected = json!([{"component": "Design script", "message": "there is no dataset \"none\"", "line": 2, "column": 7}]);
+    assert_eq!(run["problems"], expected);
+    let save = json!({"base_version": 1, "definition": scripted("Orders", "report.nope;")});
+    let reply = admin.put(&format!("/reports/{id}"), save).await;
+    reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "problems");
 }
 
 #[tokio::test]

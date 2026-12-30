@@ -264,6 +264,14 @@ function SharedProperties({ names, report }: { names: string[]; report: Report }
         apply={setVisible}
         onChange={(v) => edit((draft) => setVisible(draft, v))}
       />
+      {/* Only scripts set this, but it has to be possible to turn it off once a report is back here. */}
+      {first.new_page && (
+        <Checkbox
+          label="Starts a new page"
+          checked
+          onChange={() => edit((draft) => all(draft, (i) => delete i.new_page))}
+        />
+      )}
       {same && first.type !== "tablix" && first.type !== "chart" && (
         <KindProperties kind={first} dataset={dataset} change={(draft, fn) => all(draft, (i) => fn(i))} />
       )}

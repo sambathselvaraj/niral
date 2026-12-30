@@ -38,6 +38,11 @@ pub struct Report {
     /// Functions callable from any expression.
     #[serde(default)]
     pub script: String,
+    /// Script that makes the whole report. The parameters, datasets and settings here are then
+    /// what its top level declared, and its `layout` function fills the page on every run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "types", ts(optional))]
+    pub design: Option<String>,
     #[serde(default)]
     pub page_header: Section,
     pub body: Section,
@@ -56,7 +61,100 @@ impl Report {
     }
 }
 
+/// How a string says that it is an expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// With a leading `=`. Anything else is a fixed value.
+    Marked,
+    /// It is never anything else. The `=` can be left out.
+    Always,
+}
+
+type Visit<'a> = dyn FnMut(Slot, &mut String) + 'a;
+
+fn prop<T>(prop: &mut Prop<T>, visit: &mut Visit) {
+    if let Prop::Expr(source) = prop {
+        visit(Slot::Marked, source);
+    }
+}
+
+impl Item {
+    /// Every string in it that can hold an expression.
+    pub(crate) fn expressions(&mut self, visit: &mut Visit) {
+        prop(&mut self.visible, visit);
+        self.kind.expressions(visit);
+    }
+}
+
+impl Style {
+    fn expressions(&mut self, visit: &mut Visit) {
+        prop(&mut self.size, visit);
+        prop(&mut self.bold, visit);
+        prop(&mut self.italic, visit);
+        visit(Slot::Marked, &mut self.color);
+        self.background.iter_mut().for_each(|b| visit(Slot::Marked, b));
+        self.border.expressions(visit);
+    }
+}
+
+impl Borders {
+    fn expressions(&mut self, visit: &mut Visit) {
+        for border in [&mut self.top, &mut self.right, &mut self.bottom, &mut self.left] {
+            border.iter_mut().for_each(|b| visit(Slot::Marked, &mut b.color));
+        }
+    }
+}
+
+impl Cell {
+    fn expressions(&mut self, visit: &mut Visit) {
+        self.content.iter_mut().for_each(|k| k.expressions(visit));
+    }
+}
+
+impl Member {
+    fn expressions(&mut self, visit: &mut Visit) {
+        if let Some(group) = &mut self.group {
+            group.by.iter_mut().for_each(|by| visit(Slot::Always, by));
+            group.sort.iter_mut().for_each(|s| visit(Slot::Always, &mut s.by));
+        }
+        self.visible.iter_mut().for_each(|v| prop(v, visit));
+        self.header.iter_mut().for_each(|c| c.expressions(visit));
+        self.children.iter_mut().for_each(|m| m.expressions(visit));
+    }
+}
+
 impl ItemKind {
+    fn expressions(&mut self, visit: &mut Visit) {
+        match self {
+            ItemKind::Text(t) => {
+                visit(Slot::Marked, &mut t.text);
+                t.style.expressions(visit);
+            }
+            ItemKind::Line(l) => visit(Slot::Marked, &mut l.color),
+            ItemKind::Rectangle(r) => {
+                r.background.iter_mut().for_each(|b| visit(Slot::Marked, b));
+                r.border.expressions(visit);
+                r.items.iter_mut().for_each(|i| i.expressions(visit));
+            }
+            ItemKind::Image(i) => visit(Slot::Marked, &mut i.source),
+            ItemKind::Barcode(b) => visit(Slot::Marked, &mut b.value),
+            ItemKind::Chart(c) => {
+                visit(Slot::Marked, &mut c.title);
+                visit(Slot::Always, &mut c.category);
+                c.filter.iter_mut().chain(&mut c.series).for_each(|e| visit(Slot::Always, e));
+                c.sort.iter_mut().for_each(|s| visit(Slot::Always, &mut s.by));
+                c.values.iter_mut().for_each(|v| visit(Slot::Always, &mut v.value));
+            }
+            ItemKind::Tablix(t) => {
+                t.filter.iter_mut().for_each(|f| visit(Slot::Always, f));
+                t.corner.expressions(visit);
+                t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| c.expressions(visit));
+                let members = t.row_groups.iter_mut().chain(&mut t.column_groups);
+                members.for_each(|m| m.expressions(visit));
+            }
+        }
+    }
+
     fn image_sources<'a>(&'a self, found: &mut Vec<&'a str>) {
         fn member<'a>(m: &'a Member, found: &mut Vec<&'a str>) {
             m.header.iter().for_each(|c| cell(c, found));
@@ -388,6 +486,11 @@ pub struct Item {
     pub height: Um,
     #[serde(default = "visible_by_default")]
     pub visible: Prop<bool>,
+    /// Starts a new page with this and everything designed at or below its top. Only for
+    /// components directly in the body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "types", ts(optional, as = "Option<bool>"))]
+    pub new_page: bool,
     #[serde(flatten)]
     pub kind: ItemKind,
 }

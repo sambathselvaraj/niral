@@ -160,6 +160,7 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
         parameters: Vec::new(),
         datasets: vec![dataset("Sales"), dataset("Other")],
         script: String::new(),
+        design: None,
         page_header: Default::default(),
         page_footer: Default::default(),
         body: model::Section {
@@ -171,6 +172,7 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
                 width: reporter_engine::units::Um(1000),
                 height: reporter_engine::units::Um(1000),
                 visible: true.into(),
+                new_page: false,
                 kind: ItemKind::Tablix(Box::new(model::Tablix {
                     dataset: "Sales".into(),
                     filter: None,

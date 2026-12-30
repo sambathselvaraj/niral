@@ -37,6 +37,7 @@ pub(crate) struct CItem {
     pub name: Arc<str>,
     pub rect: Rect,
     pub visible: CProp<bool>,
+    pub new_page: bool,
     pub kind: CKind,
 }
 
@@ -172,6 +173,8 @@ pub(crate) fn compile(
         }
     }
     let body = c.items(&report.body.items, Place::Body);
+    c.no_new_pages(&report.page_header.items);
+    c.no_new_pages(&report.page_footer.items);
     c.in_page_section = true;
     let header = c.items(&report.page_header.items, Place::Fixed);
     let footer = c.items(&report.page_footer.items, Place::Fixed);
@@ -330,6 +333,12 @@ impl Compiler<'_> {
         items.iter().map(|item| self.item(item, place)).collect()
     }
 
+    fn no_new_pages(&mut self, items: &[Item]) {
+        for item in items.iter().filter(|i| i.new_page) {
+            self.problem(&item.name, "only a component directly in the body can start a new page");
+        }
+    }
+
     fn item(&mut self, item: &Item, place: Place) -> CItem {
         let name = &item.name;
         if name.is_empty() {
@@ -344,6 +353,7 @@ impl Compiler<'_> {
             name: name.as_str().into(),
             rect: Rect::new(item.x, item.y, item.width, item.height),
             visible: self.prop(name, "visible", &item.visible, true),
+            new_page: item.new_page,
             kind: self.kind(name, &item.kind, place),
         }
     }
@@ -358,11 +368,14 @@ impl Compiler<'_> {
             ItemKind::Line(l) => {
                 CKind::Line { thickness: l.thickness, color: self.color(name, "colour", &l.color) }
             }
-            ItemKind::Rectangle(r) => CKind::Rectangle(Box::new(CRectangle {
-                background: r.background.as_ref().map(|b| self.color(name, "background", b)),
-                border: self.borders(name, &r.border),
-                items: self.items(&r.items, place),
-            })),
+            ItemKind::Rectangle(r) => {
+                self.no_new_pages(&r.items);
+                CKind::Rectangle(Box::new(CRectangle {
+                    background: r.background.as_ref().map(|b| self.color(name, "background", b)),
+                    border: self.borders(name, &r.border),
+                    items: self.items(&r.items, place),
+                }))
+            }
             ItemKind::Image(i) => {
                 CKind::Image { source: self.text_prop(name, "source", &i.source), fit: i.fit }
             }

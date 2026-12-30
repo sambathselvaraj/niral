@@ -8,6 +8,9 @@
 .tool-bar .gap { inline-size: 12px; }
 .push { margin-inline-start: auto; }
 
+.designer-body { flex: 1; min-block-size: 0; display: flex; }
+.designer-view { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+
 .workspace { flex: 1; min-block-size: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 300px; }
 .workspace > main { min-block-size: 0; display: flex; flex-direction: column; min-inline-size: 0; }
 .side-panel, .property-panel { background: var(--panel); overflow-y: auto; overscroll-behavior: contain; }
@@ -152,6 +155,12 @@
 .notes li { display: flex; flex-direction: column; gap: 2px; align-items: start; padding: 6px 8px; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
 .notes code { font-size: 0.8125rem; white-space: pre-wrap; }
 .preview { flex: 1; min-block-size: 0; }
+.script-workspace { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+.script-workspace.plain { grid-template-columns: minmax(0, 1fr); }
+.script-view { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; flex-direction: column; }
+.script-view > .code-editor { flex: 1; min-block-size: 0; border: 0; border-radius: 0; }
+.script-view > .code-editor:focus-within { outline-offset: -2px; }
+.script-workspace > .snippets { max-block-size: none; padding: 12px; }
 .preview .runner, .report-page .runner { block-size: 100%; }
 .report-page { block-size: 100%; }
 .runner.plain { grid-template-columns: minmax(0, 1fr); }
@@ -185,6 +194,8 @@
   .designer { block-size: auto; min-block-size: 100dvh; }
   .workspace { display: flex; flex-direction: column; }
   .workspace > main { block-size: 70dvh; order: -1; }
+  .script-workspace { display: flex; flex-direction: column; }
+  .script-view { flex: none; block-size: 70dvh; }
 }
 
 /* Choosing tables */

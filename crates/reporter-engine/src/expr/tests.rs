@@ -56,7 +56,10 @@ impl Fixture {
         let north = RowScope::new(Some("Region"), table(), Arc::new([0, 1]), false);
         let detail = RowScope::new(Some("Detail"), table(), Arc::new([1]), true);
         let context = context.within(north).within(detail);
-        Fixture { scripts: Scripts::new(script, info, locale, Arc::new(control)).unwrap(), context }
+        Fixture {
+            scripts: Scripts::new(script, info, locale, Arc::new(control), Room::Usual).unwrap(),
+            context,
+        }
     }
 
     fn eval(&mut self, source: &str) -> Result<Value, EvalError> {

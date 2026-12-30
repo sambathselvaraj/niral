@@ -348,6 +348,7 @@ impl<'a> Importer<'a> {
                 width,
                 height,
                 visible,
+                new_page: false,
                 kind,
             };
             return Some(ItemKind::Rectangle(Rectangle {
@@ -395,6 +396,7 @@ impl<'a> Importer<'a> {
                         width,
                         height,
                         visible: true.into(),
+                        new_page: false,
                         kind,
                     })
                     .collect();

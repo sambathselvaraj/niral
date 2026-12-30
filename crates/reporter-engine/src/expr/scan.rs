@@ -22,7 +22,7 @@ pub(super) const KEYWORDS: [&str; 11] = [
 ];
 
 #[derive(Debug, Default)]
-pub(super) struct Scanned {
+pub(crate) struct Scanned {
     pub source: String,
     /// Line and column, in the rewritten source, just after each inserted prefix.
     shifts: Vec<(usize, usize)>,
@@ -146,6 +146,90 @@ pub(super) fn scan(source: &str) -> Scanned {
     out
 }
 
+#[derive(Default)]
+pub(crate) struct Functions {
+    /// Name and text, with the comment right above it.
+    pub found: Vec<(String, String)>,
+    /// Whether the script has anything else that is not a comment.
+    pub other_code: bool,
+}
+
+/// The functions written at the top level of a script.
+pub(crate) fn functions(source: &str) -> Functions {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = Functions::default();
+    let mut modes = vec![Mode::Code(0)];
+    // Where the function starts, once there is one, and its name.
+    let mut current: Option<(usize, String)> = None;
+    // The start of a comment or `private` that belongs to what comes next.
+    let mut lead: Option<usize> = None;
+    let (mut line_breaks, mut i) = (0, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        if matches!(modes.last(), Some(Mode::Template)) {
+            i += match (c, chars.get(i + 1)) {
+                ('`', _) => {
+                    modes.pop();
+                    1
+                }
+                ('$', Some('{')) => {
+                    modes.push(Mode::Code(0));
+                    2
+                }
+                _ => 1,
+            };
+            continue;
+        }
+        let end = token_end(&chars, i);
+        if c.is_whitespace() {
+            line_breaks += usize::from(c == '\n');
+            if line_breaks > 1 {
+                lead = None;
+            }
+            i = end;
+            continue;
+        }
+        line_breaks = 0;
+        let word: String = chars[i..end].iter().collect();
+        let nested = modes.len() > 1;
+        let outside = !nested && matches!(modes[0], Mode::Code(0));
+        if outside && current.is_none() {
+            if is_comment(&chars, i) || word == "private" {
+                lead.get_or_insert(i);
+            } else if word == "fn" {
+                current = Some((lead.take().unwrap_or(i), String::new()));
+            } else {
+                lead = None;
+                out.other_code = true;
+            }
+        } else if let Some((_, name)) = &mut current
+            && name.is_empty()
+            && !is_comment(&chars, i)
+        {
+            *name = word;
+        }
+        match (c, modes.last_mut()) {
+            ('`', _) => modes.push(Mode::Template),
+            ('{', Some(Mode::Code(depth))) => *depth += 1,
+            ('}', Some(Mode::Code(0))) if nested => {
+                modes.pop();
+            }
+            ('}', Some(Mode::Code(depth))) => {
+                *depth = depth.saturating_sub(1);
+                if *depth == 0
+                    && !nested
+                    && let Some((start, name)) = current.take()
+                {
+                    out.found.push((name, chars[start..end].iter().collect()));
+                }
+            }
+            _ => {}
+        }
+        i = end;
+    }
+    out
+}
+
 fn is_comment(chars: &[char], i: usize) -> bool {
     chars[i] == '/' && matches!(chars.get(i + 1), Some('/' | '*'))
 }
@@ -222,6 +306,19 @@ mod tests {
         ] {
             assert_eq!(scan(source).source, expected);
         }
+    }
+
+    #[test]
+    fn takes_functions_out() {
+        let source = "// not this\n\n// Net.\n// Two lines.\nfn net(a) { `${ #{x: a} } }` }\n\
+            let x = if true { 1 };\nprivate fn b() { \"}\" /* } */ }\nfn c() {}";
+        let Functions { found, other_code } = functions(source);
+        assert!(other_code);
+        assert!(!functions("// a\n\nfn a() { 1 }\n/* b */").other_code);
+        let names: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["net", "b", "c"]);
+        assert_eq!(found[0].1, "// Net.\n// Two lines.\nfn net(a) { `${ #{x: a} } }` }");
+        assert_eq!(found[1].1, "private fn b() { \"}\" /* } */ }");
     }
 
     #[test]

@@ -141,7 +141,7 @@ impl Context {
 
 /// The value of `fields`. With no row, every field is null.
 #[derive(Clone)]
-pub(super) struct RowRef {
+pub(crate) struct RowRef {
     pub table: Arc<DataTable>,
     pub row: Option<u32>,
 }

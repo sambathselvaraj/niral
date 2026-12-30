@@ -903,3 +903,14 @@ export function datasetAt(report: Report, at: { item?: string | undefined; table
       : null;
   return table?.dataset || report.datasets[0]?.name;
 }
+
+const namesInScript = (report: Report, kind: "parameter" | "dataset") =>
+  [...(report.design ?? "").matchAll(new RegExp(`\\.add_${kind}\\(\\s*#\\{[^{}]*?\\bname:\\s*"([^"\\\\]+)"`, "g"))].map(
+    (m) => m[1] as string,
+  );
+
+/** Datasets and parameters as far as they can be told without running the script. */
+export const declaredNames = (report: Report) =>
+  report.design === undefined
+    ? { parameters: report.parameters.map((p) => p.name), datasets: report.datasets.map((d) => d.name) }
+    : { parameters: namesInScript(report, "parameter"), datasets: namesInScript(report, "dataset") };

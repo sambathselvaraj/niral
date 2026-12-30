@@ -106,6 +106,7 @@ pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
         parameters,
         datasets,
         script,
+        design: None,
         page_header,
         body,
         page_footer,
@@ -772,6 +773,7 @@ impl<'a> Importer<'a> {
             y: y.max(Um::ZERO),
             width,
             height,
+            new_page: false,
             kind,
             name: item,
         })

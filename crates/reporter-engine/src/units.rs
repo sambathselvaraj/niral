@@ -1,14 +1,28 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::iter::Sum;
 use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 /// A length in whole micrometres. Integer so that layout is exact and reproducible.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct Um(pub i64);
+
+/// Scripts divide lengths, so fractions are rounded rather than refused.
+impl<'de> Deserialize<'de> for Um {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "expected a length, such as 5000 or mm(5)")]
+        enum Length {
+            Whole(i64),
+            Fraction(f64),
+        }
+        Ok(match Length::deserialize(deserializer)? {
+            Length::Whole(um) => Um(um),
+            Length::Fraction(um) => Um(um.round() as i64),
+        })
+    }
+}
 
 const UM_PER_PT: f64 = 25_400.0 / 72.0;
 

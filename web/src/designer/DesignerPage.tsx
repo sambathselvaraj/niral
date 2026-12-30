@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, errorText, problemText } from "../api";
+import { api, ApiError, errorText, problemText } from "../api";
 import { Runner } from "../run/Runner";
 import { canManage, useFolders, useKeepOpen } from "../session";
 import type { Opened, Problem, Prompt } from "../types";
@@ -29,10 +29,12 @@ import { Button, ConfirmDialog, DraftInput, Empty, ErrorNote, IconButton, Loadin
 import { announce, notify } from "../ui/announce";
 import { noted, selectAll, selectProblem } from "./actions";
 import { Canvas } from "./Canvas";
+import { DESIGN_SCRIPT } from "./designScript";
 import { useDialog } from "./dialogs";
 import { type Alignment, alignItems, newReport, reorder } from "./model";
 import { Properties } from "./Properties";
 import { ReportDialogs } from "./ReportDialogs";
+import { LockedDesign, ScriptView } from "./ScriptView";
 import { SidePanel } from "./SidePanel";
 import {
   copySelection,
@@ -99,6 +101,8 @@ export function DesignerPage() {
   return <Designer />;
 }
 
+type View = "design" | "script" | "preview";
+
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
 function Designer() {
@@ -106,7 +110,8 @@ function Designer() {
   const { report, id, folderId, baseVersion, publishedVersion, selection, zoom, snap } = state;
   const dirty = isDirty(state);
   useKeepOpen(dirty);
-  const [previewing, setPreviewing] = useState(false);
+  const scripted = report.design !== undefined;
+  const [view, setView] = useState<View>(scripted ? "script" : "design");
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const queries = useQueryClient();
@@ -131,8 +136,11 @@ function Designer() {
       api
         .post<Problem[]>("/draft/check", report, abort.signal)
         .then((problems) => useDesigner.setState({ problems }))
-        // Being offline shows up when saving. It does not have to be repeated on every change.
-        .catch(() => {});
+        .catch((e: unknown) => {
+          // Being offline shows up when saving. It does not have to be repeated on every change.
+          if (report.design === undefined || !(e instanceof ApiError) || e.status !== 422) return;
+          useDesigner.setState({ problems: [{ component: DESIGN_SCRIPT, message: e.message, line: 0, column: 0 }] });
+        });
     }, 600);
     return () => {
       clearTimeout(timer);
@@ -187,7 +195,8 @@ function Designer() {
       if (dirty && !busy) void saveAndSay();
       return;
     }
-    if (previewing) return;
+    // Everything else is about the page, which must not change while it is out of sight.
+    if (view !== "design" || scripted) return;
     const target = e.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable=true]")) return;
     const done = () => e.preventDefault();
@@ -278,12 +287,9 @@ function Designer() {
                   ? "Saved, not yet published"
                   : "Saved"}
           </span>
-          <SegmentedControl
-            label="View"
-            value={previewing ? "preview" : "design"}
-            onChange={(v) => setPreviewing(v === "preview")}
-          >
+          <SegmentedControl label="View" value={view} onChange={(v) => setView(v as View)}>
             <SegmentedControlItem value="design" label="Design" />
+            <SegmentedControlItem value="script" label="Script" />
             <SegmentedControlItem value="preview" label="Preview" />
           </SegmentedControl>
           <Button onClick={() => void saveAndSay()} disabled={busy || !dirty}>
@@ -300,48 +306,56 @@ function Designer() {
           )}
         </header>
       </MediaTheme>
-      {previewing ? (
-        <Preview />
-      ) : (
-        <>
-          <div className="tool-bar" role="toolbar" aria-label="Editing">
-            <IconButton label="Undo (Ctrl+Z)" onClick={undo} disabled={state.past.length === 0}>
-              <Undo2 size={18} aria-hidden />
-            </IconButton>
-            <IconButton label="Redo (Ctrl+Y)" onClick={redo} disabled={state.future.length === 0}>
-              <Redo2 size={18} aria-hidden />
-            </IconButton>
-            <span className="gap" />
-            <ItemTools />
-            <span className="push" />
-            <IconButton
-              label="Snap to the grid and to other components"
-              pressed={snap}
-              onClick={() => useDesigner.setState({ snap: !snap })}
-            >
-              <Magnet size={18} aria-hidden />
-            </IconButton>
-            <IconButton label="Smaller" onClick={() => zoomBy(-1)} disabled={zoom === ZOOMS[0]}>
-              <ZoomOut size={18} aria-hidden />
-            </IconButton>
-            <span>{Math.round(zoom * 100)}%</span>
-            <IconButton label="Larger" onClick={() => zoomBy(1)} disabled={zoom === ZOOMS.at(-1)}>
-              <ZoomIn size={18} aria-hidden />
-            </IconButton>
-          </div>
-          <div className="workspace">
-            <SidePanel />
-            <main aria-label="Page">
-              <Canvas />
-              <Problems problems={state.problems} />
-              <Notes />
-            </main>
-            <aside className="property-panel" aria-label="Properties">
-              <Properties />
-            </aside>
-          </div>
-        </>
-      )}
+      <div className="designer-body">
+        <div className="designer-view">
+          {view === "preview" ? (
+            <Preview />
+          ) : view === "script" ? (
+            <ScriptView />
+          ) : scripted ? (
+            <LockedDesign onOpenScript={() => setView("script")} />
+          ) : (
+            <>
+              <div className="tool-bar" role="toolbar" aria-label="Editing">
+                <IconButton label="Undo (Ctrl+Z)" onClick={undo} disabled={state.past.length === 0}>
+                  <Undo2 size={18} aria-hidden />
+                </IconButton>
+                <IconButton label="Redo (Ctrl+Y)" onClick={redo} disabled={state.future.length === 0}>
+                  <Redo2 size={18} aria-hidden />
+                </IconButton>
+                <span className="gap" />
+                <ItemTools />
+                <span className="push" />
+                <IconButton
+                  label="Snap to the grid and to other components"
+                  pressed={snap}
+                  onClick={() => useDesigner.setState({ snap: !snap })}
+                >
+                  <Magnet size={18} aria-hidden />
+                </IconButton>
+                <IconButton label="Smaller" onClick={() => zoomBy(-1)} disabled={zoom === ZOOMS[0]}>
+                  <ZoomOut size={18} aria-hidden />
+                </IconButton>
+                <span>{Math.round(zoom * 100)}%</span>
+                <IconButton label="Larger" onClick={() => zoomBy(1)} disabled={zoom === ZOOMS.at(-1)}>
+                  <ZoomIn size={18} aria-hidden />
+                </IconButton>
+              </div>
+              <div className="workspace">
+                <SidePanel />
+                <main aria-label="Page">
+                  <Canvas />
+                  <Problems problems={state.problems} />
+                  <Notes />
+                </main>
+                <aside className="property-panel" aria-label="Properties">
+                  <Properties />
+                </aside>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
       <Dialogs />
       {blocker.state === "blocked" && (
         <ConfirmDialog
