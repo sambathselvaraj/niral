@@ -445,7 +445,9 @@ pub async fn publish_report(
     need_report(&app, &user, id, Access::Manage).await?;
     if let Some(version) = form.version {
         let report = stored_report(&app, id, version).await?;
-        let problems = reporter_engine::check(&report, &app.fonts);
+        let shared = app.clone();
+        let check = move || reporter_engine::check(&report, &shared.fonts);
+        let problems = crate::runs::examine(&app, check).await?;
         if !problems.is_empty() {
             return Err(ApiError::Problems(problems));
         }

@@ -42,6 +42,8 @@ pub struct App {
     pub fonts: Fonts,
     /// One permit per report being rendered or loaded.
     workers: Arc<Semaphore>,
+    /// Checking is quick, so it does not wait behind long reports.
+    checking: Arc<Semaphore>,
     hashing: Semaphore,
     failures: auth::Failures,
     active: runs::Active,
@@ -78,6 +80,7 @@ impl App {
             db,
             fonts,
             workers: Arc::new(Semaphore::new(config.workers)),
+            checking: Arc::new(Semaphore::new(4)),
             hashing: Semaphore::new(4),
             failures: auth::Failures::default(),
             active: runs::Active::default(),

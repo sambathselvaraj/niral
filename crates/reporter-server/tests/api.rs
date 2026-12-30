@@ -276,7 +276,7 @@ async fn permissions() {
         ("GET", format!("/reports/{draft}/outline"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("POST", format!("/reports/{id}/runs"), json!({}), [401, 0, 404, 0, 0, 0]),
         ("POST", format!("/reports/{draft}/runs"), json!({}), [401, 404, 404, 404, 404, 404]),
-        ("POST", "/draft/check".into(), plain.clone(), [401, 0, 0, 0, 0, 0]),
+        ("POST", "/draft/check".into(), plain.clone(), [401, 403, 0, 0, 0, 0]),
         ("POST", "/draft/prompts".into(), json!({"definition": plain}), [401, 403, 0, 0, 0, 0]),
         ("POST", "/draft/prompts".into(), json!({"definition": coded}), [401, 403, 403, 403, 0, 0]),
         ("POST", "/draft/outline".into(), json!({"definition": plain}), [401, 403, 0, 0, 0, 0]),
@@ -295,7 +295,7 @@ async fn permissions() {
             json!({"definition": plain, "report_id": id}),
             [401, 403, 404, 0, 0, 0],
         ),
-        ("POST", "/draft/script".into(), plain.clone(), [401, 0, 0, 0, 0, 0]),
+        ("POST", "/draft/script".into(), plain.clone(), [401, 403, 0, 0, 0, 0]),
         (
             "POST",
             "/draft/design".into(),
@@ -903,9 +903,9 @@ async fn design_scripts_need_permission() {
         reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "takes too long");
     }
     assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
-    for person in [&designer, &viewer] {
-        assert_eq!(person.post("/draft/check", endless.clone()).await.ok(), json!([]));
-    }
+    assert_eq!(designer.post("/draft/check", endless.clone()).await.ok(), json!([]));
+    let check = viewer.post("/draft/check", endless).await;
+    check.refused(StatusCode::FORBIDDEN, "viewers");
 }
 
 #[tokio::test]

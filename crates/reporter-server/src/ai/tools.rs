@@ -657,10 +657,9 @@ async fn save(
 
 /// What is still wrong with a report that can be saved.
 pub async fn problems(app: &Arc<App>, report: Report) -> ApiResult<String> {
-    let (app, script) = (app.clone(), report.design.is_some());
-    let found = tokio::task::spawn_blocking(move || reporter_engine::check(&report, &app.fonts))
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let (shared, script) = (app.clone(), report.design.is_some());
+    let found =
+        runs::examine(app, move || reporter_engine::check(&report, &shared.fonts)).await?;
     if found.is_empty() {
         let more = if script { " Mistakes inside layout only show in a preview." } else { "" };
         return Ok(format!("No problems were found.{more}"));

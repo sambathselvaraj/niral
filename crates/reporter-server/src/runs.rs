@@ -2,6 +2,7 @@
 
 use crate::App;
 use crate::access::{Access, StopOnDrop, declared, prepare};
+use crate::ai::access::need_designer;
 use crate::auth::User;
 use crate::content::{attachment, need_report, stored_report};
 use crate::error::{ApiError, ApiResult};
@@ -423,9 +424,7 @@ pub async fn approved(
     report_id: Option<Uuid>,
     definition: Report,
 ) -> ApiResult<Report> {
-    if user.role == crate::auth::Role::Viewer {
-        return Err(ApiError::Forbidden("viewers cannot design reports".into()));
-    }
+    need_designer(user)?;
     let before = match report_id {
         Some(id) => {
             need_report(app, user, id, Access::Edit).await?;
@@ -466,6 +465,21 @@ pub async fn preview_outline(
     outline(app, &user, draft.definition).await
 }
 
+/// Looks at a definition without running it. Only a few at once, because a large one takes a
+/// while, and it goes on when the browser has left.
+pub async fn examine<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> ApiResult<T> {
+    let permit = app.checking.clone().acquire_owned().await;
+    let permit = permit.map_err(|e| ApiError::Internal(e.to_string()))?;
+    let work = move || {
+        let _permit = permit;
+        work()
+    };
+    tokio::task::spawn_blocking(work).await.map_err(|e| ApiError::Internal(e.to_string()))
+}
+
 /// Finds mistakes in expressions and layout. Only for people who may write code does this run
 /// the top level of a design script, so nobody needs a permission.
 pub async fn check(
@@ -473,6 +487,7 @@ pub async fn check(
     user: User,
     Json(mut report): Json<Report>,
 ) -> ApiResult<Json<Vec<Problem>>> {
+    need_designer(&user)?;
     if user.writes_code()
         && let Some(design) = report.design.take()
     {
@@ -481,18 +496,18 @@ pub async fn check(
             other => other?,
         };
     }
-    tokio::task::spawn_blocking(move || reporter_engine::check(&report, &app.fonts))
-        .await
-        .map(Json)
-        .map_err(|e| ApiError::Internal(e.to_string()))
+    let shared = app.clone();
+    examine(&app, move || reporter_engine::check(&report, &shared.fonts)).await.map(Json)
 }
 
 /// The script that makes the same report as a definition.
-pub async fn script(_: User, Json(report): Json<Report>) -> ApiResult<Json<String>> {
-    tokio::task::spawn_blocking(move || reporter_engine::script::write(&report))
-        .await
-        .map(Json)
-        .map_err(|e| ApiError::Internal(e.to_string()))
+pub async fn script(
+    State(app): State<Arc<App>>,
+    user: User,
+    Json(report): Json<Report>,
+) -> ApiResult<Json<String>> {
+    need_designer(&user)?;
+    examine(&app, move || reporter_engine::script::write(&report)).await.map(Json)
 }
 
 /// More would be too slow to work with in the browser.

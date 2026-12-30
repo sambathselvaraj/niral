@@ -325,3 +325,16 @@ fn misspelled_functions_are_found_without_running() {
     let transform = f.scripts.check_transform("let x = 1;\nrows.map(|r| nett(r.qty))");
     assert_eq!(transform.unwrap_err().line, 2);
 }
+
+/// Each of these needs a copy of all functions. Without a limit that took gigabytes.
+#[test]
+fn functions_inside_expressions() {
+    let script: String = (0..2000).map(|i| format!("fn f{i}() {{ {i} }}\n")).collect();
+    let mut f = Fixture::new(&script, Control::default());
+    let own = f.scripts.compile("[f7()].map(|x| x + 1)[0]", false).unwrap();
+    assert_eq!(f.scripts.eval(&own, &f.context).unwrap(), Value::Int(8));
+    let error = (0..100).find_map(|_| f.scripts.compile("[1].map(|x| x)[0]", false).err());
+    assert!(error.unwrap().message.contains("in the script of the"));
+    let shared = f.scripts.compile("f1999()", false).unwrap();
+    assert_eq!(f.scripts.eval(&shared, &f.context).unwrap(), Value::Int(1999));
+}

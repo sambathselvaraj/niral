@@ -2,8 +2,8 @@ use super::rows::Data;
 use super::{Draft, Handle, Phase, REPORT, empty_report, placeholder};
 use crate::control::Control;
 use crate::expr::{
-    EvalError, ExprError, Params, Room, RunInfo, check_calls, engine, function_texts, parse_error,
-    runtime_error,
+    EvalError, ExprError, Params, Room, RunInfo, check_calls, engine, function_names,
+    function_texts, parse_error, runtime_error,
 };
 use crate::format::Locale;
 use crate::model::{LocaleSettings, Report};
@@ -35,7 +35,7 @@ fn parse(engine: &Engine, source: &str) -> Result<AST, RenderError> {
     scope.push(REPORT, ());
     let ast =
         engine.compile_with_scope(&scope, source).map_err(|e| problem(parse_error(&e, None)))?;
-    check_calls(engine, &ast, &ast, None).map_err(problem)?;
+    check_calls(engine, &ast, &function_names(&ast), None).map_err(problem)?;
     if !ast.iter_functions().any(|f| f.name == LAYOUT && f.params.len() == 3) {
         let message = "the script needs a function fn layout(report, params, data) { … }";
         return Err(problem(ExprError::new(message)));

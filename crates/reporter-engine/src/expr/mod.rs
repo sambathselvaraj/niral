@@ -135,12 +135,18 @@ impl Expr {
 #[derive(Clone)]
 pub(crate) struct Placeholder(pub ImmutableString);
 
+/// Far more than anyone needs, and still little memory.
+const MAX_COPIED: usize = 100_000;
+
 pub struct Scripts {
     /// Expressions: has the aggregate syntax.
     expressions: Engine,
     /// Report functions and transforms: `count` and friends are ordinary names here.
     plain: Engine,
     functions: AST,
+    names: HashSet<String>,
+    /// How many functions were copied for expressions with functions of their own, like `|x| …`.
+    copied: usize,
     info: Arc<RunInfo>,
     control: Arc<Control>,
     next_unit: u32,
@@ -174,8 +180,9 @@ impl Scripts {
         }
         let script = plain.compile_with_scope(&scope, script).map_err(|e| parse_error(&e, None))?;
         let functions = script.clone_functions_only();
-        check_calls(&plain, &functions, &functions, None)?;
-        Ok(Scripts { expressions, plain, functions, info, control, next_unit: 0 })
+        let names = function_names(&functions);
+        check_calls(&plain, &functions, &names, None)?;
+        Ok(Scripts { expressions, plain, functions, names, copied: 0, info, control, next_unit: 0 })
     }
 
     pub fn info(&self) -> &RunInfo {
@@ -198,9 +205,26 @@ impl Scripts {
             .expressions
             .compile_with_scope(&scope, &scanned.source)
             .map_err(|e| parse_error(&e, Some(&scanned)))?;
-        check_calls(&self.plain, &ast, &self.functions, Some(&scanned))?;
+        check_calls(&self.plain, &ast, &self.names, Some(&scanned))?;
+        if ast.has_functions() {
+            self.copied += self.functions.iter_functions().count();
+            if self.copied > MAX_COPIED {
+                return Err(ExprError::new(
+                    "too many expressions have functions like |x| …; use functions in the script of the \
+                     report instead",
+                ));
+            }
+        }
         self.next_unit += 1;
-        Ok(Expr { ast: self.functions.merge(&ast), unit: self.next_unit, scanned })
+        Ok(Expr { ast: self.with_functions(ast), unit: self.next_unit, scanned })
+    }
+
+    /// Lets a script call the functions of the report. They are shared and not copied, because
+    /// a report can have thousands of expressions, except if the script has functions too.
+    fn with_functions(&self, ast: AST) -> AST {
+        let mut all = self.functions.clone();
+        all.combine(ast);
+        all
     }
 
     pub fn eval(&self, expr: &Expr, context: &Context) -> Result<Value, EvalError> {
@@ -242,7 +266,7 @@ impl Scripts {
     fn parse_transform(&self, scope: &Scope, source: &str) -> Result<rhai::AST, ExprError> {
         let ast =
             self.plain.compile_with_scope(scope, source).map_err(|e| parse_error(&e, None))?;
-        check_calls(&self.plain, &ast, &self.functions, None)?;
+        check_calls(&self.plain, &ast, &self.names, None)?;
         Ok(ast)
     }
 
@@ -263,7 +287,7 @@ impl Scripts {
         let ast = self.parse_transform(&scope, source)?;
         let result = self
             .plain
-            .eval_ast_with_scope::<Dynamic>(&mut scope, &self.functions.merge(&ast))
+            .eval_ast_with_scope::<Dynamic>(&mut scope, &self.with_functions(ast))
             .map_err(|e| self.runtime_error(*e, None))?;
         let rows = result
             .into_typed_array::<Map>()
@@ -299,11 +323,15 @@ pub(crate) fn runtime_error(
     locate(message, position, scanned).into()
 }
 
+pub(crate) fn function_names(ast: &AST) -> HashSet<String> {
+    ast.iter_functions().map(|f| f.name.to_owned()).collect()
+}
+
 /// Rhai looks functions up only when it calls them. A misspelled one should not wait for that.
 pub(crate) fn check_calls(
     engine: &Engine,
     ast: &AST,
-    functions: &AST,
+    functions: &HashSet<String>,
     scanned: Option<&scan::Scanned>,
 ) -> Result<(), ExprError> {
     // Every engine has the same functions built in.
@@ -335,9 +363,7 @@ pub(crate) fn check_calls(
             _ => return true,
         };
         let name = call.name.as_str();
-        let known = call.is_operator_call()
-            || built_in.contains(name)
-            || functions.iter_functions().any(|f| f.name == name);
+        let known = call.is_operator_call() || built_in.contains(name) || functions.contains(name);
         if !known {
             unknown = Some(locate(format!("there is no function \"{name}\""), position, scanned));
         }
