@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { api } from "../api";
-import { shortDate, useAi } from "../session";
+import { shortDate, useAi, useUser } from "../session";
 import type { AiAccess } from "../types";
 import {
   Button,
@@ -188,6 +188,7 @@ const DAYS = [
 ] as const;
 
 function KeyDialog({ onClose }: { onClose: () => void }) {
+  const user = useUser();
   const [name, setName] = useState("");
   const [days, setDays] = useState<(typeof DAYS)[number][0]>("90");
   const [key, setKey] = useState<string | null>(null);
@@ -256,7 +257,12 @@ function KeyDialog({ onClose }: { onClose: () => void }) {
         autoComplete="off"
         placeholder="Laptop"
       />
-      <Field label="Lasts for">{(ids) => <Select {...ids} value={days} options={DAYS} onChange={setDays} />}</Field>
+      <Field
+        label="Lasts for"
+        hint={user.has_password ? undefined : "It pauses when you have not signed in here for 12 hours"}
+      >
+        {(ids) => <Select {...ids} value={days} options={DAYS} onChange={setDays} />}
+      </Field>
       <ErrorNote error={error} />
     </Dialog>
   );

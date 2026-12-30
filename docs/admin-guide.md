@@ -385,8 +385,8 @@ Give at least one designer in each folder *Can publish and invite*, or only admi
 report shows each person only their own data is in the [user guide](user-guide.md#show-people-only-their-own-data).
 
 **When somebody leaves,** open them under *People* and tick *Turned off*. That signs them out at once, and their
-schedules stop sending. Blocking them only at Google, Microsoft or Zoho leaves them signed in for up to 12 hours, and
-their schedules go on.
+schedules stop sending. Blocking them only at Google, Microsoft or Zoho leaves them and their AI tools
+signed in for up to 12 hours, or for longer if they also have a password, and their schedules go on.
 
 ## Backups
 

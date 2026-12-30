@@ -70,6 +70,8 @@ The server fills these in, and the person running the report cannot change them.
   account for an AI. An admin turns each of them on.
 - A tool gets a token that works only at `/mcp`, and not in the rest of the app. The server keeps only a hash of it.
   It stops when the person ends it, changes their password or is turned off, and when an admin turns AI tools off.
+  For people without a password it works only for 12 hours after each single sign-on, so that blocking them at the
+  provider is enough.
 - Without *see rows of data*, tools and the assistant get names of columns and layouts, and no values from databases or files.
 - Text in a database or a report can try to give orders to an AI. It can then do harm within the rights of the person, so
   give out *Manage* and *write code* with that in mind. The assistant can only change the draft on the screen. It cannot

@@ -614,6 +614,9 @@ Then ask in the tool, for example: *Make a report in Niral with the open orders 
 create, change, preview, publish and delete reports. Each change is saved as a new version. **Deleting cannot be undone**, so
 read what the tool asks before you allow it.
 
+If you sign in with Google, Microsoft or Zoho and have no password, tools and keys work for 12 hours after each time you sign in
+to Niral. After that, sign in again in the browser, and they go on.
+
 *AI tools* also lists what is connected, and ends its access. Changing your password ends all of it.
 
 ## Preview, save and publish

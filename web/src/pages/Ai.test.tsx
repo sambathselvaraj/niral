@@ -146,6 +146,7 @@ it("shows how to connect, and a new key once", async () => {
   type("Tool", "codex");
   expect(screen.getByText(/codex mcp add niral --url https:\/\/reports.test\/mcp$/)).toBeTruthy();
   press("New API key");
+  expect(screen.getByText(/pauses when you have not signed in/)).toBeTruthy();
   type("Name", " Laptop ");
   press("Make the key");
   expect((await screen.findByLabelText<HTMLInputElement>("API key")).value).toBe("niral_secret");

@@ -172,7 +172,7 @@ For all of them:
   again, and all of them would have to connect again.
 - **Passwords keep working** for those who have one. Keep an admin with a password for when the provider is down.
 - **When someone leaves**, also turn them off under *People*. Blocking them at the provider ends their access within
-  12 hours, but not if they have a password, and their schedules go on sending reports.
+  12 hours, also for their AI tools and API keys, but not if they have a password. Their schedules go on sending reports.
 
 ### Connect a database safely
 

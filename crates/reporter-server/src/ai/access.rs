@@ -2,7 +2,7 @@
 
 use super::settings::Row;
 use crate::access::name;
-use crate::auth::{Role, User, find_user};
+use crate::auth::{Role, SESSION_HOURS, User, find_user};
 use crate::error::{ApiError, ApiResult};
 use crate::{App, crypto};
 use axum::Json;
@@ -21,16 +21,27 @@ const MOST_DAYS: i32 = 365;
 
 /// The person for whom a token is used.
 pub async fn owner(app: &App, token: &str) -> ApiResult<User> {
-    let sql = "UPDATE ai_access a SET last_used_at = now() FROM ai_tokens t
+    let sql = "UPDATE ai_access a SET last_used_at = now() FROM ai_tokens t, users u
         WHERE t.token_hash = $1 AND t.access_id = a.id AND NOT t.refresh
-            AND t.expires_at > now() AND a.expires_at > now()
-        RETURNING a.user_id";
-    let user: Option<Uuid> =
-        sqlx::query_scalar(sql).bind(crypto::hash_token(token)).fetch_optional(&app.db).await?;
+            AND t.expires_at > now() AND a.expires_at > now() AND a.user_id = u.id
+        RETURNING u.id, coalesce(u.confirmed_at > now() - make_interval(hours => $2), false)";
+    let found: Option<(Uuid, bool)> = sqlx::query_as(sql)
+        .bind(crypto::hash_token(token))
+        .bind(SESSION_HOURS)
+        .fetch_optional(&app.db)
+        .await?;
+    let (user, confirmed) = found.ok_or(ApiError::SignedOut)?;
     // Read again for every call, so that a change of the account counts at once.
-    let user = find_user(app, user.ok_or(ApiError::SignedOut)?).await?;
+    let user = find_user(app, user).await?;
     if user.disabled {
         return Err(ApiError::SignedOut);
+    }
+    // Only the provider knows whether they may still sign in, as with a session in the browser.
+    if !user.has_password && !confirmed {
+        return Err(ApiError::Forbidden(format!(
+            "sign in to Niral in the browser again. Without a password, this works for \
+             {SESSION_HOURS} hours after each single sign-on"
+        )));
     }
     need_designer(&user)?;
     Ok(user)

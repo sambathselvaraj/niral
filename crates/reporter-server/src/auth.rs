@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const COOKIE_NAME: &str = "reporter_session";
-const SESSION_HOURS: i32 = 12;
+/// Also how long single sign-on counts for AI tools and API keys.
+pub const SESSION_HOURS: i32 = 12;
 const MAX_FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
@@ -148,6 +149,10 @@ pub async fn start_session(
     .bind(by_provider)
     .execute(&app.db)
     .await?;
+    if by_provider {
+        let sql = "UPDATE users SET confirmed_at = now() WHERE id = $1";
+        sqlx::query(sql).bind(user).execute(&app.db).await?;
+    }
     Ok(session_cookie(app, &token, SESSION_HOURS * 3600))
 }
 

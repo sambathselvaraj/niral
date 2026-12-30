@@ -2,8 +2,9 @@
 
 mod common;
 
+use axum::body::Body;
 use axum::extract::{Form, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
@@ -19,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tower::ServiceExt;
 
 const SECRET: &str = "s3cret/with+signs";
 
@@ -564,6 +566,41 @@ async fn sessions_end_however_active() {
     let sql = "UPDATE sessions SET expires_at = now(), ends_at = now() WHERE ends_at IS NOT NULL";
     sqlx::query(sql).execute(&server.app.db).await.unwrap();
     maya.get("/me").await.refused(StatusCode::UNAUTHORIZED, "");
+}
+
+/// Somebody who is blocked at the provider must not go on with an AI tool or a key.
+#[tokio::test]
+async fn ai_access_needs_a_recent_sign_in() {
+    let idp = Idp::start().await;
+    let server = idp.server("sso_ai").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let mut maya = server.stranger();
+    visit(&idp, &mut maya, "maya", |_| {}).await;
+    let sql = "UPDATE users SET role = 'designer' WHERE password_hash IS NULL";
+    sqlx::query(sql).execute(&server.app.db).await.unwrap();
+    let sql = "UPDATE ai_settings SET mcp_enabled = true";
+    sqlx::query(sql).execute(&server.app.db).await.unwrap();
+    let make = async |client: &Client| {
+        let form = json!({"name": "k", "days": 365});
+        text(&client.post("/ai/keys", form).await.ok())
+    };
+    let (key, of_admin) = (make(&maya).await, make(&admin).await);
+    let ping = async |key: &str| {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+        let request = Request::post("/mcp")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        let reply = server.router.clone().oneshot(request.body(Body::from(body)).unwrap());
+        reply.await.unwrap().status()
+    };
+    assert_eq!(ping(&key).await, StatusCode::OK);
+    let sql = "UPDATE users SET confirmed_at = confirmed_at - interval '12 hours'";
+    sqlx::query(sql).execute(&server.app.db).await.unwrap();
+    assert_eq!(ping(&key).await, StatusCode::FORBIDDEN);
+    // Nobody else can end the access of someone with a password.
+    assert_eq!(ping(&of_admin).await, StatusCode::OK);
+    visit(&idp, &mut maya, "maya", |_| {}).await;
+    assert_eq!(ping(&key).await, StatusCode::OK);
 }
 
 #[tokio::test]
