@@ -52,6 +52,12 @@ async fn create_admin(username: &str) -> Result<(), String> {
 }
 
 async fn serve() -> Result<(), String> {
+    if std::env::var_os("REPORTER_SMTP_HOST").is_some_and(|host| !host.is_empty()) {
+        tracing::warn!(
+            "REPORTER_SMTP_HOST and the settings with it are not used any more; \
+             an admin sets up email in the app, under Email"
+        );
+    }
     let app = App::new(Config::from_env()?).await?;
     app.fail_interrupted_runs().await.map_err(|e| e.to_string())?;
     tokio::spawn(clean_regularly(app.clone()));

@@ -307,6 +307,13 @@ async fn permissions() {
         ("POST", format!("/runs/{none}/cancel"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("GET", format!("/runs/{none}/file"), json!(null), [401, 404, 404, 404, 404, 404]),
         ("GET", "/mail".into(), json!(null), [401, 0, 0, 0, 0, 0]),
+        ("GET", "/mail/settings".into(), json!(null), [401, 403, 403, 403, 403, 0]),
+        (
+            "PUT",
+            "/mail/settings".into(),
+            json!({"enabled": false, "server": null, "revision": none}),
+            [401, 403, 403, 403, 403, 409],
+        ),
         ("GET", "/schedules".into(), json!(null), [401, 0, 0, 0, 0, 0]),
         ("POST", format!("/reports/{id}/schedules"), daily.clone(), [401, 403, 404, 422, 422, 422]),
         ("PUT", format!("/schedules/{none}"), daily.clone(), [401, 404, 404, 404, 404, 404]),

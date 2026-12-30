@@ -1,4 +1,4 @@
-use crate::{mail, sso};
+use crate::sso;
 use base64::Engine;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -23,8 +23,11 @@ pub struct Config {
     pub run_timeout: Duration,
     pub keep_output: Duration,
     pub max_rows: usize,
-    /// Nothing means that this server cannot send email.
-    pub mail: Option<mail::Settings>,
+    /// Trusted besides the usual authorities, for a mail server with its own. Admins set up the
+    /// rest in the app, but a file on the server is not theirs to choose.
+    pub mail_ca_file: Option<PathBuf>,
+    /// How long to wait after a passing problem with the mail server. Cannot be set from outside.
+    pub mail_retry_after: Duration,
     /// The program `claude`, for admins who want to try the assistant with their own sign-in.
     pub claude_code: Option<PathBuf>,
     /// A provider besides those that admins set up in the app.
@@ -66,7 +69,8 @@ impl Config {
             run_timeout: Duration::from_secs(read("REPORTER_RUN_TIMEOUT_SECONDS", 120)?.max(1)),
             keep_output: Duration::from_secs(read("REPORTER_KEEP_OUTPUT_HOURS", 24)?.max(1) * 3600),
             max_rows: read("REPORTER_MAX_ROWS", 100_000)?.max(1) as usize,
-            mail: mail::Settings::from_env(get)?,
+            mail_ca_file: get("REPORTER_SMTP_CA_FILE").map(Into::into),
+            mail_retry_after: Duration::from_secs(30),
             claude_code: get("REPORTER_CLAUDE_CODE").map(Into::into),
             sso: sso::Settings::from_env(get)?,
             sso_test_issuer: None,

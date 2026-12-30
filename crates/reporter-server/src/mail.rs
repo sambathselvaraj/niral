@@ -7,6 +7,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,11 +15,15 @@ use std::time::Duration;
 const ATTEMPTS: u32 = 3;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(rename = "MailSecurity"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Security {
     /// Starts plain and must switch to TLS before anything is sent.
     StartTls,
     Tls,
+    /// Only for a server on the same machine or network.
     None,
 }
 
@@ -39,52 +44,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Nothing without `REPORTER_SMTP_HOST`.
-    pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
-        let Some(host) = get("REPORTER_SMTP_HOST") else { return Ok(None) };
-        let (security, usual_port) = match get("REPORTER_SMTP_SECURITY").as_deref() {
-            None | Some("starttls") => (Security::StartTls, 587),
-            Some("tls") => (Security::Tls, 465),
-            Some("none") => (Security::None, 25),
-            Some(_) => return Err("REPORTER_SMTP_SECURITY must be starttls, tls or none".into()),
-        };
-        let login = match (get("REPORTER_SMTP_USER"), get("REPORTER_SMTP_PASSWORD")) {
-            (Some(user), Some(password)) => Some((user, password)),
-            (None, None) => None,
-            _ => return Err("set both REPORTER_SMTP_USER and REPORTER_SMTP_PASSWORD".into()),
-        };
-        if login.is_some() && security == Security::None {
-            return Err(
-                "REPORTER_SMTP_SECURITY=none would send the mail password unprotected".into()
-            );
-        }
-        let number = |name: &str, default: u64| match get(name) {
-            Some(v) => v.parse().map_err(|_| format!("{name} must be a whole number")),
-            None => Ok(default),
-        };
-        Ok(Some(Settings {
-            host,
-            port: number("REPORTER_SMTP_PORT", usual_port)?
-                .try_into()
-                .map_err(|_| "REPORTER_SMTP_PORT is too large")?,
-            security,
-            login,
-            ca_file: get("REPORTER_SMTP_CA_FILE").map(Into::into),
-            from: get("REPORTER_MAIL_FROM")
-                .ok_or("REPORTER_MAIL_FROM is not set")?
-                .parse()
-                .map_err(|_| "REPORTER_MAIL_FROM must look like Reports <reports@example.com>")?,
-            domains: get("REPORTER_MAIL_DOMAINS")
-                .unwrap_or_default()
-                .split(',')
-                .map(|d| d.trim().trim_start_matches('@').to_lowercase())
-                .filter(|d| !d.is_empty())
-                .collect(),
-            max_bytes: number("REPORTER_MAIL_MAX_MB", 15)?.max(1) * 1_000_000,
-            retry_after: Duration::from_secs(30),
-        }))
-    }
-
     /// Checks an address typed by a person.
     pub fn recipient(&self, text: &str) -> Result<Address, String> {
         let address: Address =
@@ -125,6 +84,15 @@ impl Settings {
             transport = transport.credentials(Credentials::new(user.clone(), password.clone()));
         }
         Ok(transport.build())
+    }
+
+    /// Connects and signs in, without sending anything.
+    pub async fn test(&self, public_url: &str) -> Result<(), String> {
+        match self.transport(public_url)?.test_connection().await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("it closed the connection".into()),
+            Err(e) => Err(describe(&e)),
+        }
     }
 }
 
@@ -221,32 +189,26 @@ fn one_line(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn read(pairs: &[(&str, &str)]) -> Result<Option<Settings>, String> {
-        Settings::from_env(|name| {
-            pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned())
-        })
-    }
-
     #[test]
-    fn settings() {
-        assert!(read(&[]).unwrap().is_none());
-        let host = ("REPORTER_SMTP_HOST", "mail.example.com");
-        let from = ("REPORTER_MAIL_FROM", "Reports <reports@example.com>");
-        let usual = read(&[host, from]).unwrap().unwrap();
-        assert!(usual.security == Security::StartTls && usual.port == 587);
-        assert!(usual.recipient("anyone@elsewhere.org").is_ok());
-        let limited = read(&[host, from, ("REPORTER_MAIL_DOMAINS", "Example.com, @b.org")]);
-        let limited = limited.unwrap().unwrap();
-        assert!(limited.recipient("a@EXAMPLE.com").is_ok() && limited.recipient("a@b.org").is_ok());
+    fn where_reports_may_go() {
+        let mut settings = Settings {
+            host: "mail.example.com".into(),
+            port: 587,
+            security: Security::StartTls,
+            login: None,
+            ca_file: None,
+            from: "Reports <reports@example.com>".parse().unwrap(),
+            domains: Vec::new(),
+            max_bytes: 1,
+            retry_after: Duration::ZERO,
+        };
+        assert!(settings.recipient("anyone@elsewhere.org").is_ok());
+        settings.domains = vec!["example.com".into(), "b.org".into()];
+        assert!(
+            settings.recipient("a@EXAMPLE.com").is_ok() && settings.recipient("a@b.org").is_ok()
+        );
         for bad in ["a@elsewhere.org", "a@sub.example.com", "a@example.com.evil.org", "nobody"] {
-            assert!(limited.recipient(bad).is_err(), "{bad}");
+            assert!(settings.recipient(bad).is_err(), "{bad}");
         }
-        let error = |pairs: &[_]| read(pairs).err().unwrap();
-        assert!(error(&[host]).contains("REPORTER_MAIL_FROM"));
-        let (user, password) = (("REPORTER_SMTP_USER", "u"), ("REPORTER_SMTP_PASSWORD", "p"));
-        assert!(error(&[host, from, user]).contains("both"));
-        let plain = ("REPORTER_SMTP_SECURITY", "none");
-        assert!(error(&[host, from, user, password, plain]).contains("unprotected"));
-        assert!(error(&[host, from, ("REPORTER_SMTP_SECURITY", "maybe")]).contains("starttls"));
     }
 }

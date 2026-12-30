@@ -8,6 +8,7 @@ import {
   FolderClosed,
   History,
   KeyRound,
+  Mail,
   Plug,
   Plus,
   Sparkles,
@@ -97,6 +98,7 @@ export function Layout() {
             {page("/admin/users", "People", UserRound)}
             {page("/admin/groups", "Groups", Users)}
             {page("/admin/sign-in", "Sign-in", KeyRound)}
+            {page("/admin/email", "Email", Mail)}
             {page("/admin/ai", "AI", Sparkles)}
           </SideNavSection>
         )}

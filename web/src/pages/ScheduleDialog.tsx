@@ -17,7 +17,7 @@ const EVERY = [
 const FILES = Object.entries(FORMATS) as [OutputFormat, string][];
 
 export function useMail() {
-  return useQuery({ queryKey: ["mail"], queryFn: () => api.get<MailInfo>("/mail"), staleTime: Infinity });
+  return useQuery({ queryKey: ["mail"], queryFn: () => api.get<MailInfo>("/mail") });
 }
 
 const without = (values: Values, name: string): Values =>

@@ -7,6 +7,7 @@ use crate::content::need_report;
 use crate::error::{ApiError, ApiResult};
 use crate::load::Supplied;
 use crate::mail::{self, Mail, Settings};
+use crate::mail_settings;
 use crate::runs;
 use crate::timing::Timing;
 use axum::Json;
@@ -72,9 +73,9 @@ pub struct MailInfo {
     domains: Vec<String>,
 }
 
-pub async fn mail_info(State(app): State<Arc<App>>, _: User) -> Json<MailInfo> {
-    let domains = app.config.mail.as_ref().map(|m| m.domains.clone());
-    Json(MailInfo { available: domains.is_some(), domains: domains.unwrap_or_default() })
+pub async fn mail_info(State(app): State<Arc<App>>, _: User) -> ApiResult<Json<MailInfo>> {
+    let domains = mail_settings::active(&app).await?.map(|m| m.domains);
+    Ok(Json(MailInfo { available: domains.is_some(), domains: domains.unwrap_or_default() }))
 }
 
 /// People see their own schedules, and admins see all.
@@ -86,9 +87,9 @@ pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec
     Ok(Json(schedules.await?))
 }
 
-fn settings(app: &App) -> ApiResult<&Settings> {
+async fn settings(app: &App) -> ApiResult<Settings> {
     let missing = || ApiError::Invalid("email is not set up on this server".into());
-    app.config.mail.as_ref().ok_or_else(missing)
+    mail_settings::active(app).await?.ok_or_else(missing)
 }
 
 /// Checks everything that can be checked before the first run, and works out when that is.
@@ -99,7 +100,7 @@ async fn check(
     form: &mut ScheduleForm,
 ) -> ApiResult<DateTime<Utc>> {
     need_report(app, user, report, Access::Edit).await?;
-    let settings = settings(app)?;
+    let settings = settings(app).await?;
     let next = form.timing.next_after(Utc::now()).map_err(ApiError::Invalid)?;
     if form.recipients.is_empty() || form.recipients.len() > MAX_RECIPIENTS {
         let message = format!("enter 1 to {MAX_RECIPIENTS} email addresses");
@@ -219,7 +220,7 @@ pub async fn send_now(
     user: User,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-    settings(&app)?;
+    settings(&app).await?;
     let sql = "SELECT id FROM schedules WHERE id = $1 AND user_id = $2";
     sqlx::query(sql).bind(id).bind(user.id).fetch_one(&app.db).await?;
     let sql = "UPDATE schedules SET last_status = 'running', last_run_at = now(), last_error = NULL
@@ -234,7 +235,8 @@ pub async fn send_now(
 /// Starts what is due at `now`. Missed times, such as while the server was off, count once.
 pub async fn tick(app: &Arc<App>, now: DateTime<Utc>) -> ApiResult<Vec<JoinHandle<()>>> {
     let mut started = Vec::new();
-    if app.config.mail.is_none() {
+    // What is due waits until email is turned on again.
+    if mail_settings::active(app).await?.is_none() {
         return Ok(started);
     }
     let sql = "SELECT id, timing, next_run_at FROM schedules WHERE enabled AND next_run_at <= $1
@@ -328,7 +330,7 @@ async fn deliver(app: Arc<App>, id: Uuid) -> Result<Delivered, String> {
                FROM schedules WHERE id = $1";
     let order: Order =
         sqlx::query_as(sql).bind(id).fetch_one(&app.db).await.map_err(|e| shown(e.into()))?;
-    let settings = settings(&app).map_err(shown)?;
+    let settings = settings(&app).await.map_err(shown)?;
     let mut refused = Vec::new();
     let mut recipients = Vec::new();
     for text in &order.recipients {
@@ -390,7 +392,7 @@ async fn deliver(app: Arc<App>, id: Uuid) -> Result<Delivered, String> {
         content_type: format.content_type(),
         bytes,
     };
-    let failed = mail::send(settings, &app.config.public_url, &recipients, mail).await?;
+    let failed = mail::send(&settings, &app.config.public_url, &recipients, mail).await?;
     let sent = recipients.len() - failed.len();
     refused.extend(failed);
     Ok(Delivered { sent, refused })

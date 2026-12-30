@@ -14,6 +14,7 @@ import { Groups } from "./pages/Groups";
 import { Layout } from "./pages/Layout";
 import { SessionEnded } from "./pages/SessionEnded";
 import { Library } from "./pages/Library";
+import { MailSettings } from "./pages/MailSettings";
 import { People } from "./pages/People";
 import { Runs } from "./pages/Runs";
 import { Schedules } from "./pages/Schedules";
@@ -101,6 +102,7 @@ const router = createBrowserRouter([
           { path: "/admin/users", element: <People /> },
           { path: "/admin/groups", element: <Groups /> },
           { path: "/admin/sign-in", element: <SignInSettings /> },
+          { path: "/admin/email", element: <MailSettings /> },
           { path: "/admin/ai", element: <AiSettings /> },
           { path: "*", element: <NotFound /> },
         ],

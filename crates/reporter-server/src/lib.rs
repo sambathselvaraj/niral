@@ -12,6 +12,7 @@ mod groups;
 mod import;
 mod load;
 pub mod mail;
+mod mail_settings;
 pub mod runs;
 pub mod schedules;
 pub mod sso;
@@ -199,6 +200,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/schedules/{id}/enabled", put(schedules::set_enabled))
         .route("/schedules/{id}/send", post(schedules::send_now))
         .route("/mail", get(schedules::mail_info))
+        .route("/mail/settings", get(mail_settings::show).put(mail_settings::save))
         .route("/draft/check", post(runs::check))
         .route("/draft/prompts", post(runs::preview_prompts))
         .route("/draft/outline", post(runs::preview_outline))
@@ -290,5 +292,6 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     runs::Run::export_all(&config)?;
     reporter_rdl::Imported::export_all(&config)?;
     schedules::MailInfo::export_all(&config)?;
+    mail_settings::MailSettings::export_all(&config)?;
     schedules::Schedule::export_all(&config)
 }

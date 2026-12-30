@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { api, errorText } from "../api";
 import { FORMATS } from "../run/Export";
 import { shortDate, useUser } from "../session";
@@ -41,9 +42,13 @@ export function Schedules() {
       {mail.data && !mail.data.available && (
         <Empty title="This server cannot send email yet">
           <p>
-            {admin
-              ? "Set REPORTER_SMTP_HOST and the other mail settings from the README, then start the server again."
-              : "Ask an administrator to set up email."}
+            {admin ? (
+              <>
+                Set up a mail server under <Link to="/admin/email">Email</Link>.
+              </>
+            ) : (
+              "Ask an administrator to set up email."
+            )}
           </p>
         </Empty>
       )}

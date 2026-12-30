@@ -14,15 +14,8 @@ services:
       REPORTER_RUN_TIMEOUT_SECONDS: ${REPORTER_RUN_TIMEOUT_SECONDS:-120}
       REPORTER_KEEP_OUTPUT_HOURS: ${REPORTER_KEEP_OUTPUT_HOURS:-24}
       REPORTER_MAX_ROWS: ${REPORTER_MAX_ROWS:-100000}
-      # Scheduled reports need a mail server. Without a host the feature stays off.
+      # Not used any more: admins set up email in the app. With an old value the log says so.
       REPORTER_SMTP_HOST: ${REPORTER_SMTP_HOST:-}
-      REPORTER_SMTP_PORT: ${REPORTER_SMTP_PORT:-}
-      REPORTER_SMTP_SECURITY: ${REPORTER_SMTP_SECURITY:-}
-      REPORTER_SMTP_USER: ${REPORTER_SMTP_USER:-}
-      REPORTER_SMTP_PASSWORD: ${REPORTER_SMTP_PASSWORD:-}
-      REPORTER_MAIL_FROM: ${REPORTER_MAIL_FROM:-}
-      REPORTER_MAIL_DOMAINS: ${REPORTER_MAIL_DOMAINS:-}
-      REPORTER_MAIL_MAX_MB: ${REPORTER_MAIL_MAX_MB:-15}
       # One more provider for single sign-on. Admins set up Google, Microsoft and Zoho in the app.
       REPORTER_OIDC_ISSUER: ${REPORTER_OIDC_ISSUER:-}
       REPORTER_OIDC_CLIENT_ID: ${REPORTER_OIDC_CLIENT_ID:-}

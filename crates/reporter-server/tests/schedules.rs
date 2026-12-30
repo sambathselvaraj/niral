@@ -8,7 +8,6 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::*;
 use reporter_server::auth::Role;
-use reporter_server::mail::{Security, Settings};
 use reporter_server::schedules::tick;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -82,6 +81,7 @@ struct Setup {
     owner: Client,
     folder: String,
     report: String,
+    port: u16,
 }
 
 async fn setup(name: &str) -> Setup {
@@ -94,21 +94,9 @@ async fn setup(name: &str) -> Setup {
             tokio::spawn(talk(stream, received.clone()));
         }
     });
-    let server = Server::with(name, |config| {
-        config.mail = Some(Settings {
-            host: "127.0.0.1".into(),
-            port,
-            security: Security::None,
-            login: None,
-            ca_file: None,
-            from: "Reports <reports@example.com>".parse().unwrap(),
-            domains: vec!["example.com".into()],
-            max_bytes: 1_000_000,
-            retry_after: Duration::from_millis(50),
-        });
-    })
-    .await;
+    let server = Server::new(name).await;
     let admin = server.user("admin", Role::Admin, false).await;
+    set_up_mail(&admin, true, mail_server(port), None).await.ok();
     let owner = server.user("owner", Role::Designer, false).await;
     let folder = folder(&admin, "Shared", &[(&owner, "manage")]).await;
     let mut definition = report("Umsätze Süd", json!([]));
@@ -118,7 +106,20 @@ async fn setup(name: &str) -> Setup {
     let new = json!({"folder_id": folder, "definition": definition});
     let report = text(&owner.post("/reports", new).await.ok());
     owner.put(&format!("/reports/{report}/published"), json!({"version": 1})).await.ok();
-    Setup { server, inbox, admin, owner, folder, report }
+    Setup { server, inbox, admin, owner, folder, report, port }
+}
+
+fn mail_server(port: u16) -> Value {
+    json!({"host": "127.0.0.1", "port": port, "security": "none", "user": null,
+           "from": "Reports <reports@example.com>", "domains": ["example.com"], "max_mb": 1})
+}
+
+/// What the page with the settings does.
+async fn set_up_mail(by: &Client, enabled: bool, server: Value, password: Option<&str>) -> Reply {
+    let revision = by.get("/mail/settings").await.ok()["revision"].clone();
+    let form = json!({"enabled": enabled, "server": server, "password": password,
+                      "revision": revision});
+    by.put("/mail/settings", form).await
 }
 
 fn form(recipients: Value) -> Value {
@@ -344,4 +345,87 @@ async fn a_report_made_by_a_script_is_sent() {
     assert_eq!(s.tick(s.due().await).await, 1);
     assert_eq!(s.inbox.to(), ["one@example.com"]);
     assert_eq!(s.state().await["last_status"], "sent");
+}
+
+#[tokio::test]
+async fn admins_set_up_the_mail_server() {
+    const WRONG: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let s = setup("mail_settings").await;
+    s.add(form(json!(["one@example.com"]))).await;
+    let due = s.due().await;
+    let info = async || s.owner.get("/mail").await.ok();
+    assert_eq!(info().await, json!({"available": true, "domains": ["example.com"]}));
+
+    // While email is off, what is due waits and does not count as a failure.
+    set_up_mail(&s.admin, false, mail_server(s.port), None).await.ok();
+    assert_eq!(info().await, json!({"available": false, "domains": []}));
+    assert_eq!(s.tick(due).await, 0);
+    let state = s.state().await;
+    assert_eq!((s.due().await, &state["last_status"]), (due, &json!(null)));
+    let id = text(&state["id"]);
+    let send = s.owner.post(&format!("/schedules/{id}/send"), json!(null)).await;
+    send.refused(WRONG, "not set up");
+
+    // Changes count at once, without starting the server again.
+    let mut changed = mail_server(s.port);
+    changed["from"] = "Other <other@example.com>".into();
+    set_up_mail(&s.admin, true, changed.clone(), None).await.ok();
+    assert_eq!(s.tick(due).await, 1);
+    assert!(s.inbox.take()[0].1.contains("other@example.com"));
+
+    // A server that does not answer can only be saved turned off.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let away = set_up_mail(&s.admin, true, mail_server(closed), None).await;
+    away.refused(WRONG, "does not work with these settings");
+    assert_eq!(s.admin.get("/mail/settings").await.ok()["server"], changed);
+    set_up_mail(&s.admin, false, mail_server(closed), None).await.ok();
+    set_up_mail(&s.admin, true, json!(null), None).await.refused(WRONG, "enter the mail server");
+
+    // The password is stored encrypted, never shown, and only for the account it was entered for.
+    let mut account = mail_server(s.port);
+    account["user"] = "reports@example.com".into();
+    let plain = set_up_mail(&s.admin, false, account.clone(), Some("pa55word")).await;
+    plain.refused(WRONG, "unprotected");
+    account["security"] = "starttls".into();
+    let without = set_up_mail(&s.admin, false, account.clone(), None).await;
+    without.refused(WRONG, "enter the password of the mail account");
+    set_up_mail(&s.admin, false, account.clone(), Some("pa55word")).await.ok();
+    let stored = async || -> Option<Vec<u8>> {
+        let sql = "SELECT secret FROM mail_settings";
+        sqlx::query_scalar(sql).fetch_one(&s.server.app.db).await.unwrap()
+    };
+    assert!(!String::from_utf8_lossy(&stored().await.unwrap()).contains("pa55word"));
+    let shown = s.admin.get("/mail/settings").await;
+    assert!(!String::from_utf8_lossy(&shown.bytes).contains("pa55word"));
+    let shown = shown.ok();
+    assert_eq!((&shown["server"], &shown["secret_lost"]), (&account, &json!(false)));
+    account["domains"] = json!([]);
+    set_up_mail(&s.admin, false, account.clone(), None).await.ok();
+    for (field, value) in
+        [("host", json!("evil.example")), ("port", json!(2525)), ("user", json!("other"))]
+    {
+        let mut moved = account.clone();
+        moved[field] = value;
+        let reply = set_up_mail(&s.admin, false, moved, None).await;
+        reply.refused(WRONG, "enter the password again");
+    }
+    // This server offers no encryption, so the password must not go there.
+    let unsafe_server = set_up_mail(&s.admin, true, account.clone(), None).await;
+    unsafe_server.refused(WRONG, "does not work with these settings");
+
+    // Nobody overwrites what someone else just saved.
+    let old = json!({"enabled": false, "server": null, "revision": shown["revision"]});
+    let reply = s.admin.put("/mail/settings", old).await;
+    reply.refused(StatusCode::CONFLICT, "someone else");
+
+    // With another key the password is lost, and has to be entered again.
+    sqlx::query("UPDATE mail_settings SET enabled = true, secret = 'nonsense'")
+        .execute(&s.server.app.db)
+        .await
+        .unwrap();
+    assert_eq!(s.admin.get("/mail/settings").await.ok()["secret_lost"], true);
+    assert_eq!(info().await["available"], false);
+    set_up_mail(&s.admin, false, account, None).await.refused(WRONG, "cannot be read");
+    set_up_mail(&s.admin, false, json!(null), None).await.ok();
+    assert_eq!(stored().await, None);
 }
