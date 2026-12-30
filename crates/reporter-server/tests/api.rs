@@ -1402,3 +1402,28 @@ async fn dates_from_ssrs_keep_their_time() {
     let ended = coder.wait(run).await;
     assert_eq!((&ended["status"], &ended["warnings"]), (&json!("done"), &json!([])), "{ended}");
 }
+
+/// People copy these, so they have to work as they are.
+#[tokio::test]
+async fn examples_of_the_user_guide() {
+    let server = Server::new("guide").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let guide = include_str!("../../../docs/user-guide.md");
+    let blocks = guide.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next());
+    let scripts: Vec<_> = blocks.filter(|code| code.contains("fn layout(")).collect();
+    assert_eq!(scripts.len(), 4);
+    for script in scripts {
+        let definition = scripted("Example", script);
+        assert_eq!(admin.post("/draft/check", definition.clone()).await.ok(), json!([]));
+        for params in [json!({}), json!({"show": "Chart"})] {
+            if params != json!({}) && !script.contains("name: \"show\"") {
+                continue;
+            }
+            let draft = json!({"definition": definition, "params": params});
+            let run = admin.post("/draft/runs", draft).await.ok();
+            let run = admin.wait(run).await;
+            let outcome = (&run["status"], &run["warnings"]);
+            assert_eq!(outcome, (&json!("done"), &json!([])), "{run}\n{script}");
+        }
+    }
+}

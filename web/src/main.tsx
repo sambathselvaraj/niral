@@ -26,6 +26,9 @@ import { Announcements, AppLink, Empty, ErrorNote, LoadingPage } from "./ui";
 
 // These bring the code editor and the PDF viewer, which the other pages do without.
 const DesignerPage = lazy(() => import("./designer/DesignerPage").then((m) => ({ default: m.DesignerPage })));
+// The guides are long, and few people read them on every visit.
+const Help = lazy(() => import("./pages/Help").then((m) => ({ default: m.Help })));
+const SetupHelp = lazy(() => import("./pages/Help").then((m) => ({ default: m.SetupHelp })));
 const ReportPage = lazy(() => import("./pages/ReportPage").then((m) => ({ default: m.ReportPage })));
 
 const queries = new QueryClient({
@@ -96,6 +99,7 @@ const router = createBrowserRouter([
           { path: "/folders/:id", element: <Library /> },
           { path: "/reports/:id", element: <ReportPage /> },
           { path: "/runs", element: <Runs /> },
+          { path: "/help", element: <Help /> },
           { path: "/ai-tools", element: <AiTools /> },
           { path: "/schedules", element: <Schedules /> },
           { path: "/admin/connections", element: <Connections /> },
@@ -104,6 +108,7 @@ const router = createBrowserRouter([
           { path: "/admin/sign-in", element: <SignInSettings /> },
           { path: "/admin/email", element: <MailSettings /> },
           { path: "/admin/ai", element: <AiSettings /> },
+          { path: "/admin/setup", element: <SetupHelp /> },
           { path: "*", element: <NotFound /> },
         ],
       },

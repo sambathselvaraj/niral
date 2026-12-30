@@ -14,8 +14,8 @@ export default defineConfig({
         "http://127.0.0.1:8080",
       ]),
     ),
-    // The bundled fonts live outside this folder.
-    fs: { allow: [".", "../assets"] },
+    // The bundled fonts and the user guide live outside this folder.
+    fs: { allow: [".", "../assets", "../docs"] },
   },
   build: { target: "es2023", chunkSizeWarningLimit: 900 },
   test: { environment: "happy-dom" },

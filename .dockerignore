@@ -3,6 +3,7 @@
 !Cargo.lock
 !assets
 !crates
+!docs
 !web
 web/node_modules
 web/dist

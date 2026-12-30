@@ -3,8 +3,10 @@ import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdes
 import { MediaTheme } from "@astryxdesign/core/theme";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpen,
   Bot,
   CalendarClock,
+  CircleHelp,
   FolderClosed,
   History,
   KeyRound,
@@ -100,8 +102,10 @@ export function Layout() {
             {page("/admin/sign-in", "Sign-in", KeyRound)}
             {page("/admin/email", "Email", Mail)}
             {page("/admin/ai", "AI", Sparkles)}
+            {page("/admin/setup", "Setup guide", BookOpen)}
           </SideNavSection>
         )}
+        <SideNavSection title="Support">{page("/help", "Help", CircleHelp)}</SideNavSection>
       </SideNav>
     </MediaTheme>
   );

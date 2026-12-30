@@ -188,6 +188,16 @@ p.loading { color: var(--muted); }
   .unsaved.idle { display: none; }
 }
 
+/* The guides */
+.help { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: start; gap: 40px; }
+.help-text { min-inline-size: 0; }
+.help-text :is(h1, h2, h3) { scroll-margin-block-start: 24px; }
+.help-contents { order: 1; position: sticky; inset-block-start: 24px; max-block-size: calc(100dvh - 48px); overflow-y: auto; }
+@media (max-width: 1000px) {
+  .help { grid-template-columns: minmax(0, 1fr); }
+  .help-contents { order: 0; position: static; max-block-size: 220px; border-block-end: 1px solid var(--line); }
+}
+
 /* AI */
 .sign-in > .wide { inline-size: min(480px, 100%); }
 .end-buttons { justify-content: flex-end; }

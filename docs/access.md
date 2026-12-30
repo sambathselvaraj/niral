@@ -1,0 +1,98 @@
+# Access architecture
+
+Who may do what in Niral, and why it works that way. The [user guide](user-guide.md#who-can-use-a-report) explains how to
+use it.
+
+## In short
+
+- People belong to **groups**.
+- People and groups are invited to a **folder**. Whoever has access to a folder can run its published reports.
+- By default, everyone who runs a report with the same parameters gets the same data. Niral does not filter it.
+- When a report should show different things to different people, its designer adds a **condition** that looks at who
+  runs it.
+
+An installation serves one organization.
+
+## Who may do what
+
+Each account has a role: *Viewer*, *Designer* or *Admin*. Designers can also have *write code*. An invitation
+to a folder has a level, and each level includes the one before:
+
+| Level | Lets a viewer | Also lets a designer |
+| --- | --- | --- |
+| *View* | run published reports | use the shared datasets and files of the folder |
+| *Edit* | nothing more | make, change, preview and schedule reports, datasets and files |
+| *Manage* | nothing more | publish, withdraw and delete reports, and invite people and groups |
+
+The screens call these levels *Can run reports*, *Can design reports* and *Can publish and invite*.
+
+- An invitation covers the folders inside too. The strongest one counts, whether it is the person's own or a group's.
+- Admins can do everything in every folder. Only they manage people, groups, connections, sign-in services, the
+  mail server and top-level folders.
+- Connections can be given to groups as well. Only the designers in the group can use them.
+- A group has a name and members. It has no role, and does not contain other groups.
+
+People who run a report need access only to its folder, not to its connections.
+
+## Conditions on who runs the report
+
+The databases are outside of Niral and do not know its people, so Niral cannot apply its permissions there. The
+designer of a report does that where it is needed. Expressions and dataset scripts can use these, but not the functions of
+a design script:
+
+| Name | Value |
+| --- | --- |
+| `globals.username` | the username, which is unique |
+| `globals.groups` | the names of the person's groups |
+| `globals.user` | the display name. Only for printing, because two people can have the same one |
+
+The server fills these in, and the person running the report cannot change them. Examples:
+
+| Purpose | Where | Condition |
+| --- | --- | --- |
+| Show a component to one group | *Visible* | `="Finance" in globals.groups` |
+| Show people their own rows in one table or chart | its filter | `fields.sales_rep == globals.username` |
+| Show people their own rows in the whole report | the script of the dataset | `r.sales_rep == globals.username` in `rows.filter` |
+
+- **To protect rows, use the script of the dataset.** It applies to everything in the report. A filter covers only its own
+  table or chart, and totals elsewhere still count all rows. Dataset scripts need *write code*. A script that fails stops
+  the run, while a component whose *Visible* condition fails is shown.
+- **A parameter is not protection.** The person running the report chooses its value, also when it has a default.
+- **People with *Edit* can see all the data**, because they can change the condition.
+- **The condition runs after the data is read.** All rows still come from the database and count towards the row limit.
+- **A scheduled report runs as its owner.** Everyone who receives it gets what the owner would see.
+- **Renaming a group** does not change the conditions that name it.
+
+## AI
+
+- **AI tools and the assistant act as the person who uses them**, with the same checks for every step. There is no
+  account for an AI. An admin turns each of them on.
+- A tool gets a token that works only at `/mcp`, and not in the rest of the app. The server keeps only a hash of it.
+  It stops when the person ends it, changes their password or is turned off, and when an admin turns AI tools off.
+- Without *see rows of data*, tools and the assistant get names of columns and layouts, and no values from databases or files.
+- Text in a database or a report can try to give orders to an AI. It can then do harm within the rights of the person, so
+  give out *Manage* and *write code* with that in mind. The assistant can only change the draft on the screen. It cannot
+  save, publish or delete.
+
+## Where it is decided
+
+| What | Where |
+| --- | --- |
+| Level of a person in a folder | the SQL function `folder_access`, used by `need_folder` in `access.rs` |
+| Whether a person may design with a connection | the SQL function `can_use_connection` |
+| SQL, scripts, files and datasets in a report that is saved or previewed | `prepare` in `access.rs` |
+| Who an AI tool works for | `owner` in `ai/access.rs`, for every request |
+| What an AI can do | `ai/tools.rs`, which uses the same checks as the app |
+| What a report knows about the person | `User::person` in `auth.rs`, read at the start of every run |
+
+Rights are read from the database for every request, so changes take effect at once. Results that a person already has
+stay under *My runs* until they expire. The tests `permissions`, `groups`
+and `reports_know_who_runs_them` in `crates/reporter-server/tests/api.rs` cover them.
+
+Designers who had *Edit* before *Manage* existed kept *Edit*. They cannot publish or delete until somebody gives them
+*Manage*, because that also lets them invite others.
+
+## Later, if needed
+
+- Groups from single sign-on.
+- A log of changes to access.

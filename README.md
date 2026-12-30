@@ -10,6 +10,8 @@ The code, settings and Docker names use the plain name `reporter`.
 
 ## Start it
 
+The [setup guide](docs/admin-guide.md) has every step in detail, with sign-in, email and backups. In short:
+
 You need Docker with Compose. The first build compiles everything. If it runs out of memory, set fewer
 jobs with `docker compose build --build-arg JOBS=1`.
 
@@ -37,19 +39,27 @@ Requests that change something are refused from any other address.
 
 ### Keep safe
 
-- **`.env`.** Without the same `REPORTER_SECRET_KEY`, every connection password must be entered again.
+- **`.env`.** Without the same `REPORTER_SECRET_KEY`, every stored password, key and client secret must be entered again.
 - **The database:** `docker compose exec db pg_dump -U reporter reporter > reporter.sql`
 - **The `data` volume**, which holds uploaded files.
 
 ## Make a report
 
+The [user guide](docs/user-guide.md) explains every step, with examples. The app shows it under *Help*.
+The [setup guide](docs/admin-guide.md) is for administrators, who find it under *Manage*, *Setup guide*.
+
 1. **Connections** (admins): add a database and choose who may use it.
-2. **Reports**: make a folder, share it, then choose *New report*.
-3. Add a dataset, and drag it onto the page to get a table. Drag single fields into cells or onto
+2. **People** and **Groups** (admins): add people, and put those who need the same reports in a group.
+3. **Reports**: make a folder, invite people and groups to it, then choose *New report*.
+4. Add a dataset, and drag it onto the page to get a table. Drag single fields into cells or onto
    the page. *Matrix* builds a table whose columns come from the data, and *Chart* draws columns, bars,
    lines or a pie.
-4. *Preview* shows the real PDF. *Publish* makes that version available to viewers. Later saves stay
+5. *Preview* shows the real PDF. *Publish* makes that version available to viewers. Later saves stay
    private until you publish again.
+
+A report that asks for values first shows its layout until it is run, both in *Preview* and when somebody opens the
+published version. Names of fields such as
+`[customer]` stand in for the data, and charts are examples. No data is read for this, and no formulas are shown.
 
 ### Choose data without SQL
 
@@ -86,13 +96,24 @@ never pasted into it. How to use a parameter with several values depends on the 
 
 | | Viewer | Designer | Admin |
 | --- | --- | --- | --- |
-| Run published reports in shared folders | yes | yes | yes |
-| Design reports in folders shared for editing | | yes | yes |
+| Run published reports in folders they are invited to | yes | yes | yes |
+| Design reports in folders where they *can design reports* | | yes | yes |
+| Publish, delete and invite in folders where they *can publish and invite* | | yes | yes |
 | Choose tables of the connections they were given | | yes | yes |
-| Write SQL, report scripts and dataset scripts | | with *write code* | yes |
-| Manage people and connections | | | yes |
+| Write SQL, report scripts, dataset scripts and design scripts | | with *write code* | yes |
+| Manage people, groups, connections and top-level folders | | | yes |
 
-An admin gives designers a connection under *Connections*, *Who can use it*. That lets them see **every table the
+People and **groups** are invited to a folder, which covers the folders inside it too. The strongest access counts, and
+admins need no invitation. A group has no role of its own: viewers in it can only run reports.
+
+Everyone who runs a report with the same values gets the same data. A report can show less to some people with a
+condition on `globals.username` or `globals.groups`. The user guide explains
+[how](docs/user-guide.md#show-people-only-their-own-data), and [the access architecture](docs/access.md) why.
+
+**After an upgrade from a version without groups,** designers keep their folders but can no longer publish or delete
+reports. Give those who should *Can publish and invite* on their folders.
+
+An admin gives designers and groups a connection under *Connections*, *Who can use it*. That lets them see **every table the
 connection's login can read**, also without *write code*, so give the login no more than that. Taking *write code* away
 does not take the connection away.
 
@@ -100,25 +121,51 @@ Designers without a connection can still use database data through **shared data
 
 ### Single sign-on
 
-People can sign in through any provider that supports OpenID Connect, such as Microsoft Entra, Google Workspace,
-Okta or Keycloak.
+People can sign in with **Google Workspace, Microsoft and Zoho**. An admin sets these up under *Manage*, *Sign-in*, without a
+restart. The sign-in page shows a button for each one that is turned on, and for no other.
 
-1. Register Niral there as a *web application* with this redirect address:
+1. Under *Sign-in*, choose *Set up*, and copy the redirect address:
    `https://reports.example.com/api/sso/callback`, with your own `REPORTER_PUBLIC_URL` in front.
-2. Choose there who may use it. Everyone the provider lets through gets an account.
-3. Put the issuer, client ID and client secret in `.env`, with a name for the button, and restart Niral:
+2. Register Niral at the provider as a *web application* with this address.
+3. Enter the client ID, the client secret, and whose accounts may sign in. The
+   [setup guide](docs/admin-guide.md#sign-in-with-google-microsoft-or-zoho) shows where to find each of them:
+
+| Provider | Register at | Who can sign in |
+| --- | --- | --- |
+| Google | [Google Cloud](https://console.cloud.google.com/apis/credentials), *OAuth client ID* | Workspace accounts of your domains, and no private Google accounts |
+| Microsoft | [Microsoft Entra](https://entra.microsoft.com), *App registrations* | accounts of your tenant, guests included. Limit it further in Entra |
+| Zoho | [Zoho API Console](https://api-console.zoho.com/), *Server-based Applications* | accounts with a confirmed email address at your domains |
+
+- **Only admins** can see or change these settings. The client secret is encrypted with `REPORTER_SECRET_KEY`
+  (XChaCha20-Poly1305) before it is stored, and is never shown again, not even to admins. The client ID is not secret: every
+  browser that signs in sees it.
+- **Zoho does not say which organization an account belongs to,** so the email address decides. Somebody who leaves could keep
+  a Zoho account with that address, so turn them off under *People* too. Choose the data center where your organization's
+  accounts are. Accounts in another one cannot sign in.
+- **Microsoft secrets expire.** Enter the new one under *Sign-in* before that.
+- **Turning a service off** stops new sign-ins at once. People who are signed in stay so for up to 12 hours.
+
+**Any other provider** with OpenID Connect, such as Okta or Keycloak, can be added in `.env`, followed by a restart. There can
+be one, besides those above. `REPORTER_OIDC_NAME` is the name on its button:
 
 | Provider | `REPORTER_OIDC_ISSUER` |
 | --- | --- |
-| Microsoft Entra | `https://login.microsoftonline.com/TENANT-ID/v2.0`, with your own tenant ID and not `common` |
-| Google Workspace | `https://accounts.google.com`, and set `REPORTER_OIDC_GOOGLE_DOMAINS` |
 | Okta | `https://YOUR-COMPANY.okta.com` |
 | Keycloak | `https://KEYCLOAK/realms/YOUR-REALM` |
 
-- **New people** become viewers who see no folders until someone shares one. An admin can change their role under
-  *People*.
+Google and Microsoft that were set up this way keep working. To move one to *Sign-in*, use the same client ID there, so that
+everyone keeps their account, and remove it from `.env`.
+
+For all of them:
+
+- **New people** become viewers who see no folders until someone invites them or an admin adds them to a group. An
+  admin can change their role under *People*.
+- **Usernames come from the provider,** and can be email addresses. Some providers let people choose them, and reports can
+  decide by username what to show. So check the username under *People* before you invite somebody new.
 - **People who already have a password** sign in with it once, choose their name in the menu, and then *Connect*.
   Niral never matches accounts by name or email address, because those can be changed at some providers.
+- **Everyone should use the same service each time.** With another one, they are told that their username is already in use,
+  or get a second, empty account if their username is different there.
 - **If someone uses single sign-on before connecting,** they get a second, empty account. An admin opens that account
   under *People*, chooses *Remove single sign-on*, sets any password and turns it off. After that, *Connect* works.
 - **Keep the registration at the provider.** Microsoft Entra gives everyone a new identity when Niral is registered
@@ -193,7 +240,8 @@ A value that starts with `=` is an expression, written in [Rhai](https://rhai.rs
 | --- | --- |
 | `fields.name`, `fields["Unit Price"]` | a column of the current row |
 | `params.name` | a parameter |
-| `globals.run_at`, `.report_name`, `.user` | facts about this run |
+| `globals.run_at`, `.report_name`, `.user` | facts about this run. `user` is the name to print |
+| `globals.username`, `.groups` | who runs the report, for conditions such as `"Finance" in globals.groups` |
 | `globals.page`, `.total_pages` | page numbers, only in page headers and footers |
 | `sum(x)`, `avg`, `min`, `max`, `count()`, `count_distinct`, `first`, `last` | a summary of the current group |
 | `sum(x, "Region")` | the same for a named group or dataset |
@@ -228,6 +276,97 @@ rows.filter(|r| r.status != "cancelled")
 ```
 
 Scripts cannot reach files, the network or other scripts, and are stopped when they run too long.
+
+## Design a report with a script
+
+Every report has a script that makes it. *Script*, next to *Design*, shows it, and it follows every change you make by
+drag and drop. For full control, choose **Edit as script** and write it yourself. This needs *write code*.
+
+From then on the script makes the report, and drag and drop is turned off for it. **Turn back into drag and drop** goes
+on with what the script made with the values of your last preview. Its loops and conditions are lost, and text it took
+from the rows no longer changes with them.
+
+This one gives each customer a page with two tables:
+
+```rust
+// Declared when the report is saved.
+report.add_parameter(#{ name: "year", type: "integer", label: "Year", "default": 2026 });
+report.add_dataset(#{ name: "Sales", source: #{
+    type: "manual",
+    columns: [#{ name: "customer", type: "text" }, #{ name: "item", type: "text" }, #{ name: "amount", type: "decimal" }],
+    rows: [["Anna", "Paper", 12.5], ["Ben", "Ink", 30], ["Anna", "Pens", 7]],
+} });
+
+// Runs every time the report runs.
+fn layout(report, params, data) {
+    let y = 0;
+    for customer in data.Sales.distinct("customer") {
+        let own = data.Sales.matching("customer", customer);
+        report.body.add(#{ type: "text", y: y, width: mm(180), height: mm(10), new_page: true,
+            text: `${customer} in ${params.year}: ${own.len()} sales`, style: #{ size: 16, bold: true } });
+        report.body.add(table(y + mm(12), customer, "item", "fields.item"));
+        report.body.add(table(y + mm(30), customer, "total", "sum(fields.amount)"));
+        y += mm(50);
+    }
+}
+
+fn table(y, customer, name, value) {
+    #{ type: "tablix", name: name + " " + customer, y: y, width: mm(80), height: mm(7),
+       dataset: "Sales", filter: expr("fields.customer == " + quoted(customer)),
+       columns: [mm(80)],
+       rows: [#{ height: mm(7), cells: [#{ content: #{ type: "text", text: expr(value) } }] }],
+       row_groups: [if name == "total" { #{} } else { #{ group: #{ name: "Rows " + customer } } }] }
+}
+```
+
+**At the top** go parameters, datasets, `report.page` and `report.locale`. This part runs when the report is saved and
+sees no values and no rows. Its `today()` is the day of saving. For a parameter that follows the date, write
+`"default": expr("today()")`.
+
+**`layout`** runs every time and fills `report.page_header`, `report.body` and `report.page_footer`.
+
+| Write | To get |
+| --- | --- |
+| `report.body.add(#{ type: "text", … })` | a component: `text`, `tablix` (tables and matrices), `chart`, `image`, `barcode`, `line` or `rectangle` |
+| `report.page_header.height = mm(20)` | the height of a section. The body grows by itself |
+| `mm(12.5)` | a length. All lengths and positions need it |
+| `new_page: true` | this component, and everything at or below its top, on a new page. Only in the body |
+| `params.year` | the value of a parameter |
+| `data.Sales`, `data["My rows"]` | the rows of a dataset, for `for row in …`, `[0]`, `.len()` and `.is_empty()` |
+| `.distinct("customer")` | each different value once |
+| `.matching("customer", value)` | the rows with this value |
+| `expr("sum(fields.amount)")` | an [expression](#expressions) that is worked out while the page is filled. It can call the script's functions |
+| `quoted(value)` | a value as part of such an expression |
+
+- **Only `expr` makes an expression.** All other text is printed as it is, even when it starts with `=`. So a parameter or
+  a name in the database can never run as code.
+- **Property names** are those of the saved report. To look one up, design the component by drag and drop and open
+  *Script*. A name that does not exist is reported with its line.
+- **Mistakes in `layout`** show up in *Preview*, because it needs the rows. A script with a mistake at the top, or that
+  cannot be read at all, cannot be saved.
+- **Before a report is run**, its layout is shown with one made-up row in each dataset, and every field has a name such as
+  `[customer]` for a value. Comparing it with `==`, `<` or `>` is never true, so parts that depend on that are left out.
+  A script that cannot work with it, for example `if row.paid { … }`, only gets the request to fill in the values.
+- **An image** has to be named by its id in the script. The list next to the script
+  inserts it, and also datasets on your connections.
+
+## Build reports with AI
+
+An admin turns these on under *AI*. Both are off at first, and work with the rights of the person who uses them.
+
+- **MCP server.** Claude Code, Codex, Antigravity and other tools can create, edit, script, preview, publish and delete
+  reports. They connect to `/mcp`, with a browser sign-in (OAuth) or an API key made under *AI tools*:
+
+  ```sh
+  claude mcp add --transport http niral https://reports.example.com/mcp
+  claude mcp login niral
+  ```
+
+- **Assistant in the designer.** Builds and changes the open report by conversation, with undo and *Revert to last saved
+  version*. It uses an API key from Anthropic, OpenAI or Google, or Amazon Bedrock.
+
+The [setup guide](docs/admin-guide.md#turn-on-ai) says what each needs and what is sent to the provider, and the
+[user guide](docs/user-guide.md#build-reports-with-ai) how to use them.
 
 ## Charts
 
@@ -300,24 +439,17 @@ or once a month. Choose the clock next to a report. *Schedules* in the menu show
 - Times follow the clock of the chosen time zone, also when it changes to summer time.
 - After five failures in a row a schedule pauses. If the server was off, a missed report is sent once.
 
-To set it up, give the server a mail account:
+To set it up, an admin enters a mail account under *Email*. Niral tries it before saving, and stores the password
+encrypted. The [setup guide](docs/admin-guide.md#send-reports-by-email) has the values for Google, Microsoft and Zoho.
 
-```sh
-REPORTER_SMTP_HOST=smtp.example.com
-REPORTER_SMTP_USER=reports@example.com
-REPORTER_SMTP_PASSWORD=...
-REPORTER_MAIL_FROM="Reports <reports@example.com>"
-REPORTER_MAIL_DOMAINS=example.com
-```
-
-**Set `REPORTER_MAIL_DOMAINS`.** Without it, designers can send reports to any address in the world.
+**Fill in *Allowed domains*.** Without it, designers can send reports to any address in the world.
 
 ## Settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `REPORTER_DATABASE_URL` | required | PostgreSQL database for Niral's own data |
-| `REPORTER_SECRET_KEY` | required | encrypts stored connection passwords |
+| `REPORTER_SECRET_KEY` | required | encrypts stored passwords, such as those of connections and the mail account, and the client secrets of sign-in services |
 | `REPORTER_PUBLIC_URL` | `http://localhost:8080` | the address people type |
 | `REPORTER_LISTEN` | `127.0.0.1:8080` | where the server listens |
 | `REPORTER_DATA_DIR` | `data` | uploaded files and finished reports |
@@ -328,41 +460,36 @@ REPORTER_MAIL_DOMAINS=example.com
 | `REPORTER_RUN_TIMEOUT_SECONDS` | `120` | longest time for one report |
 | `REPORTER_KEEP_OUTPUT_HOURS` | `24` | how long finished reports are kept |
 | `REPORTER_MAX_ROWS` | `100000` | most rows in one dataset |
-| `REPORTER_SMTP_HOST` | | mail server; without it there are no schedules |
-| `REPORTER_SMTP_SECURITY` | `starttls` | `starttls`, `tls`, or `none` for a server on the same machine |
-| `REPORTER_SMTP_PORT` | `587`, `465`, `25` | depends on the security |
-| `REPORTER_SMTP_USER`, `REPORTER_SMTP_PASSWORD` | | the mail account, if the server needs one |
+| `REPORTER_CLAUDE_CODE` | | path of `claude`, to [try the assistant](docs/admin-guide.md#turn-on-ai) with your own sign-in |
 | `REPORTER_SMTP_CA_FILE` | | certificate of a private authority the mail server uses, as PEM |
-| `REPORTER_MAIL_FROM` | required for mail | the sender |
-| `REPORTER_MAIL_DOMAINS` | any | domains reports may be sent to, separated by commas |
-| `REPORTER_MAIL_MAX_MB` | `15` | largest file to send |
-| `REPORTER_OIDC_ISSUER` | | the identity provider; without it people sign in with a password only |
+| `REPORTER_OIDC_ISSUER` | | one more provider, besides those set up under *Sign-in* |
 | `REPORTER_OIDC_CLIENT_ID`, `REPORTER_OIDC_CLIENT_SECRET` | required with an issuer | how the provider knows Niral |
 | `REPORTER_OIDC_NAME` | `single sign-on` | what the sign-in button calls it |
 | `REPORTER_OIDC_GOOGLE_DOMAINS` | required with Google | Workspace domains that may sign in, separated by commas |
 | `REPORTER_OIDC_CA_FILE` | | certificate of a private authority the provider uses, as PEM |
 
-With Docker, Compose sets the first six and passes on the limits, mail and sign-on settings from `.env`, where the secret
+With Docker, Compose sets the first six and passes on the limits and sign-on settings from `.env`, where the secret
 key and public address are set too. For more fonts, SQLite folders or a private certificate, add
 the variable and a volume to the `app` service.
 
 ## Limits
 
-- One identity provider for single sign-on. Its groups do not set roles here.
+- An account can be connected to one sign-in service at a time. Groups there set neither roles nor groups here.
 - A table cannot contain another table. Many invoices can be printed in one run by grouping one table
-  by invoice with a page break, but not when each invoice needs two separate tables.
+  by invoice with a page break. When each invoice needs several tables, use a [design script](#design-a-report-with-a-script).
+- A design script can add up to 10,000 components to a report.
 - Script limits apply to each value, not to memory in total. Give *write code* only to people you trust.
 - Only Latin fonts are bundled. Add others with `REPORTER_FONTS_DIR`. A run warns about characters it
   could not print.
 
 ## Development
 
-You need Rust 1.92 or later, Node.js 22.22 or later, and Docker for the database.
+You need Rust 1.94.1 or later, Node.js 22.22 or later, and Docker for the database.
 
 ```sh
 docker compose up -d db
 export REPORTER_DATABASE_URL=postgres://reporter:reporter-dev@127.0.0.1:5460/reporter
-export REPORTER_SECRET_KEY=$(openssl rand -base64 32)   # keep it, or saved passwords are lost
+export REPORTER_SECRET_KEY=$(openssl rand -base64 32)   # keep it, or saved passwords and client secrets are lost
 export REPORTER_PUBLIC_URL=http://localhost:5173
 cargo run -p reporter-server -- create-admin yourname
 cargo run -p reporter-server
@@ -398,7 +525,8 @@ cd web && npm run theme
 ```
 
 The name people see is in `web/src/brand.ts` and the title of `web/index.html`. The logo is drawn by
-`Registration` in `web/src/ui/index.tsx`, and the browser icon is `web/public/icon.svg`.
+`Logo` in `web/src/ui/index.tsx`. The browser icon, `web/public/icon.svg`, is a simpler drawing that stays sharp when
+small. Files for use elsewhere, with and without the name, are in `docs/logo`.
 
 After changing a Rust type that the web app uses, update `web/src/generated`:
 

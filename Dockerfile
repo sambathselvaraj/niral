@@ -3,6 +3,7 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY assets/fonts /src/assets/fonts
+COPY docs /src/docs
 COPY web ./
 RUN npm run build
 
