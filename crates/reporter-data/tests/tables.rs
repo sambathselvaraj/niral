@@ -298,7 +298,16 @@ async fn check(database: &Database) {
         query["tables"][0]["name"] = json!(name);
         let message = database.rows(query, &params).await.unwrap_err().to_lowercase();
         let missing = ["does not exist", "doesn't exist", "no such table", "invalid object name"];
-        assert!(missing.iter().any(|m| message.contains(m)), "{name}: {message}");
+        // MySQL does not tell users who may read only some tables which others exist, and no
+        // name may end with a space there.
+        let refused = ["select command denied to user", "incorrect table name"];
+        let answer = message.lines().next().unwrap();
+        let whole = answer.contains(&name.to_lowercase());
+        assert!(
+            missing.iter().any(|m| message.contains(m))
+                || whole && refused.iter().any(|m| answer.contains(m)),
+            "{name}: {message}"
+        );
     }
     let mut query = orders(database, json!([]));
     query["columns"][0]["column"] = json!("no such column");
