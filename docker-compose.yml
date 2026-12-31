@@ -1,7 +1,9 @@
-# `docker compose up -d` starts Reporter and its database.
+# `docker compose up -d` starts Niral and its database.
+# `docker compose up -d --build` does too, but compiles Niral from this folder first.
 # `docker compose up -d db` starts only the database, for development and tests.
 services:
   app:
+    image: ghcr.io/sambathselvaraj/niral:0.1.0
     build: .
     depends_on:
       db:

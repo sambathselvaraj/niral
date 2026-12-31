@@ -4,6 +4,8 @@
 !assets
 !crates
 !docs
+!LICENSE
+!scripts
 !web
 web/node_modules
 web/dist

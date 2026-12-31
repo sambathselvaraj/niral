@@ -14,22 +14,14 @@ The code, settings and Docker names use the plain name `reporter`.
 
 The [setup guide](docs/admin-guide.md) has every step in detail, with sign-in, email and backups. In short:
 
-You need Docker with Compose. The first build compiles everything. If it runs out of memory, set fewer
-jobs with `docker compose build --build-arg JOBS=1`.
+You need Docker with Compose, on a 64-bit Intel, AMD or ARM computer. In a new folder:
 
 ```sh
-cp .env.example .env
-```
-
-Fill in two values in `.env`, each with its own output from `openssl`, before the first start:
-
-| Setting | Command |
-| --- | --- |
-| `REPORTER_DB_PASSWORD` | `openssl rand -hex 24` |
-| `REPORTER_SECRET_KEY` | `openssl rand -base64 32` |
-
-```sh
-docker compose up -d --build
+curl -fLO https://github.com/sambathselvaraj/niral/releases/latest/download/docker-compose.yml
+# Makes the two keys, unless there are some already.
+[ -e .env ] || (umask 077; { echo "REPORTER_DB_PASSWORD=$(openssl rand -hex 24)"
+  echo "REPORTER_SECRET_KEY=$(openssl rand -base64 32)"; } > .env)
+docker compose up -d
 docker compose exec app reporter-server create-admin yourname   # asks for a password
 ```
 
@@ -503,6 +495,9 @@ the variable and a volume to the `app` service.
 
 ## Development
 
+To run your own changes in Docker, use `docker compose up -d --build` in a clone. It compiles everything, and without `--build`
+Compose downloads the release instead. If it runs out of memory, set fewer jobs with `docker compose build --build-arg JOBS=1`.
+
 You need Rust 1.94.1 or later, Node.js 22.22 or later, and Docker for the database.
 
 ```sh
@@ -529,6 +524,14 @@ MySQL, MariaDB and SQL Server are ignored unless asked for. `databases.rs` and `
 
 GitHub runs all of these for every push, also on MySQL, MariaDB and SQL Server, and builds and starts the Docker image. The steps
 are in `.github/workflows/checks.yml`.
+
+To release a version:
+
+1. Set it in `Cargo.toml`, `web/package.json` and `docker-compose.yml`, run `cargo check` and `npm install` to update the lock files,
+   and describe it in `CHANGELOG.md`. `scripts/release-notes.sh 0.1.0` says what is missing.
+2. When the checks of that commit on `main` have passed, tag it: `git tag -a v0.1.0 -m "Release v0.1.0"`, and push the tag.
+3. GitHub builds the image for both kinds of processors, starts each, publishes them, and drafts the release. Read the draft, and
+   publish it.
 
 | Folder | Contents |
 | --- | --- |

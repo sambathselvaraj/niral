@@ -1,0 +1,28 @@
+# Changes
+
+What each version of Niral brings. Before you update, make a
+[backup](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#backups).
+
+## 0.1.0
+
+The first release. Niral is a web app for designing reports and producing them as PDF, Excel and CSV, on your own server.
+
+- **Design** by drag and drop on a page of the real size, or with a script. Tables, matrices, charts, barcodes, and expressions in
+  any property.
+- **Data** from PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, uploaded CSV, Excel and JSON files, or rows typed in by hand. Choose
+  tables from a list, or write SQL.
+- **Send reports by email** on a schedule, to everyone or to each person with their own values. Works with ordinary mail servers, and
+  with Microsoft 365 without a password.
+- **People, groups and folders** decide who may see, design and publish. Sign in with a password, Google, Microsoft, Zoho or another
+  OpenID Connect provider.
+- **Run reports from other programs** with API keys.
+- **Import reports from SSRS** (RDL files). Niral lists what it could not take over.
+- **Build reports with AI,** with the assistant in the designer or with your own AI tools. Off until an administrator turns it on.
+
+**To install it,** follow the [setup guide](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#install-niral). The
+image runs on 64-bit Intel, AMD and ARM servers.
+
+**Good to know**
+
+- This is a first version. The format of reports and the API can still change, and these notes will say so.
+- Sending through Microsoft 365 without a password was tested with a stand-in for Microsoft, and not yet with a real mailbox.

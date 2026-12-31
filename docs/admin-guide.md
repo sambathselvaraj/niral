@@ -37,37 +37,39 @@ code repository.
 
 ## Install Niral
 
-You need a server with Docker and Compose, and a copy of the Niral folder on it. Run all commands in that folder.
+You need a server with Docker and Compose, and a 64-bit Intel, AMD or ARM processor.
 
-**1. Make the settings file.**
+**1. Make a folder for Niral,** and get the file that describes it to Docker. Run all later commands in this folder too.
 
 ```sh
-cp .env.example .env
-chmod 600 .env
+mkdir niral && cd niral
+curl -fLO https://github.com/sambathselvaraj/niral/releases/latest/download/docker-compose.yml
 ```
 
-**2. Fill in two values in `.env`,** each with its own output:
+**2. Make the settings file `.env`** with a database password and a secret key. This does nothing if there is one already:
 
-| Setting | Command that makes it |
-| --- | --- |
-| `REPORTER_DB_PASSWORD` | `openssl rand -hex 24` |
-| `REPORTER_SECRET_KEY` | `openssl rand -base64 32` |
+```sh
+[ -e .env ] || (umask 077; {
+  echo "REPORTER_DB_PASSWORD=$(openssl rand -hex 24)"
+  echo "REPORTER_SECRET_KEY=$(openssl rand -base64 32)"
+} > .env)
+```
 
 - **Set the database password before the first start.** Changing it here later does not change it in the database.
 - **Keep a copy of the secret key** in a password manager. It encrypts the passwords of connections and the client
   secrets of sign-in services. Without it, all of them have to be entered again.
 
-**3. Start it, and make the first administrator.** The first start takes a while, because everything is compiled.
+**3. Start it, and make the first administrator.**
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose exec app reporter-server create-admin yourname
 ```
 
-The second command asks for a password of at least 10 characters. Then open <http://localhost:8080> on the server and
+The second command asks for a password of at least 10 characters. Then open [localhost:8080](http://localhost:8080) on the server and
 sign in.
 
-- **Out of memory while building?** Run `docker compose build --build-arg JOBS=1` first.
+- **Keep the name of the folder.** Docker names the stored data after it, and starts empty under another name.
 - **After every change of `.env`,** run `docker compose up -d` again.
 - **Keep this administrator and its password,** also when everyone uses single sign-on. It is your way in when that does
   not work.
@@ -449,12 +451,13 @@ mkdir -p -m 700 ~/niral-backup
 docker compose exec -T db pg_dump -U reporter reporter > ~/niral-backup/reporter.sql   # people, folders, reports, settings
 docker compose exec -T app tar -C /data -cf - . > ~/niral-backup/data.tar              # uploaded files
 cp .env ~/niral-backup/env                                                             # the keys
+cp docker-compose.yml ~/niral-backup/                                                  # the version
 ```
 
 The copies hold secrets. Keep them out of the Niral folder, store them like passwords, and move them to another computer.
 
-**To bring everything back** on a new server, put `env` from the backup in the Niral folder as `.env`, and run
-`docker compose up -d --build`. Then run the commands below. On a server in use, they replace everything in the database.
+**To bring everything back** on a new server, make a Niral folder with `docker-compose.yml` from the backup and `env` as
+`.env`, and run `docker compose up -d`. Then run the commands below. On a server in use, they replace everything in the database.
 
 ```sh
 docker compose exec -T app tar -C /data -xf - < ~/niral-backup/data.tar
@@ -467,9 +470,15 @@ docker compose start app
 
 ## Update Niral
 
+The bottom of this page shows the version that is running. The [release
+notes](https://github.com/sambathselvaraj/niral/releases) say what is new.
+
 1. Make a [backup](#backups).
-2. Get the new version of the Niral folder.
-3. Run `docker compose up -d --build`, and ask people to load the page again.
+2. Get the new `docker-compose.yml` in the Niral folder, as when [installing](#install-niral). If you changed yours, make the changes
+   again.
+3. Run `docker compose up -d`, and ask people to load the page again.
+
+If you have a clone of the repository instead, check out the tag of the new version in step 2.
 
 The database is changed for the new version when it starts. **The old version does not start with it any more,** so
 going back means bringing the backup back too.
