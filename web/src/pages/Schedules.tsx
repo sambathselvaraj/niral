@@ -8,6 +8,7 @@ import { shortDate, useUser } from "../session";
 import type { Schedule } from "../types";
 import { Button, ConfirmDialog, Empty, ErrorNote, IconButton, List, ListRow, Tag, useTitle } from "../ui";
 import { notify } from "../ui/announce";
+import { DeliveriesDialog } from "./DeliveriesDialog";
 import { ScheduleDialog, useMail } from "./ScheduleDialog";
 import { describeTiming } from "./timing";
 
@@ -17,6 +18,14 @@ const RESULTS: Record<string, [string, "plain" | "on" | "changed" | "bad"]> = {
   partial: ["Sent to some", "changed"],
   failed: ["Failed", "bad"],
 };
+
+/** How far the copies got, where everybody gets their own. */
+function progress(s: Schedule) {
+  const all = s.copies_sent + s.copies_missed + s.copies_waiting;
+  if (!s.copies || !s.last_status) return null;
+  if (all > 0) return `${s.copies_sent} of ${all} copies sent`;
+  return s.last_status === "sent" ? "Nobody was on the list" : null;
+}
 
 export function Schedules() {
   useTitle("Schedules");
@@ -29,6 +38,8 @@ export function Schedules() {
     refetchOnMount: "always",
   });
   const [changing, setChanging] = useState<Schedule | null>(null);
+  const [sending, setSending] = useState<Schedule | null>(null);
+  const [looking, setLooking] = useState<Schedule | null>(null);
   const [deleting, setDeleting] = useState<Schedule | null>(null);
   const act = (work: Promise<unknown>) =>
     void work.then(() => schedules.refetch()).catch((e: unknown) => notify(errorText(e), true));
@@ -69,7 +80,9 @@ export function Schedules() {
                   <>
                     {s.report}
                     <p className="hint">
-                      {FORMATS[s.format]} to {s.recipients.join(", ")}
+                      {s.copies
+                        ? `${FORMATS[s.format]} to each person in ${s.copies.dataset}`
+                        : `${FORMATS[s.format]} to ${s.recipients.join(", ")}`}
                       {!s.mine && `, by ${s.owner}`}
                     </p>
                     {failing &&
@@ -84,19 +97,25 @@ export function Schedules() {
                   describeTiming(s.timing),
                   <>
                     <Tag tone={tone}>{result}</Tag>
+                    {progress(s) && <p className="hint">{progress(s)}</p>}
                     {s.last_run_at && <p className="hint">{shortDate(s.last_run_at)}</p>}
                   </>,
                   s.enabled ? shortDate(s.next_run_at) : <Tag>Paused</Tag>,
                 ]}
                 actions={
                   <>
+                    {s.copies_sent + s.copies_missed + s.copies_waiting > 0 && (
+                      <Button kind="quiet" label={`Who got ${s.report}`} onClick={() => setLooking(s)}>
+                        Who got it
+                      </Button>
+                    )}
                     {s.mine && mail.data?.available && (
                       <>
                         <Button
                           kind="quiet"
                           label={`Send ${s.report} now`}
                           disabled={s.last_status === "running"}
-                          onClick={() => act(api.post(`/schedules/${s.id}/send`))}
+                          onClick={() => (s.copies ? setSending(s) : act(api.post(`/schedules/${s.id}/send`)))}
                         >
                           Send now
                         </Button>
@@ -134,6 +153,26 @@ export function Schedules() {
           schedule={changing}
           onClose={() => setChanging(null)}
         />
+      )}
+      {looking && (
+        <DeliveriesDialog
+          schedule={list.find((s) => s.id === looking.id) ?? looking}
+          onChange={() => void schedules.refetch()}
+          onClose={() => setLooking(null)}
+        />
+      )}
+      {sending && (
+        <ConfirmDialog
+          title={`Send ${sending.report} to everybody now?`}
+          action="Send to everybody"
+          onClose={() => setSending(null)}
+          onConfirm={() => api.post(`/schedules/${sending.id}/send`).then(() => schedules.refetch())}
+        >
+          <p>
+            Each person in {sending.copies?.dataset} gets an email, also if they got one before. To send only what
+            failed, choose “Who got it”.
+          </p>
+        </ConfirmDialog>
       )}
       {deleting && (
         <ConfirmDialog

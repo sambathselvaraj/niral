@@ -437,6 +437,9 @@ or once a month. Choose the clock next to a report. *Schedules* in the menu show
 
 - A schedule runs with its owner's rights. They are checked again every time, so it stops when the owner
   loses access or the report is withdrawn. Admins see all schedules and can pause or delete them.
+- Everybody gets the same file, or each person on a list gets a copy with their own values, such as each customer their
+  own statement. One doubtful row stops all of it, and a log shows who got theirs. See the
+  [user guide](docs/user-guide.md#send-everyone-their-own-copy).
 - Values nobody set follow the report. With a default such as `=today()`, each run gets the current date.
 - Times follow the clock of the chosen time zone, also when it changes to summer time.
 - After five failures in a row a schedule pauses. If the server was off, a missed report is sent once.

@@ -11,16 +11,22 @@ use reporter_server::auth::Role;
 use reporter_server::schedules::tick;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 #[derive(Default)]
 struct Inbox {
     /// Who each message was for, and the message.
     mails: Mutex<Vec<(String, String)>>,
     delayed: Mutex<HashSet<String>>,
+    /// Puts everybody off, as a server with trouble of its own does.
+    away: AtomicBool,
+    /// Lets the message to `slow@` go on.
+    go_on: Notify,
 }
 
 impl Inbox {
@@ -35,7 +41,7 @@ impl Inbox {
     }
 }
 
-/// Refuses `bad@` for good, and `busy@` the first time.
+/// Refuses `bad@` for good, and `busy@` the first time. `slow@` waits for the test.
 async fn talk(stream: TcpStream, inbox: Arc<Inbox>) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
@@ -47,7 +53,12 @@ async fn talk(stream: TcpStream, inbox: Arc<Inbox>) -> std::io::Result<()> {
             "250-test\r\n250 8BITMIME"
         } else if command.starts_with("RCPT TO:") {
             to = line[9..].split('>').next().unwrap().to_owned();
-            if to.starts_with("bad@") {
+            if to.starts_with("slow@") {
+                inbox.go_on.notified().await;
+            }
+            if inbox.away.load(Ordering::SeqCst) {
+                "450 come back later"
+            } else if to.starts_with("bad@") {
                 "550 no such person"
             } else if to.starts_with("busy@") && inbox.delayed.lock().unwrap().insert(to.clone()) {
                 "451 come back later"
@@ -428,4 +439,354 @@ async fn admins_set_up_the_mail_server() {
     set_up_mail(&s.admin, false, account, None).await.refused(WRONG, "cannot be read");
     set_up_mail(&s.admin, false, json!(null), None).await.ok();
     assert_eq!(stored().await, None);
+}
+
+const ORDERS: [[&str; 2]; 4] =
+    [["north", "n-1"], ["south", "s-1"], ["north", "n-2"], ["west", "w-1"]];
+
+/// Shows the orders of one customer, and those of everybody when none is given.
+fn statement(people: Value) -> Value {
+    let columns = |names: [&str; 2]| names.map(|name| json!({"name": name, "type": "text"}));
+    let mut statement = report(
+        "Statement",
+        json!([
+        {"name": "people", "source": {"type": "manual", "rows": people,
+            "columns": columns(["mail", "customer"])}},
+        {"name": "orders", "source": {"type": "manual", "rows": ORDERS,
+            "columns": columns(["customer", "number"])}}]),
+    );
+    statement["parameters"] = json!([
+        {"name": "customer", "type": "text", "default": "all"},
+        {"name": "top", "type": "integer", "default": 3}]);
+    statement["body"]["items"] = json!([{"type": "tablix", "name": "T", "x": 0, "y": 0,
+        "width": 20000, "height": 6000, "dataset": "orders", "columns": [20000],
+        "filter": "params.customer == \"all\" || fields.customer == params.customer",
+        "row_groups": [{"group": {"name": "Row"}}],
+        "rows": [{"height": 6000, "cells": [
+            {"content": {"type": "text", "text": "=fields.number"}}]}]}]);
+    statement
+}
+
+fn copies() -> Value {
+    let mut form = form(json!([]));
+    form["format"] = "csv".into();
+    form["copies"] = json!({"dataset": "people", "address": "mail",
+                            "params": {"customer": "customer"}});
+    form
+}
+
+/// Who got which orders.
+fn received(inbox: &Inbox) -> Vec<(String, String)> {
+    let content = |mail: &str| {
+        let attached = mail.split("Content-Type: text/csv").nth(1).unwrap();
+        let encoded = attached.split("\n\n").nth(1).unwrap().split("--").next().unwrap();
+        let bytes = STANDARD.decode(encoded.replace('\n', "")).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        text.trim_start_matches('\u{feff}').split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut got: Vec<_> = inbox.take().into_iter().map(|(to, mail)| (to, content(&mail))).collect();
+    got.sort();
+    got
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
+}
+
+impl Setup {
+    /// Publishes the statement with these people on its list.
+    async fn people(&self, people: Value) {
+        let path = format!("/reports/{}", self.report);
+        let version = self.owner.get(&path).await.ok()["latest_version"].clone();
+        let form = json!({"base_version": version, "definition": statement(people)});
+        self.owner.put(&path, form).await.ok();
+        let version = version.as_i64().unwrap() + 1;
+        self.owner.put(&format!("{path}/published"), json!({"version": version})).await.ok();
+    }
+
+    /// The addresses and how far each got.
+    async fn log(&self, id: &str) -> Vec<(String, String)> {
+        let log = self.owner.get(&format!("/schedules/{id}/deliveries")).await.ok();
+        let of = |d: &Value| (text(&d["address"]), text(&d["status"]));
+        log.as_array().unwrap().iter().map(of).collect()
+    }
+
+    async fn until(&self, done: impl AsyncFn() -> bool) {
+        for _ in 0..400 {
+            if done().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("it never happened: {}", self.state().await);
+    }
+
+    async fn finished(&self) {
+        self.until(async || self.state().await["last_status"] != "running").await;
+    }
+}
+
+#[tokio::test]
+async fn everyone_gets_only_their_own_copy() {
+    let s = setup("own_copy").await;
+    s.people(json!([
+        ["n@example.com", "north"],
+        [" S@example.com ", "south"],
+        ["n@EXAMPLE.com", "north"],
+        ["n@example.com", "west"],
+        ["bad@example.com", "west"]
+    ]))
+    .await;
+
+    // What will be sent can be looked at first, and tried out on oneself.
+    let names = s.owner.get(&format!("/reports/{}/datasets", s.report)).await.ok();
+    assert_eq!(names, json!(["people", "orders"]));
+    let path = format!("/reports/{}/copies", s.report);
+    let start = json!({"copies": {"dataset": "people", "address": "", "params": {}}});
+    let list = s.owner.post(&path, start).await.ok();
+    assert_eq!(list, json!({"columns": ["mail", "customer"], "copies": [], "problems": []}));
+    let list = s.owner.post(&path, copies()).await.ok();
+    assert_eq!(list["problems"], json!([]));
+    let expected = [
+        ("n@example.com", "north"),
+        ("S@example.com", "south"),
+        ("n@example.com", "west"),
+        ("bad@example.com", "west"),
+    ]
+    .map(|(a, c)| json!({"address": a, "params": {"customer": c}}));
+    assert_eq!(list["copies"], json!(expected));
+    let mut test = copies();
+    (test["to"], test["copy"]) = ("me@example.com".into(), 1.into());
+    // The value for everybody does not win over the one from the list.
+    test["params"] = json!({"customer": "all"});
+    s.owner.post(&format!("{path}/test"), test.clone()).await.ok();
+    assert!(s.inbox.mails.lock().unwrap()[0].1.contains("the copy for S@example.com"));
+    assert_eq!(received(&s.inbox), pairs(&[("me@example.com", "s-1")]));
+    for (field, value, why) in [
+        ("to", json!("me@evil.org"), "may not be sent"),
+        ("copy", json!(4), "the list has changed"),
+    ] {
+        let mut wrong = test.clone();
+        wrong[field] = value;
+        let reply = s.owner.post(&format!("{path}/test"), wrong).await;
+        assert!(String::from_utf8_lossy(&reply.bytes).contains(why), "{}", reply.json());
+    }
+
+    let mut order = copies();
+    order["params"] = json!({"customer": "all"});
+    let id = s.add(order).await;
+    assert_eq!(s.state().await["params"], json!({}));
+    let due = s.due().await;
+    assert_eq!(s.tick(due).await, 1);
+    let own =
+        pairs(&[("S@example.com", "s-1"), ("n@example.com", "n-1 n-2"), ("n@example.com", "w-1")]);
+    assert_eq!(received(&s.inbox), own);
+    let state = s.state().await;
+    let counts = ["copies_sent", "copies_missed", "copies_waiting"].map(|c| state[c].clone());
+    assert_eq!((&state["last_status"], counts), (&json!("partial"), [3, 1, 0].map(Value::from)));
+    assert!(text(&state["last_error"]).contains("1 of 4"), "{state}");
+    assert_eq!(s.owner.get("/runs").await.ok(), json!([]), "they would hide the person's own");
+
+    // Trying again leaves those alone who have theirs.
+    let retry = format!("/schedules/{id}/retry");
+    s.owner.post(&retry, json!(null)).await.ok();
+    s.finished().await;
+    assert_eq!(received(&s.inbox), []);
+    let log = s.log(&id).await;
+    assert_eq!(log.iter().filter(|(_, status)| status == "sent").count(), 3);
+    assert_eq!(log[3], ("bad@example.com".into(), "failed".into()));
+
+    // The next time it is everybody's turn again, with the people of that day.
+    s.people(json!([["w@example.com", "west"]])).await;
+    s.tick(due + TimeDelta::days(1)).await;
+    assert_eq!(received(&s.inbox), pairs(&[("w@example.com", "w-1")]));
+    assert_eq!(s.log(&id).await, pairs(&[("w@example.com", "sent")]));
+    s.owner.post(&retry, json!(null)).await.refused(StatusCode::CONFLICT, "nothing to send");
+
+    // An empty list is nobody's fault.
+    s.people(json!([])).await;
+    s.tick(due + TimeDelta::days(2)).await;
+    let state = s.state().await;
+    assert_eq!((&state["last_status"], &state["copies_sent"]), (&json!("sent"), &json!(0)));
+}
+
+#[tokio::test]
+async fn a_doubtful_list_stops_everything() {
+    const WRONG: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let s = setup("doubtful").await;
+    let good = json!(["n@example.com", "north"]);
+    s.people(json!([good])).await;
+    let id = s.add(copies()).await;
+    let mut now = s.due().await;
+    let schedules = format!("/reports/{}/schedules", s.report);
+    s.tick(now).await;
+    assert_eq!(received(&s.inbox).len(), 1);
+    let many: Vec<_> = (0..501).map(|i| json!([format!("p{i}@example.com"), "north"])).collect();
+    for (people, why) in [
+        // Without a value, the report would show the orders of everybody.
+        (json!([good, ["x@example.com", null]]), "row 2, x@example.com: \"customer\" is empty"),
+        (json!([good, ["x@example.com", "  "]]), "is empty"),
+        (json!([good, [null, "south"]]), "row 2: there is no email address"),
+        (json!([good, ["a@example.com; b@example.com", "south"]]), "not an email address"),
+        (json!([good, ["x@evil.org", "south"]]), "may not be sent to evil.org"),
+        (json!(many), "501 copies, and up to 500"),
+    ] {
+        s.people(people).await;
+        s.owner.post(&schedules, copies()).await.refused(WRONG, why);
+        // The people changed after it was saved.
+        now += TimeDelta::days(1);
+        s.owner.put(&format!("/schedules/{id}/enabled"), json!(true)).await.ok();
+        sqlx::query("UPDATE schedules SET next_run_at = $1")
+            .bind(now)
+            .execute(&s.server.app.db)
+            .await
+            .unwrap();
+        assert_eq!(s.tick(now).await, 1);
+        let state = s.state().await;
+        assert_eq!(state["last_status"], "failed");
+        assert!(text(&state["last_error"]).contains(why), "{state}");
+        assert_eq!((received(&s.inbox), s.log(&id).await), (vec![], vec![]));
+    }
+
+    s.people(json!([good])).await;
+    let with = |copies_: Value| {
+        let mut form = copies();
+        form["copies"] = copies_;
+        form
+    };
+    for (list, why) in [
+        (json!({"dataset": "people", "address": "mail", "params": {}}), "everybody"),
+        (
+            json!({"dataset": "people", "address": "", "params": {"customer": "customer"}}),
+            "email addresses",
+        ),
+        (
+            json!({"dataset": "people", "address": "mail", "params": {"other": "customer"}}),
+            "no parameter",
+        ),
+        (
+            json!({"dataset": "people", "address": "post", "params": {"customer": "customer"}}),
+            "no column",
+        ),
+        (
+            json!({"dataset": "nobody", "address": "mail", "params": {"customer": "customer"}}),
+            "no dataset",
+        ),
+        (
+            json!({"dataset": "people", "address": "mail", "params": {"top": "customer"}}),
+            "not a whole number",
+        ),
+    ] {
+        s.owner.post(&schedules, with(list)).await.refused(WRONG, why);
+    }
+
+    // The list is data, and only for people who may design here.
+    invite(&s.admin, &s.folder, "user", &s.owner.id, json!("view")).await.ok();
+    for path in ["copies", "copies/test"] {
+        let mut form = copies();
+        (form["to"], form["copy"]) = ("me@example.com".into(), 0.into());
+        let reply = s.owner.post(&format!("/reports/{}/{path}", s.report), form).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    }
+    let names = s.owner.get(&format!("/reports/{}/datasets", s.report)).await;
+    assert_eq!(names.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn nobody_gets_a_copy_twice() {
+    let s = setup("twice").await;
+    let people = ["slow", "busy", "c", "d"].map(|n| json!([format!("{n}@example.com"), "north"]));
+    s.people(json!(people)).await;
+    let id = s.add(copies()).await;
+    let (path, due) = (format!("/schedules/{id}"), s.due().await);
+    let app = &s.server.app;
+    let post = async |what: &str, body: Value| s.owner.post(&format!("{path}/{what}"), body).await;
+    post("stop", json!(null)).await.refused(StatusCode::CONFLICT, "nothing left to stop");
+
+    // Somebody notices a mistake while the first one is with the mail server.
+    post("send", json!(null)).await.ok();
+    s.until(async || s.log(&id).await.first().is_some_and(|(_, status)| status == "sending")).await;
+    post("send", json!(null)).await.refused(StatusCode::CONFLICT, "being sent already");
+    post("retry", json!(null)).await.refused(StatusCode::CONFLICT, "being sent already");
+    assert_eq!(tick(app, due).await.unwrap().len(), 0, "it waits for the one under way");
+    let change = s.owner.put(&path, copies()).await;
+    change.refused(StatusCode::CONFLICT, "it is being sent");
+    s.admin.post(&format!("{path}/stop"), json!(null)).await.ok();
+    s.inbox.go_on.notify_one();
+    s.finished().await;
+    assert_eq!(s.inbox.to(), ["slow@example.com"]);
+    assert_eq!(s.state().await["copies_missed"], 3);
+
+    // The rest can still go out, also to somebody whose server is busy at first.
+    post("retry", json!(null)).await.ok();
+    s.finished().await;
+    assert_eq!(s.inbox.to(), ["busy", "c", "d", "slow"].map(|n| format!("{n}@example.com")));
+    assert_eq!(s.state().await["last_status"], "sent");
+    s.inbox.take();
+
+    // The server stops: one is done, one is under way, and two have not been tried.
+    let sql = "UPDATE deliveries SET finished_at = NULL,
+        status = (ARRAY['sent', 'sending', 'waiting', 'waiting'])[position + 1]";
+    sqlx::query(sql).execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE schedules SET last_status = 'running'").execute(&app.db).await.unwrap();
+    app.fail_interrupted_runs().await.unwrap();
+    let states: Vec<_> = s.log(&id).await.into_iter().map(|(_, status)| status).collect();
+    assert_eq!(states, ["sent", "unknown", "failed", "failed"]);
+    post("retry", json!(null)).await.ok();
+    s.finished().await;
+    assert_eq!(s.inbox.to(), ["c@example.com", "d@example.com"]);
+    s.inbox.take();
+    // Only somebody who asked can know whether it arrived.
+    let log = s.owner.get(&format!("{path}/deliveries")).await.ok();
+    post("retry", log[0]["id"].clone()).await.refused(StatusCode::CONFLICT, "nothing to send");
+    post("retry", log[1]["id"].clone()).await.ok();
+    s.finished().await;
+    assert_eq!(s.inbox.to(), ["busy@example.com"]);
+
+    // Others can neither look nor send, and an admin can only look.
+    let other = s.server.user("other", Role::Designer, false).await;
+    for client in [&other, &s.admin] {
+        let reply = client.post(&format!("{path}/retry"), json!(null)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    }
+    s.admin.get(&format!("{path}/deliveries")).await.ok();
+    assert_eq!(other.get(&format!("{path}/deliveries")).await.status, StatusCode::NOT_FOUND);
+    let stop = other.post(&format!("{path}/stop"), json!(null)).await;
+    assert_eq!(stop.status, StatusCode::NOT_FOUND);
+
+    // Values from another list must not be sent again.
+    let mut changed = copies();
+    changed["copies"]["params"] = json!({"customer": "mail"});
+    s.owner.put(&path, changed).await.ok();
+    assert_eq!(s.log(&id).await, []);
+}
+
+#[tokio::test]
+async fn it_gives_up_when_nothing_goes_through() {
+    let s = setup("gives_up").await;
+    let people: Vec<_> = (0..12).map(|i| json!([format!("p{i}@example.com"), "north"])).collect();
+    s.people(json!(people)).await;
+    let id = s.add(copies()).await;
+    let due = s.due().await;
+    s.inbox.away.store(true, Ordering::SeqCst);
+    s.tick(due).await;
+    let state = s.state().await;
+    assert_eq!((&state["last_status"], &state["copies_missed"]), (&json!("failed"), &json!(12)));
+    assert!(text(&state["last_error"]).contains("5 in a row failed"), "{state}");
+    s.inbox.away.store(false, Ordering::SeqCst);
+    s.owner.post(&format!("/schedules/{id}/retry"), json!(null)).await.ok();
+    s.finished().await;
+    assert_eq!(s.inbox.take().len(), 12);
+
+    // Rights that end in the middle end it for the rest.
+    let mut people = people;
+    people.insert(1, json!(["slow@example.com", "north"]));
+    s.people(json!(people)).await;
+    s.owner.post(&format!("/schedules/{id}/send"), json!(null)).await.ok();
+    s.until(async || s.inbox.to().len() == 1 && s.log(&id).await[1].1 == "sending").await;
+    invite(&s.admin, &s.folder, "user", &s.owner.id, json!("view")).await.ok();
+    s.inbox.go_on.notify_one();
+    s.finished().await;
+    assert_eq!(s.inbox.to(), ["p0@example.com", "slow@example.com"]);
+    assert!(text(&s.state().await["last_error"]).contains("no longer change"));
 }

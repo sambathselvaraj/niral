@@ -62,6 +62,8 @@ The server fills these in, and the person running the report cannot change them.
   Without *write code* they cannot remove or change the script of a dataset, which would change published reports at once.
 - **The condition runs after the data is read.** All rows still come from the database and count towards the row limit.
 - **A scheduled report runs as its owner.** Everyone who receives it gets what the owner would see.
+  When each person gets [a copy of their own](user-guide.md#send-everyone-their-own-copy), a parameter with a value from
+  the list decides what is in it. It is made with the owner's rights too, so the report has to use that parameter.
 - **Renaming a group** does not change the conditions that name it.
 
 ## AI

@@ -736,7 +736,8 @@ visible: expr("\"Finance\" in globals.groups")
   change the conditions that name it.
 - **Finished reports stay under *My runs* for a while,** also for somebody who has lost access to the folder since.
 - **All rows are read first,** and count towards the [limit](#limits). With very many rows, also filter in the database.
-- **A report sent by email shows what its sender may see,** and everyone who receives it gets the same file.
+- **A report sent by email shows what its sender may see,** and not what the people who receive it may see. To send
+  people only their own data, use [a parameter and a list](#send-everyone-their-own-copy).
 - **Try it.** *Preview* shows what you would see yourself. Ask somebody from each group to run the published report.
 
 ## Send it by email
@@ -744,11 +745,43 @@ visible: expr("\"Finance\" in globals.groups")
 Choose the clock next to a published report in its folder. It is there when an administrator has set up a mail server.
 
 1. *When*: every day, on some weekdays or once a month, with a time and a time zone.
-2. *Values*: leave a value alone, and each run works it out again. Change it, and it is always that value.
-3. *Email*: up to 20 addresses, and the subject, message and format.
+2. *Who gets it*: up to 20 addresses for the same file, or [a copy of their own](#send-everyone-their-own-copy) for each
+   person on a list.
+3. *Values*: leave a value alone, and each run works it out again. Change it, and it is always that value.
+4. *Email*: the subject, message and format.
 
 *Schedules* shows when each was last sent, and why it failed if it did. A schedule runs with your rights, so it stops when you lose access to
 the report or its data. Conditions on [who runs it](#show-people-only-their-own-data) see you, and not the people who receive it.
+
+### Send everyone their own copy
+
+One schedule can send each customer their own statement, or each manager the numbers of their own region. The report needs:
+
+- **a [parameter](#parameters) that chooses what a person sees**, such as `customer_id`, and
+- **a dataset with the people**: a row for each copy, with a column for the email address and one for that value.
+
+In the schedule, choose *A copy of their own for each person on a list*, then the dataset and its columns. *Show who gets what*
+lists every address with its values, and *Send a test* sends one of these copies to you instead. **Do both before you
+save**, because a mistake here shows people the data of others.
+
+- **The list is read again each time.** Who is added to the data gets the next one.
+- **One doubtful row stops all of it.** When an address is missing, wrong or not allowed, or a value is empty, nobody gets
+  anything, and *Schedules* names the row. An empty value could otherwise mean all customers.
+- **A person can have several rows**, and gets an email for each. The same address with the same values gets only one.
+- **Up to 500 copies** can go out at a time. Your mail provider may allow fewer in a day.
+- **The value has to do something.** Niral cannot see whether the report uses it, so look at the test.
+
+*Who got it* under *Schedules* shows how it went for each person the last time. While it is going out, *Stop sending* there stops
+what is left.
+
+| State | Meaning |
+| --- | --- |
+| *Sent* | the mail server took it. It can still be returned later, or be in the spam folder |
+| *Not sent* | the reason is below the address. *Send the … that failed again* leaves out everybody who has theirs |
+| *Not certain* | Niral stopped at that very moment. It is not sent again by itself, so ask the person, or choose *Send again* |
+
+*Send now* starts from the beginning, for everybody. A copy that failed is tried again with the values it had. If those were
+wrong, correct the data and use *Send now*, or wait for the next time.
 
 ## Run reports from other programs
 
@@ -854,4 +887,5 @@ result with the original. You can go on by drag and drop or as a script.
 - A dataset can have 100,000 rows, unless your administrator changed that. Filter in the database.
 - A script can add 10,000 components. A script can be turned back into drag and drop with up to 2,000.
 - Five of your reports can run or wait at the same time.
+- A schedule can send one file to 20 people, or 500 copies to the people on a list.
 - Scripts cannot reach files, the network or other reports.

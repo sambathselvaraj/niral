@@ -21,13 +21,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OwnedSemaphorePermit};
 use tokio::task::JoinHandle;
 
 const MAX_PER_USER: usize = 5;
 
 /// Shown instead of what only the log should say.
-const SERVER_FAULT: &str = "something went wrong on the server";
+pub const SERVER_FAULT: &str = "something went wrong on the server";
 
 /// Runs that are waiting or working, so that they can be cancelled. Those of a schedule
 /// belong to nobody here, because they do not count towards what a person may start.
@@ -169,6 +169,21 @@ pub async fn scheduled(
     });
     let first = run.error.unwrap_or_else(|| "the run was stopped".into());
     Ok(Err(std::iter::once(first).chain(problems).collect::<Vec<_>>().join("\n")))
+}
+
+/// Makes a file while the caller waits, however busy the server is. It is not one of the
+/// person's runs, because a schedule can make hundreds of them.
+pub async fn unrecorded(
+    app: &Arc<App>,
+    user: &User,
+    report: Report,
+    params: Supplied,
+    format: OutputFormat,
+) -> ApiResult<Vec<u8>> {
+    let loader = patient_loader(app.clone(), user, report).await?;
+    let _stop = StopOnDrop(loader.control.clone());
+    let made = tokio::time::timeout(app.config.run_timeout, produce(loader, params, format)).await;
+    Ok(made.map_err(|_| ApiError::Invalid("the report took too long".into()))??.bytes)
 }
 
 /// `None` means the run was cancelled.
@@ -322,7 +337,24 @@ pub async fn loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loa
         .await
         .map_err(|_| ApiError::TooMany("the server is busy; try again shortly".into()))?
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+    loader_with(app, user, report, permit).await
+}
+
+/// Like `loader`, but waits its turn however long that takes, because nobody is watching.
+pub async fn patient_loader(app: Arc<App>, user: &User, report: Report) -> ApiResult<Loader> {
+    let permit = app.workers.clone().acquire_owned().await;
+    let permit = permit.map_err(|e| ApiError::Internal(e.to_string()))?;
+    loader_with(app, user, report, permit).await
+}
+
+async fn loader_with(
+    app: Arc<App>,
+    user: &User,
+    report: Report,
+    permit: OwnedSemaphorePermit,
+) -> ApiResult<Loader> {
     let person = user.person(&app).await?;
+    let timeout = app.config.run_timeout;
     Ok(Loader {
         app,
         report: Arc::new(report),

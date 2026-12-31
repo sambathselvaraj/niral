@@ -6,6 +6,7 @@ pub mod auth;
 pub mod config;
 mod connections;
 mod content;
+mod copies;
 pub mod crypto;
 mod error;
 mod groups;
@@ -104,7 +105,7 @@ impl App {
             last_error = 'the server stopped while the report was being sent'
             WHERE last_status = 'running'";
         sqlx::query(sql).execute(&self.db).await?;
-        Ok(())
+        copies::settle(self, None, "the server stopped before it was sent").await
     }
 }
 
@@ -200,10 +201,16 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/reports/{id}/outline", get(runs::report_outline))
         .route("/reports/{id}/runs", post(runs::run_report))
         .route("/reports/{id}/schedules", post(schedules::create))
+        .route("/reports/{id}/datasets", get(copies::datasets))
+        .route("/reports/{id}/copies", post(copies::preview))
+        .route("/reports/{id}/copies/test", post(copies::test))
         .route("/schedules", get(schedules::list))
         .route("/schedules/{id}", put(schedules::update).delete(schedules::delete))
         .route("/schedules/{id}/enabled", put(schedules::set_enabled))
         .route("/schedules/{id}/send", post(schedules::send_now))
+        .route("/schedules/{id}/deliveries", get(copies::deliveries))
+        .route("/schedules/{id}/retry", post(copies::retry))
+        .route("/schedules/{id}/stop", post(copies::stop))
         .route("/keys", get(keys::list).post(keys::create))
         .route("/keys/{id}", delete(keys::end))
         .route("/mail", get(schedules::mail_info))
@@ -302,5 +309,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     reporter_rdl::Imported::export_all(&config)?;
     schedules::MailInfo::export_all(&config)?;
     mail_settings::MailSettings::export_all(&config)?;
+    copies::CopyList::export_all(&config)?;
+    copies::Delivery::export_all(&config)?;
     schedules::Schedule::export_all(&config)
 }

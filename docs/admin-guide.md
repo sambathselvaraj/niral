@@ -275,6 +275,8 @@ does not send anything. Changes count at once.
 
 - **Coming from an older version:** the `REPORTER_SMTP_` and `REPORTER_MAIL_` settings in `.env` are not used any more.
   Enter them here, and delete them there. Until then schedules wait.
+- **Mail providers limit how much an account can send in a day.** A schedule can send up to 500 copies at a time, so look
+  at the limit of yours before people use lists.
 - **To stop all schedules for a while,** turn off *Send reports by email*. What was due is sent once when you turn it on
   again.
 - **A mail server with a certificate of your own authority** needs `REPORTER_SMTP_CA_FILE` in the environment of the

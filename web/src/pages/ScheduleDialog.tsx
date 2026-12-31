@@ -6,12 +6,18 @@ import { cleaned, ParamInput, type Values } from "../run/ParamForm";
 import type { MailInfo, On, OutputFormat, Prompt, Schedule } from "../types";
 import { Button, Checkbox, Dialog, ErrorNote, Field, Select, TextField } from "../ui";
 import { notify } from "../ui/announce";
+import { CheckCopies, PeopleFields, usePeople } from "./copies";
 import { WEEKDAYS } from "./timing";
 
 const EVERY = [
   ["day", "Every day"],
   ["week", "On some weekdays"],
   ["month", "Once a month"],
+] as const;
+
+const WHO = [
+  ["same", "The same file for everybody"],
+  ["own", "A copy of their own for each person on a list"],
 ] as const;
 
 const FILES = Object.entries(FORMATS) as [OutputFormat, string][];
@@ -43,6 +49,8 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
   const [time, setTime] = useState(schedule?.timing.time ?? "07:00");
   const [zone, setZone] = useState(schedule?.timing.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [format, setFormat] = useState<OutputFormat>(schedule?.format ?? "pdf");
+  const [who, setWho] = useState<(typeof WHO)[number][0]>(schedule?.copies ? "own" : "same");
+  const people = usePeople(report.id, who === "own", prompts.data, schedule?.copies ?? null);
   const [recipients, setRecipients] = useState(schedule?.recipients.join("\n") ?? "");
   const [subject, setSubject] = useState(schedule?.subject ?? "");
   const [message, setMessage] = useState(schedule?.message ?? "");
@@ -58,15 +66,18 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
   const summary = useRef<HTMLDivElement>(null);
   const zones = useId();
 
+  const own = who === "own";
+  const listed = own ? people.copies.params : {};
+  const form = {
+    timing: { on, time: time.slice(0, 5), time_zone: zone.trim() },
+    params: cleaned(Object.fromEntries(Object.entries(chosen).filter(([name]) => !(name in listed)))),
+    format,
+    recipients: own ? [] : recipients.split(/[\n,;]+/).filter((r) => r.trim()),
+    copies: own ? people.copies : null,
+    subject: subject.trim(),
+    message: message.trim(),
+  };
   const save = async () => {
-    const form = {
-      timing: { on, time: time.slice(0, 5), time_zone: zone.trim() },
-      params: cleaned(chosen),
-      format,
-      recipients: recipients.split(/[\n,;]+/).filter((r) => r.trim()),
-      subject: subject.trim(),
-      message: message.trim(),
-    };
     setSaving(true);
     try {
       if (schedule) await api.put(`/schedules/${schedule.id}`, form);
@@ -81,6 +92,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
     }
   };
   const domains = mail.data?.domains ?? [];
+  const values = (prompts.data ?? []).filter((p) => !(p.name in listed));
   return (
     <Dialog
       title={`${schedule ? "Change the schedule of" : "Schedule"} ${report.name}`}
@@ -90,7 +102,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={saving || !prompts.isSuccess}>
+          <Button type="submit" kind="primary" disabled={saving || !prompts.isSuccess || (own && !people.ready)}>
             {saving ? "Saving…" : "Save schedule"}
           </Button>
         </>
@@ -158,10 +170,37 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
             </div>
           )}
         </fieldset>
-        {prompts.data && prompts.data.length > 0 && (
+        <fieldset className="stack tight part">
+          <legend>Who gets it</legend>
+          <Field label="What they get">
+            {(ids) => <Select {...ids} value={who} options={WHO} onChange={setWho} />}
+          </Field>
+          {own ? (
+            <PeopleFields people={people} prompts={prompts.data ?? []} domains={domains} />
+          ) : (
+            <Field
+              label="Send to"
+              hint={`One address per line, up to 20.${domains.length > 0 ? ` Only ${domains.join(", ")}.` : ""}`}
+            >
+              {(ids) => (
+                <textarea
+                  {...ids}
+                  rows={3}
+                  required
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={recipients}
+                  onChange={(e) => setRecipients(e.target.value)}
+                />
+              )}
+            </Field>
+          )}
+        </fieldset>
+        {values.length > 0 && (
           <fieldset className="stack tight part">
-            <legend>Values</legend>
-            {prompts.data.map((p) => {
+            <legend>{own ? "The same values for everybody" : "Values"}</legend>
+            {values.map((p) => {
               const set = p.name in chosen;
               return (
                 <div key={p.name}>
@@ -199,23 +238,6 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
         )}
         <fieldset className="stack tight part">
           <legend>Email</legend>
-          <Field
-            label="Send to"
-            hint={`One address per line, up to 20.${domains.length > 0 ? ` Only ${domains.join(", ")}.` : ""}`}
-          >
-            {(ids) => (
-              <textarea
-                {...ids}
-                rows={3}
-                required
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={recipients}
-                onChange={(e) => setRecipients(e.target.value)}
-              />
-            )}
-          </Field>
           <Field label="Attach as">
             {(ids) => <Select {...ids} value={format} options={FILES} onChange={setFormat} />}
           </Field>
@@ -238,6 +260,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
             )}
           </Field>
         </fieldset>
+        {own && people.ready && <CheckCopies report={report.id} prompts={prompts.data ?? []} form={form} />}
       </div>
     </Dialog>
   );

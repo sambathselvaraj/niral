@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
+use uuid::Uuid;
 
-const ATTEMPTS: u32 = 3;
+/// How often a message is tried while the problem may pass.
+pub const ATTEMPTS: u32 = 3;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -104,6 +106,70 @@ pub struct Mail {
     pub bytes: Vec<u8>,
 }
 
+/// A message that is ready for any number of people.
+pub struct Letter {
+    subject: String,
+    body: MultiPart,
+}
+
+impl TryFrom<Mail> for Letter {
+    type Error = String;
+
+    fn try_from(mail: Mail) -> Result<Self, String> {
+        let content_type = ContentType::parse(mail.content_type).map_err(|e| e.to_string())?;
+        let attachment = Attachment::new(one_line(&mail.file_name)).body(mail.bytes, content_type);
+        let text = SinglePart::plain(mail.text);
+        let body = MultiPart::mixed().singlepart(text).singlepart(attachment);
+        Ok(Letter { subject: one_line(&mail.subject), body })
+    }
+}
+
+/// Why a message was not sent.
+#[derive(Debug)]
+pub struct Failure {
+    pub why: String,
+    /// Whether it may work later.
+    pub passing: bool,
+    /// Whether the mail server works, and only this address does not.
+    pub address: bool,
+}
+
+pub struct Sender<'a> {
+    settings: &'a Settings,
+    transport: AsyncSmtpTransport<Tokio1Executor>,
+}
+
+impl<'a> Sender<'a> {
+    pub fn new(settings: &'a Settings, public_url: &str) -> Result<Self, String> {
+        Ok(Sender { settings, transport: settings.transport(public_url)? })
+    }
+
+    /// Tries once. With the same `id`, mailboxes recognize a message that they already have.
+    pub async fn attempt(&self, id: Uuid, to: &Address, letter: &Letter) -> Result<(), Failure> {
+        let from = &self.settings.from;
+        let wrong = |why: String| Failure { why, passing: false, address: false };
+        let message = Message::builder()
+            .from(from.clone())
+            .to(Mailbox::new(None, to.clone()))
+            .subject(letter.subject.clone())
+            // Mail without one looks like spam.
+            .message_id(Some(format!("<{id}@{}>", from.email.domain())))
+            .multipart(letter.body.clone())
+            .map_err(|e| wrong(e.to_string()))?;
+        let envelope = Envelope::new(Some(from.email.clone()), vec![to.clone()])
+            .map_err(|e| wrong(e.to_string()))?;
+        match self.transport.send_raw(&envelope, &message.formatted()).await {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Failure {
+                why: describe(&e),
+                passing: !is_final(&e),
+                // 550 to 553 are about the mailbox.
+                address: e.status().is_some_and(|code| (550..=553).contains(&u16::from(code))),
+            }),
+        }
+    }
+}
+
 /// Sends one message to each person, so that they do not see each other and one bad address
 /// does not stop the rest. Returns the addresses that did not get it, with the reasons.
 pub async fn send(
@@ -112,36 +178,17 @@ pub async fn send(
     recipients: &[Address],
     mail: Mail,
 ) -> Result<Vec<(Address, String)>, String> {
-    let transport = settings.transport(public_url)?;
-    let content_type = ContentType::parse(mail.content_type).map_err(|e| e.to_string())?;
-    let attachment = Attachment::new(one_line(&mail.file_name)).body(mail.bytes, content_type);
-    let body = MultiPart::mixed().singlepart(SinglePart::plain(mail.text)).singlepart(attachment);
-    let subject = one_line(&mail.subject);
-    let mut waiting = recipients.to_vec();
+    let sender = Sender::new(settings, public_url)?;
+    let letter = Letter::try_from(mail)?;
+    let mut waiting: Vec<_> = recipients.iter().map(|to| (Uuid::new_v4(), to.clone())).collect();
     let mut refused = Vec::new();
     for attempt in 1..=ATTEMPTS {
         let mut again = Vec::new();
-        for address in waiting {
-            let message = Message::builder()
-                .from(settings.from.clone())
-                .to(Mailbox::new(None, address.clone()))
-                .subject(subject.clone())
-                // Mail without one looks like spam.
-                .message_id(Some(format!(
-                    "<{}@{}>",
-                    uuid::Uuid::new_v4(),
-                    settings.from.email.domain()
-                )))
-                .multipart(body.clone())
-                .map_err(|e| e.to_string())?;
-            let envelope = Envelope::new(Some(settings.from.email.clone()), vec![address.clone()])
-                .map_err(|e| e.to_string())?;
-            match transport.send_raw(&envelope, &message.formatted()).await {
-                Ok(_) => {}
-                Err(e) if is_final(&e) || attempt == ATTEMPTS => {
-                    refused.push((address, describe(&e)));
-                }
-                Err(_) => again.push(address),
+        for (id, address) in waiting {
+            match sender.attempt(id, &address, &letter).await {
+                Ok(()) => {}
+                Err(e) if !e.passing || attempt == ATTEMPTS => refused.push((address, e.why)),
+                Err(_) => again.push((id, address)),
             }
         }
         waiting = again;
