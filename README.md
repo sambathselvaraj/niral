@@ -445,7 +445,8 @@ or once a month. Choose the clock next to a report. *Schedules* in the menu show
 - After five failures in a row a schedule pauses. If the server was off, a missed report is sent once.
 
 To set it up, an admin enters a mail account under *Email*. Niral tries it before saving, and stores the password
-encrypted. The [setup guide](docs/admin-guide.md#send-reports-by-email) has the values for Google, Microsoft and Zoho.
+encrypted. The [setup guide](docs/admin-guide.md#send-reports-by-email) has the values for Google and Zoho. Microsoft 365
+soon takes no passwords for this, so there [an app signs in](docs/admin-guide.md#microsoft-365-without-a-password).
 
 **Fill in *Allowed domains*.** Without it, designers can send reports to any address in the world.
 

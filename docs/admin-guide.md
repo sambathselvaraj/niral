@@ -28,6 +28,7 @@ Do step 2 before step 3. Google, Microsoft and Zoho have to know the final addre
 | Microsoft sign-in | application ID, client secret, tenant ID | [Microsoft Entra](#microsoft) |
 | Zoho sign-in | client ID, client secret, data center | [Zoho API Console](#zoho) |
 | Email | mail server, username, password | [your mail provider](#send-reports-by-email) |
+| Email through Microsoft 365 | a mailbox, application ID, client secret, tenant ID | [Entra and Exchange](#microsoft-365-without-a-password) |
 | AI in the designer | an API key, or credentials for Amazon Bedrock | [the provider](#turn-on-ai) |
 | Each database | server, database name, a login that can only read | whoever manages the database |
 
@@ -255,7 +256,7 @@ Choose *Email* under *Manage*, and fill in:
 | In Niral | Value |
 | --- | --- |
 | *Server* | see the table below |
-| *Encryption* and *Port* | keep *STARTTLS* and 587 for Google, Microsoft and Zoho |
+| *Encryption* and *Port* | keep *STARTTLS* and 587 for Google and Zoho |
 | *Username* | the address of the account, such as `reports@example.com` |
 | *Password* | see the table below. Enter app passwords without spaces |
 | *Sender* | the address of the account, with a name: `Reports <reports@example.com>` |
@@ -267,7 +268,7 @@ address in the world.
 | Provider | Server | Password |
 | --- | --- | --- |
 | Google | `smtp.gmail.com` | an [app password](https://myaccount.google.com/apppasswords) of the account. It needs 2-Step Verification |
-| Microsoft 365 | `smtp.office365.com` | the password of the mailbox. See below |
+| Microsoft 365 | choose *Microsoft 365, without a password* | none. [See below](#microsoft-365-without-a-password) |
 | Zoho Mail | `smtppro.zoho.com`, or `smtp.zoho.com` for free accounts | an app password, if the account uses two-factor authentication |
 
 Choose *Save*. Niral connects to the mail server and signs in before it saves, and shows what is wrong if that fails. It
@@ -283,17 +284,66 @@ does not send anything. Changes count at once.
   server. The README explains it.
 - **Google:** if the page for app passwords is not available, your organization or the settings of the account do not
   allow them.
-- **Microsoft is ending this.** From the end of January 2027 it turns off sending with a password, step by step. Niral cannot
-  use the newer way yet, so choose another mail server if you can. Until then:
-  - Turn on *Authenticated SMTP* for the mailbox in the Microsoft 365 admin center: *Users*, *Active users*, the mailbox,
-    *Mail*, *Manage email apps*. It does not work with *security defaults*. **This does not stop Microsoft's change.**
-  - To go on until March 31, 2027, a Global or Exchange administrator can
-    [ask Microsoft for an exemption](https://aka.ms/SMTPBasicAuthDiag) for up to 50 mailboxes. See
-    [Microsoft's announcement](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078).
 - **Zoho:** outside the United States the address differs. The settings of the mail account show the right one under
   *Server Configurations Details*. App passwords are at Zoho Accounts under *Security*, *App passwords*.
 - **Try it:** publish a small report, choose the clock next to it, and send it to yourself. *Schedules* shows why it
   failed if it did.
+
+### Microsoft 365 without a password
+
+**Microsoft is ending sending with a password,** step by step from the end of January 2027. Instead, an app that you register signs in
+for Niral. If you still use a password, a Global or Exchange administrator can [exempt up to 50
+mailboxes](https://aka.ms/SMTPBasicAuthDiag) until March 31, 2027. See [Microsoft's
+announcement](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078).
+
+You need a mailbox that sends, such as `reports@example.com`, an administrator who can agree to apps for everyone in Entra,
+and an Exchange administrator.
+
+**1. Register an app** as for [signing in](#microsoft), but without a redirect address, and make its secret. Use an app of its own,
+so that the secret for sending cannot do anything else. Copy the **Application (client) ID**, the **Directory (tenant) ID** and
+the **Value** of the secret.
+
+**2. Allow it to send.** In the app, open *API permissions*, *Add a permission*, *APIs my organization uses*, and search for
+*Office 365 Exchange Online*. Choose *Application permissions*, then **SMTP.SendAsApp**. Then choose *Grant admin
+consent*.
+
+**3. Copy the object ID.** Go to *Entra ID*, *Enterprise apps*, and open the app there. Copy its **Object ID**. *App registrations* shows
+another one, which does not work.
+
+**4. Give it the mailbox.** An Exchange administrator runs this in PowerShell, with your IDs and the address of your mailbox:
+
+```powershell
+Install-Module -Name ExchangeOnlineManagement
+Connect-ExchangeOnline
+New-ServicePrincipal -AppId "APPLICATION_ID" -ObjectId "OBJECT_ID" -DisplayName "Niral mail"
+$app = Get-ServicePrincipal | Where-Object AppId -eq "APPLICATION_ID"
+Add-MailboxPermission -Identity "reports@example.com" -User $app.Identity -AccessRights FullAccess
+Set-CASMailbox -Identity "reports@example.com" -SmtpClientAuthenticationDisabled $false
+```
+
+The app can then use this mailbox and no other. It can also read it, so do not use the mailbox of a person.
+
+**5. Enter them in Niral** under *Email*. Choose *Microsoft 365, without a password*, and enter the mailbox, both IDs and
+the secret. The address of the *Sender* has to be the mailbox. Choose *Save*. Niral signs in before it saves.
+
+| What Niral shows | What to do |
+| --- | --- |
+| *The client secret is wrong* | copy the *Value* of the secret, and not the *Secret ID* |
+| *Microsoft knows the app but does not let it use this mailbox* | check steps 2 to 4, above all the object ID. New permissions can take a while to work |
+| `5.7.139` | the mailbox does not allow *Authenticated SMTP*. See the last command. *Security defaults* also turn it off |
+| `SendAsDenied` | the *Sender* has another address than the mailbox |
+
+- **Security defaults have to be off,** because they turn off this way of sending for the whole organization. If you rely on them, replace
+  them with Conditional Access first, or use another mail server.
+- **The secret expires,** after two years at the latest. Then every schedule fails until you enter a new one. Put the date in your
+  calendar.
+- **A mailbox can send 30 messages in a minute and reach 10,000 people in a day.** Niral keeps to the first, so 500 copies take about
+  18 minutes.
+- **Only the worldwide Microsoft 365 works,** and not the separate ones for the government of the United States or in China.
+
+Microsoft's own help: [apps that send](https://learn.microsoft.com/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth),
+[turning on authenticated SMTP](https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission),
+[limits](https://learn.microsoft.com/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits).
 
 ## Connect a database
 

@@ -10,7 +10,7 @@ pub mod oauth;
 mod openai;
 pub mod settings;
 mod source;
-mod talk;
+pub mod talk;
 mod tools;
 
 use crate::App;

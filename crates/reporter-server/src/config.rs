@@ -1,4 +1,4 @@
-use crate::sso;
+use crate::{microsoft, sso};
 use base64::Engine;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -28,6 +28,8 @@ pub struct Config {
     pub mail_ca_file: Option<PathBuf>,
     /// How long to wait after a passing problem with the mail server. Cannot be set from outside.
     pub mail_retry_after: Duration,
+    /// Cannot be set from outside.
+    pub microsoft: microsoft::Places,
     /// The program `claude`, for admins who want to try the assistant with their own sign-in.
     pub claude_code: Option<PathBuf>,
     /// A provider besides those that admins set up in the app.
@@ -71,6 +73,7 @@ impl Config {
             max_rows: read("REPORTER_MAX_ROWS", 100_000)?.max(1) as usize,
             mail_ca_file: get("REPORTER_SMTP_CA_FILE").map(Into::into),
             mail_retry_after: Duration::from_secs(30),
+            microsoft: microsoft::Places::default(),
             claude_code: get("REPORTER_CLAUDE_CODE").map(Into::into),
             sso: sso::Settings::from_env(get)?,
             sso_test_issuer: None,

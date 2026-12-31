@@ -283,6 +283,7 @@ pub async fn test(
     mail.subject = format!("Test: {}", mail.subject);
     let letter = Letter::try_from(mail).map_err(ApiError::Internal)?;
     let sender = Sender::new(&settings, &app.config.public_url).map_err(ApiError::Invalid)?;
+    sender.turn().await;
     let sent = sender.attempt(Uuid::new_v4(), &to, &letter).await;
     sent.map_err(|e| ApiError::Invalid(e.why))?;
     Ok(StatusCode::NO_CONTENT)
@@ -470,6 +471,7 @@ impl Round<'_> {
         let Order { subject, message, .. } = self.order;
         let mail = compose(app, subject, message, &self.report.name, self.format, bytes);
         let letter = Letter::try_from(mail)?;
+        self.sender.turn().await;
         let _permit = app.mailing.acquire().await.map_err(|e| e.to_string())?;
         // From here on it may arrive, whatever happens to this server.
         let sql = "UPDATE deliveries SET status = 'sending', error = NULL

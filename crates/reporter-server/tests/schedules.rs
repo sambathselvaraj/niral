@@ -2,18 +2,24 @@
 
 mod common;
 
+use axum::extract::{Form, Path, State};
 use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::*;
 use reporter_server::auth::Role;
+use reporter_server::config::Config;
+use reporter_server::mail::Security;
+use reporter_server::microsoft::Places;
 use reporter_server::schedules::tick;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -27,6 +33,9 @@ struct Inbox {
     away: AtomicBool,
     /// Lets the message to `slow@` go on.
     go_on: Notify,
+    /// How people signed in, and the only way that is right, if there is one.
+    sign_ins: Mutex<Vec<String>>,
+    right: Mutex<Option<String>>,
 }
 
 impl Inbox {
@@ -50,7 +59,12 @@ async fn talk(stream: TcpStream, inbox: Arc<Inbox>) -> std::io::Result<()> {
     while let Some(line) = lines.next_line().await? {
         let command = line.to_uppercase();
         let reply = if command.starts_with("EHLO") {
-            "250-test\r\n250 8BITMIME"
+            "250-test\r\n250-AUTH XOAUTH2\r\n250 8BITMIME"
+        } else if command.starts_with("AUTH XOAUTH2 ") {
+            let given = String::from_utf8(STANDARD.decode(&line[13..]).unwrap()).unwrap();
+            let right = inbox.right.lock().unwrap().as_ref().is_none_or(|r| *r == given);
+            inbox.sign_ins.lock().unwrap().push(given);
+            if right { "235 2.7.0 welcome" } else { "535 5.7.3 Authentication unsuccessful" }
         } else if command.starts_with("RCPT TO:") {
             to = line[9..].split('>').next().unwrap().to_owned();
             if to.starts_with("slow@") {
@@ -96,6 +110,11 @@ struct Setup {
 }
 
 async fn setup(name: &str) -> Setup {
+    setup_with(name, |_, _| {}).await
+}
+
+/// `change` gets the port of the mail server too.
+async fn setup_with(name: &str, change: impl FnOnce(&mut Config, u16)) -> Setup {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let inbox = Arc::new(Inbox::default());
@@ -105,7 +124,7 @@ async fn setup(name: &str) -> Setup {
             tokio::spawn(talk(stream, received.clone()));
         }
     });
-    let server = Server::new(name).await;
+    let server = Server::with(name, |config| change(config, port)).await;
     let admin = server.user("admin", Role::Admin, false).await;
     set_up_mail(&admin, true, mail_server(port), None).await.ok();
     let owner = server.user("owner", Role::Designer, false).await;
@@ -122,7 +141,8 @@ async fn setup(name: &str) -> Setup {
 
 fn mail_server(port: u16) -> Value {
     json!({"host": "127.0.0.1", "port": port, "security": "none", "user": null,
-           "from": "Reports <reports@example.com>", "domains": ["example.com"], "max_mb": 1})
+           "from": "Reports <reports@example.com>", "domains": ["example.com"], "max_mb": 1,
+           "microsoft": null})
 }
 
 /// What the page with the settings does.
@@ -418,7 +438,7 @@ async fn admins_set_up_the_mail_server() {
         let mut moved = account.clone();
         moved[field] = value;
         let reply = set_up_mail(&s.admin, false, moved, None).await;
-        reply.refused(WRONG, "enter the password again");
+        reply.refused(WRONG, "again, because the stored one");
     }
     // This server offers no encryption, so the password must not go there.
     let unsafe_server = set_up_mail(&s.admin, true, account.clone(), None).await;
@@ -789,4 +809,118 @@ async fn it_gives_up_when_nothing_goes_through() {
     s.finished().await;
     assert_eq!(s.inbox.to(), ["p0@example.com", "slow@example.com"]);
     assert!(text(&s.state().await["last_error"]).contains("no longer change"));
+}
+
+const TENANT: &str = "6731de76-14a6-49ae-97bc-6eba6914391e";
+const APP: &str = "11111111-2222-4333-8444-555555555555";
+
+/// Gives out the tokens `t1`, `t2` and so on for the right secret, or is out of order.
+#[derive(Default)]
+struct Entra {
+    given: Mutex<usize>,
+    broken: AtomicBool,
+}
+
+async fn give_token(
+    State(entra): State<Arc<Entra>>,
+    Path(tenant): Path<String>,
+    Form(form): Form<HashMap<String, String>>,
+) -> (StatusCode, Json<Value>) {
+    if entra.broken.load(Ordering::SeqCst) {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
+    }
+    assert_eq!((tenant.as_str(), form["client_id"].as_str()), (TENANT, APP));
+    assert_eq!(form["grant_type"], "client_credentials");
+    assert_eq!(form["scope"], "https://outlook.office365.com/.default");
+    if form["client_secret"] != "s3cret&more=~" {
+        let why = "AADSTS7000215: Invalid client secret provided. Trace ID: 1";
+        let no = json!({"error": "invalid_client", "error_codes": [7000215],
+                        "error_description": why});
+        return (StatusCode::UNAUTHORIZED, Json(no));
+    }
+    let mut given = entra.given.lock().unwrap();
+    *given += 1;
+    let token = json!({"token_type": "Bearer", "expires_in": 3599,
+                       "access_token": format!("t{given}")});
+    (StatusCode::OK, Json(token))
+}
+
+#[tokio::test]
+async fn microsoft_365_gets_a_token_instead_of_a_password() {
+    const WRONG: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let entra = Arc::new(Entra::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let login = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/{tenant}/oauth2/v2.0/token", post(give_token))
+        .with_state(entra.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let pace = Duration::from_millis(150);
+    let s = setup_with("microsoft", |config, port| {
+        config.microsoft =
+            Places { login, host: "127.0.0.1".into(), port, security: Security::None, pace };
+    })
+    .await;
+    let sign_in =
+        |token: &str| format!("user=reports@example.com\u{1}auth=Bearer {token}\u{1}\u{1}");
+    let only = |token: &str| *s.inbox.right.lock().unwrap() = Some(sign_in(token));
+    let asked = || *entra.given.lock().unwrap();
+
+    let mut account = mail_server(1);
+    account["host"] = "smtp.evil.org".into();
+    account["user"] = "reports@example.com".into();
+    account["microsoft"] = json!({"tenant": TENANT, "client_id": APP});
+    let save = async |account: &Value, secret: Option<&str>| {
+        set_up_mail(&s.admin, true, account.clone(), secret).await
+    };
+    save(&account, None).await.refused(WRONG, "enter the client secret");
+    save(&account, Some("the id")).await.refused(WRONG, "copy its value from Microsoft");
+    // Entra knows the app, but nobody gave it the mailbox.
+    only("none");
+    save(&account, Some("s3cret&more=~")).await.refused(WRONG, "does not let it use this mailbox");
+    // Then somebody does. That is only in a new token.
+    only("t2");
+    save(&account, Some("s3cret&more=~")).await.ok();
+    let shown = s.admin.get("/mail/settings").await;
+    assert!(!String::from_utf8_lossy(&shown.bytes).contains("s3cret"));
+    assert_eq!(shown.ok()["server"]["host"], "127.0.0.1", "the token never goes anywhere else");
+
+    // One token is enough for many messages, and they keep their distance.
+    let people = json!(["a@example.com", "b@example.com", "c@example.com"]);
+    let id = s.add(form(people)).await;
+    let mut due = s.due().await;
+    let start = Instant::now();
+    s.tick(due).await;
+    assert_eq!((s.inbox.take().len(), asked()), (3, 2));
+    assert!(start.elapsed() >= pace * 2, "{:?}", start.elapsed());
+
+    // A token that Microsoft no longer takes is not used for the next report as well.
+    only("t3");
+    let mut next = async || {
+        due += TimeDelta::days(1);
+        s.tick(due).await;
+        (s.inbox.take().len(), s.state().await)
+    };
+    s.owner.put(&format!("/schedules/{id}"), form(json!(["a@example.com"]))).await.ok();
+    let (count, state) = next().await;
+    assert_eq!((count, &state["last_status"]), (0, &json!("failed")));
+    assert_eq!(next().await.0, 1);
+
+    // The secret belongs to the app, and not to the mailbox.
+    account["user"] = "other@example.com".into();
+    *s.inbox.right.lock().unwrap() = None;
+    save(&account, None).await.ok();
+    assert!(s.inbox.sign_ins.lock().unwrap().last().unwrap().starts_with("user=other@example.com"));
+    account["microsoft"]["client_id"] = TENANT.into();
+    save(&account, None).await.refused(WRONG, "enter the client secret again");
+    account["microsoft"] = json!(null);
+    save(&account, None).await.refused(WRONG, "unprotected");
+    account["microsoft"] = json!({"tenant": "common", "client_id": APP});
+    save(&account, Some("x")).await.refused(WRONG, "the tenant ID looks like");
+
+    // Microsoft may be away for a moment.
+    entra.broken.store(true, Ordering::SeqCst);
+    account["microsoft"] = json!({"tenant": TENANT, "client_id": APP});
+    account["user"] = "reports@example.com".into();
+    save(&account, None).await.refused(WRONG, "status 503");
 }

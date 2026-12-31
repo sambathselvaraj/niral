@@ -65,6 +65,7 @@ impl Server {
             max_rows: 100_000,
             mail_ca_file: None,
             mail_retry_after: Duration::from_millis(50),
+            microsoft: Default::default(),
             sso: None,
             sso_test_issuer: None,
             ai_test_url: None,

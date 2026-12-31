@@ -1,15 +1,18 @@
 //! Sending finished reports by email.
 
+use crate::microsoft::{Access, Pace, Tokens};
 use lettre::address::Envelope;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
-use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::AsyncSmtpTransportBuilder;
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -29,12 +32,19 @@ pub enum Security {
     None,
 }
 
+/// How to sign in at the mail server.
+#[derive(Clone)]
+pub enum Login {
+    Password { user: String, password: String },
+    Microsoft { mailbox: String, access: Access, tokens: Arc<Tokens> },
+}
+
 #[derive(Clone)]
 pub struct Settings {
     pub host: String,
     pub port: u16,
     pub security: Security,
-    pub login: Option<(String, String)>,
+    pub login: Option<Login>,
     /// Trusted besides the usual authorities, for a mail server with its own.
     pub ca_file: Option<PathBuf>,
     pub from: Mailbox,
@@ -43,6 +53,8 @@ pub struct Settings {
     pub max_bytes: u64,
     /// How long to wait before trying again after a passing problem.
     pub retry_after: Duration,
+    /// For a server that takes only so many messages in a minute: the time between them.
+    pub pace: Option<(Duration, Arc<Pace>)>,
 }
 
 impl Settings {
@@ -58,7 +70,8 @@ impl Settings {
         }
     }
 
-    fn transport(&self, public_url: &str) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
+    /// Everything except for signing in.
+    fn transport(&self, public_url: &str) -> Result<AsyncSmtpTransportBuilder, String> {
         let tls = || -> Result<TlsParameters, String> {
             let mut tls = TlsParameters::builder(self.host.clone());
             if let Some(path) = &self.ca_file {
@@ -82,18 +95,55 @@ impl Settings {
         if let Some(name) = name.filter(|n| !n.is_empty()) {
             transport = transport.hello_name(ClientId::Domain(name.to_owned()));
         }
-        if let Some((user, password)) = &self.login {
-            transport = transport.credentials(Credentials::new(user.clone(), password.clone()));
-        }
+        Ok(transport)
+    }
+
+    /// Each message has a connection of its own, and a token may end between two of them.
+    async fn sign_in(
+        &self,
+        transport: AsyncSmtpTransportBuilder,
+    ) -> Result<AsyncSmtpTransport<Tokio1Executor>, Failure> {
+        let transport = match &self.login {
+            None => transport,
+            Some(Login::Password { user, password }) => {
+                transport.credentials(Credentials::new(user.clone(), password.clone()))
+            }
+            Some(Login::Microsoft { mailbox, access, tokens }) => transport
+                .credentials(Credentials::new(mailbox.clone(), tokens.get(access).await?))
+                .authentication(vec![Mechanism::Xoauth2]),
+        };
         Ok(transport.build())
+    }
+
+    /// What went wrong, in words that help.
+    async fn explain(&self, error: &lettre::transport::smtp::Error) -> String {
+        let text = describe(error);
+        if let Some(Login::Microsoft { tokens, .. }) = &self.login
+            && error.status().is_some_and(|code| u16::from(code) == 535)
+        {
+            tokens.forget().await;
+            // With 5.7.139, Microsoft says itself that the mailbox does not allow this.
+            if text.contains("5.7.3") {
+                return format!(
+                    "Microsoft knows the app but does not let it use this mailbox; check the \
+                     permission SMTP.SendAsApp and the commands in the setup guide ({text})"
+                );
+            }
+        }
+        text
     }
 
     /// Connects and signs in, without sending anything.
     pub async fn test(&self, public_url: &str) -> Result<(), String> {
-        match self.transport(public_url)?.test_connection().await {
+        if let Some(Login::Microsoft { tokens, .. }) = &self.login {
+            // The rights of the app may just have been corrected.
+            tokens.forget().await;
+        }
+        let transport = self.sign_in(self.transport(public_url)?).await.map_err(|e| e.why)?;
+        match transport.test_connection().await {
             Ok(true) => Ok(()),
             Ok(false) => Err("it closed the connection".into()),
-            Err(e) => Err(describe(&e)),
+            Err(e) => Err(self.explain(&e).await),
         }
     }
 }
@@ -136,7 +186,7 @@ pub struct Failure {
 
 pub struct Sender<'a> {
     settings: &'a Settings,
-    transport: AsyncSmtpTransport<Tokio1Executor>,
+    transport: AsyncSmtpTransportBuilder,
 }
 
 impl<'a> Sender<'a> {
@@ -144,7 +194,14 @@ impl<'a> Sender<'a> {
         Ok(Sender { settings, transport: settings.transport(public_url)? })
     }
 
-    /// Tries once. With the same `id`, mailboxes recognize a message that they already have.
+    /// Waits until the server takes another message.
+    pub async fn turn(&self) {
+        if let Some((apart, pace)) = &self.settings.pace {
+            pace.turn(*apart).await;
+        }
+    }
+
+    /// Tries once, after `turn`. With the same `id`, mailboxes recognize a message that they already have.
     pub async fn attempt(&self, id: Uuid, to: &Address, letter: &Letter) -> Result<(), Failure> {
         let from = &self.settings.from;
         let wrong = |why: String| Failure { why, passing: false, address: false };
@@ -158,10 +215,11 @@ impl<'a> Sender<'a> {
             .map_err(|e| wrong(e.to_string()))?;
         let envelope = Envelope::new(Some(from.email.clone()), vec![to.clone()])
             .map_err(|e| wrong(e.to_string()))?;
-        match self.transport.send_raw(&envelope, &message.formatted()).await {
+        let transport = self.settings.sign_in(self.transport.clone()).await?;
+        match transport.send_raw(&envelope, &message.formatted()).await {
             Ok(_) => Ok(()),
             Err(e) => Err(Failure {
-                why: describe(&e),
+                why: self.settings.explain(&e).await,
                 passing: !is_final(&e),
                 // 550 to 553 are about the mailbox.
                 address: e.status().is_some_and(|code| (550..=553).contains(&u16::from(code))),
@@ -185,6 +243,7 @@ pub async fn send(
     for attempt in 1..=ATTEMPTS {
         let mut again = Vec::new();
         for (id, address) in waiting {
+            sender.turn().await;
             match sender.attempt(id, &address, &letter).await {
                 Ok(()) => {}
                 Err(e) if !e.passing || attempt == ATTEMPTS => refused.push((address, e.why)),
@@ -248,6 +307,7 @@ mod tests {
             domains: Vec::new(),
             max_bytes: 1,
             retry_after: Duration::ZERO,
+            pace: None,
         };
         assert!(settings.recipient("anyone@elsewhere.org").is_ok());
         settings.domains = vec!["example.com".into(), "b.org".into()];

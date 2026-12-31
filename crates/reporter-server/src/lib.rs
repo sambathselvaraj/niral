@@ -15,6 +15,7 @@ mod keys;
 mod load;
 pub mod mail;
 mod mail_settings;
+pub mod microsoft;
 mod programs;
 pub mod runs;
 pub mod schedules;
@@ -52,6 +53,8 @@ pub struct App {
     active: runs::Active,
     /// How many emails with their files may be under way at once.
     mailing: Semaphore,
+    microsoft: Arc<microsoft::Tokens>,
+    mail_pace: Arc<microsoft::Pace>,
     sso: sso::Providers,
     calls: ai::mcp::Calls,
     chats: ai::assistant::Chats,
@@ -88,6 +91,8 @@ impl App {
             failures: auth::Failures::default(),
             active: runs::Active::default(),
             mailing: Semaphore::new(4),
+            microsoft: Arc::default(),
+            mail_pace: Arc::default(),
             sso,
             calls: ai::mcp::Calls::default(),
             chats: ai::assistant::Chats::default(),

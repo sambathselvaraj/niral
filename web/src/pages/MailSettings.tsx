@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
-import type { MailSecurity, MailServer, MailSettings as Settings } from "../types";
+import type { MailSecurity, MailServer, MailSettings as Settings, MicrosoftApp } from "../types";
 import {
   Button,
   canSubmit,
@@ -23,6 +23,14 @@ const SECURITY = [
   ["none", "None, for a server on the same machine"],
 ] as const satisfies readonly (readonly [MailSecurity, string])[];
 
+const SERVICES = [
+  ["server", "A mail server"],
+  ["microsoft", "Microsoft 365, without a password"],
+] as const;
+
+const same = (a: MicrosoftApp, b: MicrosoftApp) =>
+  a.tenant.trim().toLowerCase() === b.tenant && a.client_id.trim().toLowerCase() === b.client_id;
+
 const PORTS: Record<MailSecurity, number> = { starttls: 587, tls: 465, none: 25 };
 
 const BLANK: MailServer = {
@@ -33,6 +41,7 @@ const BLANK: MailServer = {
   from: "",
   domains: [],
   max_mb: 15,
+  microsoft: null,
 };
 
 /** For what is not prose. */
@@ -70,15 +79,20 @@ function SettingsForm({ stored }: { stored: Settings }) {
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const set = (change: Partial<MailServer>) => setServer((s) => ({ ...s, ...change }));
-  const user = server.security === "none" ? null : server.user?.trim() || null;
+  const { microsoft } = server;
+  const user = !microsoft && server.security === "none" ? null : server.user?.trim() || null;
   const before = stored.server;
-  // The server keeps a password only for the account it was entered for.
+  // The server keeps a password only for the account it was entered for, and a secret only for its app.
   const isStored =
     !!before?.user &&
     !stored.secret_lost &&
-    before.user === user &&
-    before.host === server.host.trim() &&
-    before.port === server.port;
+    (microsoft
+      ? !!before.microsoft && same(microsoft, before.microsoft)
+      : !before.microsoft &&
+        before.user === user &&
+        before.host === server.host.trim() &&
+        before.port === server.port);
+  const ending = !microsoft && user && /\.office365\.com$|^smtp-mail\.outlook\.com$/i.test(server.host.trim());
 
   const refresh = async () => {
     void queries.invalidateQueries({ queryKey: ["mail"] });
@@ -123,66 +137,136 @@ function SettingsForm({ stored }: { stored: Settings }) {
         />
         <fieldset className="stack part">
           <legend>Mail server</legend>
-          <TextField
-            label="Server"
-            value={server.host}
-            onChange={(host) => set({ host })}
-            required
-            placeholder="smtp.example.com"
-            {...EXACT}
-          />
-          <div className="columns">
-            <Field label="Encryption">
-              {(ids) => (
-                <Select
-                  {...ids}
-                  value={server.security}
-                  options={SECURITY}
-                  onChange={(security) =>
-                    // A port that somebody chose stays.
-                    set({ security, port: server.port === PORTS[server.security] ? PORTS[security] : server.port })
-                  }
-                />
-              )}
-            </Field>
-            <TextField
-              label="Port"
-              type="number"
-              min={1}
-              max={65535}
-              value={server.port ? String(server.port) : ""}
-              onChange={(port) => set({ port: Number(port) })}
-              required
-            />
-          </div>
-          {server.security === "none" ? (
-            <p className="hint">Without encryption Niral does not sign in, because the password would be sent unprotected.</p>
+          <Field label="Send through">
+            {(ids) => (
+              <Select
+                {...ids}
+                value={microsoft ? "microsoft" : "server"}
+                options={SERVICES}
+                onChange={(service) => {
+                  setPassword("");
+                  set({ microsoft: service === "microsoft" ? (before?.microsoft ?? { tenant: "", client_id: "" }) : null });
+                }}
+              />
+            )}
+          </Field>
+          {microsoft ? (
+            <>
+              <p className="hint">
+                An app of your organization signs in for Niral. The{" "}
+                <Link to="/admin/setup#microsoft-365-without-a-password">setup guide</Link> shows how to register it and let
+                it use one mailbox.
+              </p>
+              <TextField
+                label="Mailbox"
+                hint="The address that sends, such as reports@example.com."
+                value={server.user ?? ""}
+                onChange={(name) => set({ user: name })}
+                required
+                inputMode="email"
+                {...EXACT}
+              />
+              <TextField
+                label="Tenant ID"
+                value={microsoft.tenant}
+                onChange={(tenant) => set({ microsoft: { ...microsoft, tenant } })}
+                required
+                {...EXACT}
+              />
+              <TextField
+                label="Application ID"
+                value={microsoft.client_id}
+                onChange={(client_id) => set({ microsoft: { ...microsoft, client_id } })}
+                required
+                {...EXACT}
+              />
+              <TextField
+                label="Client secret"
+                hint={
+                  isStored || !before?.microsoft
+                    ? "The value and not the ID. Stored encrypted, and never shown again."
+                    : stored.secret_lost
+                      ? "The stored one cannot be read any more. Enter it again."
+                      : "Enter it again, because the tenant or application changed."
+                }
+                type="password"
+                value={password}
+                onChange={setPassword}
+                required={!isStored}
+                autoComplete="new-password"
+                placeholder={isStored ? "Unchanged" : ""}
+              />
+            </>
           ) : (
             <>
               <TextField
-                label="Username"
-                hint="Often the email address. Leave it empty if the server asks for none."
-                value={server.user ?? ""}
-                onChange={(name) => set({ user: name })}
+                label="Server"
+                value={server.host}
+                onChange={(host) => set({ host })}
+                required
+                placeholder="smtp.example.com"
                 {...EXACT}
               />
-              {user && (
+              <div className="columns">
+                <Field label="Encryption">
+                  {(ids) => (
+                    <Select
+                      {...ids}
+                      value={server.security}
+                      options={SECURITY}
+                      onChange={(security) =>
+                        // A port that somebody chose stays.
+                        set({ security, port: server.port === PORTS[server.security] ? PORTS[security] : server.port })
+                      }
+                    />
+                  )}
+                </Field>
                 <TextField
-                  label="Password"
-                  hint={
-                    isStored || !before?.user
-                      ? "Stored encrypted, and never shown again."
-                      : stored.secret_lost
-                        ? "The stored one cannot be read any more. Enter it again."
-                        : "Enter it again, because the server, port or username changed."
-                  }
-                  type="password"
-                  value={password}
-                  onChange={setPassword}
-                  required={!isStored}
-                  autoComplete="new-password"
-                  placeholder={isStored ? "Unchanged" : ""}
+                  label="Port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={server.port ? String(server.port) : ""}
+                  onChange={(port) => set({ port: Number(port) })}
+                  required
                 />
+              </div>
+              {server.security === "none" ? (
+                <p className="hint">Without encryption Niral does not sign in, because the password would be sent unprotected.</p>
+              ) : (
+                <>
+                  <TextField
+                    label="Username"
+                    hint="Often the email address. Leave it empty if the server asks for none."
+                    value={server.user ?? ""}
+                    onChange={(name) => set({ user: name })}
+                    {...EXACT}
+                  />
+                  {user && (
+                    <TextField
+                      label="Password"
+                      hint={
+                        isStored || !before?.user || before.microsoft
+                          ? "Stored encrypted, and never shown again."
+                          : stored.secret_lost
+                            ? "The stored one cannot be read any more. Enter it again."
+                            : "Enter it again, because the server, port or username changed."
+                      }
+                      type="password"
+                      value={password}
+                      onChange={setPassword}
+                      required={!isStored}
+                      autoComplete="new-password"
+                      placeholder={isStored ? "Unchanged" : ""}
+                    />
+                  )}
+                </>
+              )}
+              {ending && (
+                <p className="field-error">
+                  Microsoft stops taking passwords for this, step by step from the end of January 2027. Choose “Microsoft 365,
+                  without a password” above before that.
+                </p>
               )}
             </>
           )}
@@ -244,7 +328,7 @@ function SettingsForm({ stored }: { stored: Settings }) {
           }}
         >
           <p>
-            Its password is deleted, and schedules wait until you set up email again. To stop them for a while, turn it
+            Its password or secret is deleted, and schedules wait until you set up email again. To stop them for a while, turn it
             off instead.
           </p>
         </ConfirmDialog>

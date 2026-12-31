@@ -84,14 +84,7 @@ impl SsoOrganization {
                 SsoOrganization::Zoho { region, domains: domains(list)? }
             }
             SsoOrganization::Microsoft { tenant } => {
-                // Names such as `common` would let in every Microsoft account there is.
-                let tenant = Uuid::parse_str(tenant.trim())
-                    .map_err(|_| {
-                        ApiError::Invalid(
-                            "the tenant ID looks like 00000000-0000-0000-0000-000000000000".into(),
-                        )
-                    })?
-                    .to_string();
+                let tenant = clean_tenant(&tenant)?;
                 if tenant == PRIVATE_ACCOUNTS {
                     return Err(ApiError::Invalid(
                         "this is the tenant of all private Microsoft accounts; use your own".into(),
@@ -120,6 +113,15 @@ impl SsoOrganization {
             SsoOrganization::Zoho { domains, .. } => Allow::ZohoDomains(domains.clone()),
         }
     }
+}
+
+/// Names such as `common` would stand for every Microsoft account there is.
+pub fn clean_tenant(text: &str) -> ApiResult<String> {
+    let id = Uuid::parse_str(text.trim()).map_err(|_| {
+        let message = "the tenant ID looks like 00000000-0000-0000-0000-000000000000";
+        ApiError::Invalid(message.into())
+    })?;
+    Ok(id.to_string())
 }
 
 fn domains(list: Vec<String>) -> ApiResult<Vec<String>> {

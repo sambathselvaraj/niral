@@ -3,11 +3,13 @@
 
 use crate::auth::User;
 use crate::error::{ApiError, ApiResult};
-use crate::mail::{Security, Settings};
+use crate::mail::{Login, Security, Settings};
+use crate::microsoft::{Access, MicrosoftApp, Places};
 use crate::{App, crypto, sso_settings};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use lettre::Address;
 use lettre::message::Mailbox;
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
@@ -30,11 +32,21 @@ pub struct MailServer {
     domains: Vec<String>,
     /// The largest file to send.
     max_mb: u32,
+    /// Signs in at Microsoft 365 as this app, with its secret instead of a password. The
+    /// server is then always Microsoft's, and `user` is the mailbox that sends.
+    #[serde(default)]
+    microsoft: Option<MicrosoftApp>,
 }
 
 impl MailServer {
     /// Without stray spaces, or why it cannot be used.
-    fn checked(self) -> ApiResult<Self> {
+    fn checked(mut self, places: &Places) -> ApiResult<Self> {
+        let microsoft = self.microsoft.take().map(MicrosoftApp::checked).transpose()?;
+        if microsoft.is_some() {
+            self.host = places.host.clone();
+            self.port = places.port;
+            self.security = places.security;
+        }
         let bad = |why: &str| Err(ApiError::Invalid(why.into()));
         let host = self.host.trim().to_owned();
         let good = |c: char| c.is_ascii_alphanumeric() || "-_.:".contains(c);
@@ -48,7 +60,10 @@ impl MailServer {
         if user.as_ref().is_some_and(|u| u.len() > 300 || u.chars().any(char::is_control)) {
             return bad("the username is not valid");
         }
-        if user.is_some() && self.security == Security::None {
+        if microsoft.is_some() && !user.as_ref().is_some_and(|u| u.parse::<Address>().is_ok()) {
+            return bad("the mailbox is an email address like reports@example.com");
+        }
+        if microsoft.is_none() && user.is_some() && self.security == Security::None {
             return bad("without encryption the mail password would be sent unprotected");
         }
         let from = self.from.trim().to_owned();
@@ -59,26 +74,50 @@ impl MailServer {
             return Err(ApiError::Invalid(format!("the largest file can have 1 to {MAX_MB} MB")));
         }
         let domains = sso_settings::clean_domains(self.domains)?;
-        Ok(MailServer { host, user, from, domains, ..self })
+        Ok(MailServer { host, user, from, domains, microsoft, ..self })
     }
 
-    /// Whether a password for one of them is meant for the other as well.
+    /// Whether a password or secret for one of them is meant for the other as well.
     fn shares_secret(&self, other: &Self) -> bool {
-        (&self.host, self.port, &self.user) == (&other.host, other.port, &other.user)
+        match (&self.microsoft, &other.microsoft) {
+            (None, None) => {
+                (&self.host, self.port, &self.user) == (&other.host, other.port, &other.user)
+            }
+            (own, others) => own == others,
+        }
+    }
+
+    fn signs_in_like(&self, other: &Self) -> bool {
+        let part = |s: &Self| (s.port, s.security);
+        self.shares_secret(other)
+            && part(self) == part(other)
+            && (&self.host, &self.user) == (&other.host, &other.user)
     }
 
     /// Ready to send with.
-    fn settings(&self, app: &App, password: String) -> Result<Settings, String> {
+    fn settings(&self, app: &App, secret: String) -> Result<Settings, String> {
+        let places = &app.config.microsoft;
+        let login = self.user.clone().map(|user| match &self.microsoft {
+            None => Login::Password { user, password: secret },
+            Some(of) => Login::Microsoft {
+                mailbox: user,
+                access: Access { login: places.login.clone(), app: of.clone(), secret },
+                tokens: app.microsoft.clone(),
+            },
+        });
+        // Also for those who still sign in there with a password.
+        let limited = self.host.eq_ignore_ascii_case(&places.host);
         Ok(Settings {
             host: self.host.clone(),
             port: self.port,
             security: self.security,
-            login: self.user.clone().map(|user| (user, password)),
+            login,
             ca_file: app.config.mail_ca_file.clone(),
             from: sender(&self.from)?,
             domains: self.domains.clone(),
             max_bytes: u64::from(self.max_mb) * 1_000_000,
             retry_after: app.config.mail_retry_after,
+            pace: limited.then(|| (places.pace, app.mail_pace.clone())),
         })
     }
 }
@@ -164,16 +203,20 @@ pub async fn save(
     user.need_admin()?;
     let old = Row::load(&app).await?;
     let before = old.server.as_ref().map(|s| &s.0);
-    let server = form.server.map(MailServer::checked).transpose()?;
+    let server = form.server.map(|s| s.checked(&app.config.microsoft)).transpose()?;
     if form.enabled && server.is_none() {
         return Err(ApiError::Invalid("enter the mail server".into()));
     }
+    let what = match server.as_ref().map(|s| &s.microsoft) {
+        Some(Some(_)) => "client secret",
+        _ => "password of the mail account",
+    };
     let given = form.password.filter(|p| !p.is_empty());
     let new_password = given.is_some();
     let password = match (&server, given) {
         (Some(MailServer { user: Some(_), .. }), Some(password)) => {
             if password.len() > 5000 {
-                return Err(ApiError::Invalid("the password is too long".into()));
+                return Err(ApiError::Invalid(format!("the {what} is too long")));
             }
             Some(password)
         }
@@ -183,11 +226,11 @@ pub async fn save(
             }
             // Otherwise a stored password could be sent to a server of someone's choosing.
             Some(MailServer { user: Some(_), .. }) => {
-                return Err(ApiError::Invalid(
-                    "enter the password again, because it belongs to the old settings".into(),
-                ));
+                return Err(ApiError::Invalid(format!(
+                    "enter the {what} again, because the stored one belongs to the old settings"
+                )));
             }
-            _ => return Err(ApiError::Invalid("enter the password of the mail account".into())),
+            _ => return Err(ApiError::Invalid(format!("enter the {what}"))),
         },
         _ => None,
     };
@@ -198,7 +241,7 @@ pub async fn save(
         .map_err(ApiError::Internal)?;
     if let Some(server) = server.as_ref().filter(|_| form.enabled) {
         // Who may get reports can be changed while the mail server is away.
-        let same = before.is_some_and(|b| server.shares_secret(b) && server.security == b.security);
+        let same = before.is_some_and(|b| server.signs_in_like(b));
         if new_password || !same || !old.enabled {
             // A mistake shows here, and not when the first report is due.
             try_out(&app, server, password.unwrap_or_default()).await?;
@@ -253,17 +296,19 @@ mod tests {
             from: " Reports <reports@example.com> ".into(),
             domains: vec!["@Example.com".into(), "example.com".into(), "".into()],
             max_mb: 15,
+            microsoft: None,
         };
-        let done = good.clone().checked().unwrap();
+        let places = Places::default();
+        let done = good.clone().checked(&places).unwrap();
         assert_eq!((done.host.as_str(), &done.user), ("smtp.example.com", &None));
         assert_eq!(done.domains, ["example.com"]);
         let anywhere = MailServer { domains: vec![], ..good.clone() };
-        assert!(anywhere.checked().unwrap().domains.is_empty());
+        assert!(anywhere.checked(&places).unwrap().domains.is_empty());
 
         let refused = |change: fn(&mut MailServer), why: &str| {
             let mut server = good.clone();
             change(&mut server);
-            let error = server.checked().unwrap_err().to_string();
+            let error = server.checked(&places).unwrap_err().to_string();
             assert!(error.contains(why), "{error}");
         };
         refused(|s| s.host = "".into(), "smtp.example.com");
@@ -281,5 +326,34 @@ mod tests {
             },
             "unprotected",
         );
+
+        // As stored before there was a choice.
+        let old = r#"{"host": "a", "port": 25, "security": "none", "user": null,
+                      "from": "a@example.com", "domains": [], "max_mb": 1}"#;
+        assert_eq!(serde_json::from_str::<MailServer>(old).unwrap().microsoft, None);
+
+        // Nobody chooses where the secret of the app goes.
+        let id = "6731DE76-14a6-49ae-97bc-6eba6914391e";
+        let app = |tenant: &str| MicrosoftApp { tenant: tenant.into(), client_id: id.into() };
+        let microsoft = MailServer {
+            host: "smtp.evil.org".into(),
+            port: 25,
+            security: Security::None,
+            user: Some("reports@example.com".into()),
+            microsoft: Some(app(id)),
+            ..good.clone()
+        };
+        let done = microsoft.clone().checked(&places).unwrap();
+        let place = (done.host.as_str(), done.port, done.security);
+        assert_eq!(place, ("smtp.office365.com", 587, Security::StartTls));
+        assert_eq!(done.microsoft, Some(app(id).checked().unwrap()));
+        assert!(!done.shares_secret(&MailServer { microsoft: None, ..done.clone() }));
+        for (change, why) in [
+            (MailServer { user: None, ..microsoft.clone() }, "mailbox"),
+            (MailServer { microsoft: Some(app("common")), ..microsoft.clone() }, "tenant ID"),
+        ] {
+            let error = change.checked(&places).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        }
     }
 }

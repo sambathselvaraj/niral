@@ -2,21 +2,23 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { MailSettings as Settings } from "../types";
+import type { MailServer, MailSettings as Settings } from "../types";
 import { MailSettings } from "./MailSettings";
 
 const NONE: Settings = { enabled: false, server: null, secret_lost: false, revision: "r1" };
+const SERVER: MailServer = {
+  host: "smtp.example.com",
+  port: 587,
+  security: "starttls",
+  user: "reports@example.com",
+  from: "Reports <reports@example.com>",
+  domains: ["example.com"],
+  max_mb: 15,
+  microsoft: null,
+};
 const STORED: Settings = {
   enabled: true,
-  server: {
-    host: "smtp.example.com",
-    port: 587,
-    security: "starttls",
-    user: "reports@example.com",
-    from: "Reports <reports@example.com>",
-    domains: ["example.com"],
-    max_mb: 15,
-  },
+  server: SERVER,
   secret_lost: false,
   revision: "r2",
 };
@@ -46,7 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show(stored: Settings) {
+async function show(stored: Settings, label = "Server") {
   settings = stored;
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -55,7 +57,7 @@ async function show(stored: Settings) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await screen.findByLabelText("Server");
+  await screen.findByLabelText(label);
 }
 
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
@@ -129,4 +131,36 @@ it("removes the mail server after asking", async () => {
   expect(sent).toHaveLength(0);
   press("Remove");
   await waitFor(() => expect(sent).toEqual([{ enabled: false, server: null, revision: "r2" }]));
+});
+
+const ID = "6731de76-14a6-49ae-97bc-6eba6914391e";
+const APP = "11111111-2222-4333-8444-555555555555";
+
+it("signs in at Microsoft 365 as an app", async () => {
+  const before = { ...SERVER, host: "smtp.office365.com" };
+  await show({ ...STORED, server: before });
+  screen.getByText(/Microsoft stops taking passwords/);
+  type("Send through", "microsoft");
+  expect(screen.queryByLabelText("Server")).toBeNull();
+  expect(screen.queryByText(/Microsoft stops taking passwords/)).toBeNull();
+  expect(field("Mailbox").value).toBe("reports@example.com");
+  // The stored password is not the secret of the app.
+  expect(field("Client secret").required).toBe(true);
+  type("Tenant ID", ID);
+  type("Application ID", APP);
+  type("Client secret", "s3cret");
+  press("Save");
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const microsoft = { tenant: ID, client_id: APP };
+  expect(sent[0]).toEqual({ enabled: true, server: { ...before, microsoft }, password: "s3cret", revision: "r2" });
+});
+
+it("keeps the secret for another mailbox, but not for another app", async () => {
+  await show({ ...STORED, server: { ...SERVER, microsoft: { tenant: ID, client_id: APP } } }, "Mailbox");
+  type("Mailbox", "other@example.com");
+  type("Tenant ID", ` ${ID.toUpperCase()} `);
+  expect(field("Client secret").required).toBe(false);
+  type("Application ID", ID);
+  expect(field("Client secret").required).toBe(true);
+  screen.getByText(/because the tenant or application changed/);
 });
