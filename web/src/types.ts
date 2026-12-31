@@ -8,6 +8,7 @@ export type { AiProvider } from "./generated/AiProvider";
 export type { AiRequest } from "./generated/AiRequest";
 export type { AiSettings } from "./generated/AiSettings";
 export type { Align } from "./generated/Align";
+export type { ApiKey } from "./generated/ApiKey";
 export type { Barcode } from "./generated/Barcode";
 export type { Border } from "./generated/Border";
 export type { Borders } from "./generated/Borders";

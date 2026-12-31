@@ -619,6 +619,9 @@ to Niral. After that, sign in again in the browser, and they go on.
 
 *AI tools* also lists what is connected, and ends its access. Changing your password ends all of it.
 
+These keys are only for AI tools. A program that just runs reports needs
+[another kind of key](#run-reports-from-other-programs).
+
 ## Preview, save and publish
 
 - **Preview** runs the report as it is on the screen, saved or not. When it asks for values, the layout is shown first, with names such
@@ -638,6 +641,7 @@ Open a published report from its folder, fill in the values and choose *Run repo
 - *Excel* saves the tables, one sheet for each, with real numbers and dates.
 - *CSV* saves the tables as plain values for other programs.
 - *My runs* keeps finished reports for a while, so you can download them again.
+- Other programs can do the same with an [API key](#run-reports-from-other-programs).
 
 Excel and CSV hold only tables. A report that has none cannot be exported to them.
 
@@ -745,6 +749,70 @@ Choose the clock next to a published report in its folder. It is there when an a
 
 *Schedules* shows when each was last sent, and why it failed if it did. A schedule runs with your rights, so it stops when you lose access to
 the report or its data. Conditions on [who runs it](#show-people-only-their-own-data) see you, and not the people who receive it.
+
+## Run reports from other programs
+
+A program of your own can run published reports and collect the files, for example every night or from a button in another
+system. It needs an API key, which everybody can make under *API keys* in the menu.
+
+- **The key acts as you.** It runs every published report that you can run, or only those in the folders you choose, with the
+  folders inside them. A report that shows [people only their own data](#show-people-only-their-own-data) shows yours.
+- **It can do nothing else.** It cannot change anything, and sees only the reports it ran itself.
+- **It is shown once.** Keep it like a password, and out of the code of the program. If it gets into the wrong hands,
+  delete it under *API keys*. It stops working at once.
+- **It ends** on its date, when you change your password, and when your account is turned off.
+- **For a server, ask for an account of its own**: a viewer with a password, invited to the folders it needs. Then nothing
+  stops when a person leaves. Without a password, keys work only for 12 hours after each time you sign in to Niral.
+
+### One request for one file
+
+```sh
+curl --fail-with-body "https://reports.example.com/api/v1/reports/REPORT_ID/file" \
+  -H "Authorization: Bearer YOUR_KEY" \
+  --json '{"format": "pdf", "params": {"region": "North", "year": 2026}}' -o report.pdf
+```
+
+`REPORT_ID` is the last part of the address when you open the report in Niral. The answer is the file. If something is
+wrong, it is the reason instead, and `curl` ends with an error.
+
+- `format` is `pdf`, `xlsx` or `csv`. Without it, you get a PDF.
+- `params` are the values, by the names of the [parameters](#parameters) and not by their labels. Dates are written as
+  `"2026-01-31"`, and several values as a list. What you leave out gets its default.
+- The header `Niral-Run` of the answer is the id of the run. Its warnings are at `/api/v1/runs/RUN_ID`.
+- **If the program hangs up**, the report is stopped.
+
+### Long reports
+
+Programs and proxies often give up after a minute. Then start the report, and come back for the file:
+
+1. `POST /api/v1/reports/REPORT_ID/runs`, with the same content as above. The answer has the `id` of the run.
+2. `GET /api/v1/runs/RUN_ID` every few seconds, until `status` is no longer `queued` or `running`.
+3. `GET /api/v1/runs/RUN_ID/file` when it is `done`. The file is kept for a day, unless your administrator changed that.
+
+### All requests
+
+Each needs the header `Authorization: Bearer YOUR_KEY`. The addresses begin with `/api/v1`.
+
+| Request | What it does |
+| --- | --- |
+| `GET /reports/REPORT_ID/parameters` | lists the parameters with their types, defaults and choices |
+| `POST /reports/REPORT_ID/file` | runs the report and answers with the file |
+| `POST /reports/REPORT_ID/runs` | starts the report |
+| `GET /runs/RUN_ID` | shows how far it is, its warnings, or what went wrong |
+| `GET /runs/RUN_ID/file` | gets the file |
+| `POST /runs/RUN_ID/cancel` | stops it |
+
+When a request fails, the answer is JSON such as
+`{"error": "the report has problems", "problems": [{"component": "region", "message": "a value is needed", …}]}`:
+
+| Status | Meaning |
+| --- | --- |
+| 401 | there is no key, or it is wrong, deleted or past its date |
+| 403 | your account has no password, and you have not signed in to Niral for 12 hours |
+| 404 | there is no such report or run, it is not published, or the key may not use it |
+| 409 | the report is not ready yet, or was stopped |
+| 422 | a value or the request is wrong, or the report failed. Trying again does not help until that is changed |
+| 429 | five of your reports are already running or waiting. Try again later |
 
 ## Bring reports from SSRS
 

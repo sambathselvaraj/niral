@@ -8,6 +8,7 @@ import { createBrowserRouter, Link, Outlet, RouterProvider, useRouteError } from
 import { ApiError, errorText, setSignedOutHandler } from "./api";
 import { AiSettings } from "./pages/AiSettings";
 import { AiTools } from "./pages/AiTools";
+import { ApiKeys } from "./pages/ApiKeys";
 import { Authorize } from "./pages/Authorize";
 import { Connections } from "./pages/Connections";
 import { Groups } from "./pages/Groups";
@@ -101,6 +102,7 @@ const router = createBrowserRouter([
           { path: "/runs", element: <Runs /> },
           { path: "/help", element: <Help /> },
           { path: "/ai-tools", element: <AiTools /> },
+          { path: "/api-keys", element: <ApiKeys /> },
           { path: "/schedules", element: <Schedules /> },
           { path: "/admin/connections", element: <Connections /> },
           { path: "/admin/users", element: <People /> },

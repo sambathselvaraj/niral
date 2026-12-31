@@ -593,14 +593,23 @@ async fn ai_access_needs_a_recent_sign_in() {
         let reply = server.router.clone().oneshot(request.body(Body::from(body)).unwrap());
         reply.await.unwrap().status()
     };
-    assert_eq!(ping(&key).await, StatusCode::OK);
+    // The same for a key that only runs reports. There is no such report.
+    let form = json!({"name": "k", "days": 365});
+    let runs = text(&maya.post("/keys", form).await.ok());
+    let run = async || {
+        let path = "/api/v1/reports/00000000-0000-0000-0000-000000000000/parameters";
+        let request = Request::get(path).header(header::AUTHORIZATION, format!("Bearer {runs}"));
+        let reply = server.router.clone().oneshot(request.body(Body::empty()).unwrap());
+        reply.await.unwrap().status()
+    };
+    assert_eq!((ping(&key).await, run().await), (StatusCode::OK, StatusCode::NOT_FOUND));
     let sql = "UPDATE users SET confirmed_at = confirmed_at - interval '12 hours'";
     sqlx::query(sql).execute(&server.app.db).await.unwrap();
-    assert_eq!(ping(&key).await, StatusCode::FORBIDDEN);
+    assert_eq!((ping(&key).await, run().await), (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN));
     // Nobody else can end the access of someone with a password.
     assert_eq!(ping(&of_admin).await, StatusCode::OK);
     visit(&idp, &mut maya, "maya", |_| {}).await;
-    assert_eq!(ping(&key).await, StatusCode::OK);
+    assert_eq!((ping(&key).await, run().await), (StatusCode::OK, StatusCode::NOT_FOUND));
 }
 
 #[tokio::test]

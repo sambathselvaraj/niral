@@ -10,7 +10,7 @@ use crate::error::ApiError;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::header::{AUTHORIZATION, ORIGIN, WWW_AUTHENTICATE};
+use axum::http::header::{ORIGIN, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -107,10 +107,7 @@ pub async fn serve(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes)
     {
         return ApiError::Forbidden("the request came from another site".into()).into_response();
     }
-    let token = text(&headers, AUTHORIZATION.as_str()).and_then(|v| v.split_once(' '));
-    let token =
-        token.filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer")).map(|(_, t)| t.trim());
-    let Some(token) = token else { return sign_in(&app) };
+    let Some(token) = crate::keys::bearer(&headers) else { return sign_in(&app) };
     let user = match access::owner(&app, token).await {
         Ok(user) => user,
         Err(ApiError::SignedOut) => return sign_in(&app),

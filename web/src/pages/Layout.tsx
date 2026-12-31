@@ -14,6 +14,7 @@ import {
   Plug,
   Plus,
   Sparkles,
+  SquareTerminal,
   UserRound,
   Users,
 } from "lucide-react";
@@ -93,6 +94,7 @@ export function Layout() {
           {page("/runs", "My runs", History)}
           {user.role !== "viewer" && page("/schedules", "Schedules", CalendarClock)}
           {ai.data?.mcp && page("/ai-tools", "AI tools", Bot)}
+          {page("/api-keys", "API keys", SquareTerminal)}
         </SideNavSection>
         {admin && (
           <SideNavSection title="Manage">

@@ -1,9 +1,11 @@
-//! What may act for a person besides their browser: API keys, and AI tools they agreed to.
+//! AI tools that may act for a person: with an API key, or because the person agreed. The keys for
+//! running reports from other programs are in `keys.rs`.
 
 use super::settings::Row;
 use crate::access::name;
-use crate::auth::{Role, SESSION_HOURS, User, find_user};
+use crate::auth::{Role, SESSION_HOURS, User, still_allowed};
 use crate::error::{ApiError, ApiResult};
+use crate::keys::{MOST_KEYS, check_days};
 use crate::{App, crypto};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -15,9 +17,6 @@ use std::sync::Arc;
 
 /// There is only one: designing reports with everything that the person may do.
 pub const SCOPE: &str = "reports";
-
-const MOST_KEYS: i64 = 20;
-const MOST_DAYS: i32 = 365;
 
 /// The person for whom a token is used.
 pub async fn owner(app: &App, token: &str) -> ApiResult<User> {
@@ -31,18 +30,7 @@ pub async fn owner(app: &App, token: &str) -> ApiResult<User> {
         .fetch_optional(&app.db)
         .await?;
     let (user, confirmed) = found.ok_or(ApiError::SignedOut)?;
-    // Read again for every call, so that a change of the account counts at once.
-    let user = find_user(app, user).await?;
-    if user.disabled {
-        return Err(ApiError::SignedOut);
-    }
-    // Only the provider knows whether they may still sign in, as with a session in the browser.
-    if !user.has_password && !confirmed {
-        return Err(ApiError::Forbidden(format!(
-            "sign in to Niral in the browser again. Without a password, this works for \
-             {SESSION_HOURS} hours after each single sign-on"
-        )));
-    }
+    let user = still_allowed(app, user, confirmed).await?;
     need_designer(&user)?;
     Ok(user)
 }
@@ -54,12 +42,14 @@ pub fn need_designer(user: &User) -> ApiResult<()> {
     Ok(())
 }
 
-/// For when somebody changes their password or may no longer sign in.
+/// For when somebody changes their password or may no longer sign in. Also ends the keys for running
+/// reports.
 pub async fn end_all(db: &mut sqlx::PgConnection, user: Uuid) -> ApiResult<()> {
     // First what was agreed to but not collected yet. If a tool is just doing that, this waits
     // for it, and then finds the access it got.
     sqlx::query("DELETE FROM oauth_codes WHERE user_id = $1").bind(user).execute(&mut *db).await?;
-    sqlx::query("DELETE FROM ai_access WHERE user_id = $1").bind(user).execute(db).await?;
+    sqlx::query("DELETE FROM ai_access WHERE user_id = $1").bind(user).execute(&mut *db).await?;
+    sqlx::query("DELETE FROM api_keys WHERE user_id = $1").bind(user).execute(db).await?;
     Ok(())
 }
 
@@ -99,9 +89,7 @@ pub async fn create_key(
         return Err(ApiError::Invalid("an admin has not turned on access for AI tools".into()));
     }
     let name = name(&form.name)?;
-    if !(1..=MOST_DAYS).contains(&form.days) {
-        return Err(ApiError::Invalid(format!("a key can last 1 to {MOST_DAYS} days")));
-    }
+    check_days(form.days)?;
     let sql = "SELECT count(*) FROM ai_access
         WHERE user_id = $1 AND client_id IS NULL AND expires_at > now()";
     let keys: i64 = sqlx::query_scalar(sql).bind(user.id).fetch_one(&app.db).await?;

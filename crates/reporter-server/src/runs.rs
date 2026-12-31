@@ -10,19 +10,24 @@ use crate::load::{Loader, Prompt, Supplied};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use reporter_engine::model::{DataType, Report};
 use reporter_engine::{Control, Input, OutputFormat, Person, Problem, RenderError, Warning};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::types::{Json as Db, Uuid};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 const MAX_PER_USER: usize = 5;
+
+/// Shown instead of what only the log should say.
+const SERVER_FAULT: &str = "something went wrong on the server";
 
 /// Runs that are waiting or working, so that they can be cancelled. Those of a schedule
 /// belong to nobody here, because they do not count towards what a person may start.
@@ -46,7 +51,7 @@ impl Active {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
     }
 
-    fn cancel(&self, run: Uuid) {
+    pub fn cancel(&self, run: Uuid) {
         if let Some(run) = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&run) {
             // Remembered if the run is not listening yet.
             run.cancel.notify_one();
@@ -64,10 +69,12 @@ pub fn output_path(app: &App, run: Uuid, format: OutputFormat) -> PathBuf {
 }
 
 /// What to run, and into what kind of file.
-struct Order {
-    report: Report,
-    params: Supplied,
-    format: OutputFormat,
+pub struct Order {
+    pub report: Report,
+    pub params: Supplied,
+    pub format: OutputFormat,
+    /// The API key that asked for it, if one did.
+    pub key: Option<Uuid>,
 }
 
 struct Output {
@@ -93,8 +100,8 @@ async fn record(
     order: Order,
     counts: bool,
 ) -> ApiResult<Recorded> {
-    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format)
-        VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5) RETURNING id";
+    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format, key_id)
+        VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6) RETURNING id";
     let person = user.person(app).await?;
     let id: Uuid = sqlx::query_scalar(sql)
         .bind(user.id)
@@ -102,6 +109,7 @@ async fn record(
         .bind(&order.report.name)
         .bind(app.config.keep_output.as_secs_f64())
         .bind(order.format.name())
+        .bind(order.key)
         .fetch_one(&app.db)
         .await?;
     let cancelled = app.active.add(id, counts.then_some(user.id));
@@ -121,20 +129,20 @@ async fn perform(app: Arc<App>, run: Recorded) {
     app.active.remove(id);
 }
 
-/// Records a run and starts it in the background.
-async fn start(
+/// Records a run and starts it in the background. It goes on whether or not anybody waits for its
+/// end.
+pub async fn start(
     app: Arc<App>,
     user: &User,
     report_id: Option<Uuid>,
     order: Order,
-) -> ApiResult<Uuid> {
+) -> ApiResult<(Uuid, JoinHandle<()>)> {
     if app.active.count(user.id) >= MAX_PER_USER {
         return Err(ApiError::TooMany("wait for your other reports to finish".into()));
     }
     let run = record(&app, user, report_id, order, true).await?;
     let id = run.id;
-    tokio::spawn(perform(app, run));
-    Ok(id)
+    Ok((id, tokio::spawn(perform(app, run))))
 }
 
 /// Runs a report for a schedule and waits for its file. The inner error is one for the owner.
@@ -146,7 +154,7 @@ pub async fn scheduled(
     params: Supplied,
     format: OutputFormat,
 ) -> ApiResult<Result<PathBuf, String>> {
-    let order = Order { report, params, format };
+    let order = Order { report, params, format, key: None };
     // Several schedules are often due together. The workers take them one after another.
     let run = record(app, owner, Some(report_id), order, false).await?;
     let id = run.id;
@@ -171,7 +179,7 @@ async fn work(
     user: Person,
     cancelled: Arc<Notify>,
 ) -> ApiResult<Option<Output>> {
-    let Order { report, params, format } = order;
+    let Order { report, params, format, key: _ } = order;
     let report = Arc::new(report);
     let permit = tokio::select! {
         () = cancelled.notified() => return Ok(None),
@@ -259,8 +267,7 @@ async fn finish(
         }
         Err(ApiError::Internal(message)) => {
             tracing::error!("run {id}: {message}");
-            let shown = "something went wrong on the server".to_owned();
-            ("failed", Some(shown), Vec::new(), Vec::new(), None)
+            ("failed", Some(SERVER_FAULT.to_owned()), Vec::new(), Vec::new(), None)
         }
         Err(e) => ("failed", Some(e.to_string()), Vec::new(), Vec::new(), None),
     };
@@ -304,8 +311,8 @@ pub async fn run_report(
     Json(form): Json<RunForm>,
 ) -> ApiResult<Json<Uuid>> {
     let report = published(&app, &user, id).await?;
-    let order = Order { report, params: form.params, format: form.format };
-    start(app, &user, Some(id), order).await.map(Json)
+    let order = Order { report, params: form.params, format: form.format, key: None };
+    start(app, &user, Some(id), order).await.map(|(run, _)| Json(run))
 }
 
 /// Loads something small while the caller waits.
@@ -452,8 +459,9 @@ pub async fn preview(
     Json(draft): Json<Draft>,
 ) -> ApiResult<Json<Uuid>> {
     let draft = check_draft(&app, &user, draft).await?;
-    let order = Order { report: draft.definition, params: draft.params, format: draft.format };
-    start(app, &user, draft.report_id, order).await.map(Json)
+    let Draft { definition: report, params, format, report_id, .. } = draft;
+    let order = Order { report, params, format, key: None };
+    start(app, &user, report_id, order).await.map(|(run, _)| Json(run))
 }
 
 pub async fn preview_prompts(
@@ -685,6 +693,32 @@ pub async fn cancel(
     Ok(StatusCode::NO_CONTENT)
 }
 
+impl Run {
+    /// The file that it made, or why there is none. `inline` lets a browser show it.
+    pub async fn into_file(self, app: &App, inline: bool) -> ApiResult<Response> {
+        match self.status.as_str() {
+            "done" => {}
+            "failed" => {
+                let error = self.error.as_deref().unwrap_or(SERVER_FAULT);
+                let status = match error {
+                    SERVER_FAULT => StatusCode::INTERNAL_SERVER_ERROR,
+                    _ => StatusCode::UNPROCESSABLE_ENTITY,
+                };
+                let body = json!({"error": error, "problems": self.problems.0});
+                return Ok((status, Json(body)).into_response());
+            }
+            "cancelled" => return Err(ApiError::Conflict("the report was stopped".into())),
+            _ => return Err(ApiError::Conflict("the report is not ready".into())),
+        }
+        let Run { id, name, format, .. } = self;
+        let format = OutputFormat::from_name(&format)
+            .ok_or_else(|| ApiError::Internal(format!("run {id} has format {format}")))?;
+        let bytes = tokio::fs::read(output_path(app, id, format)).await?;
+        let name = format!("{name}.{}", format.name());
+        Ok(attachment(bytes, format.content_type(), &name, inline))
+    }
+}
+
 /// The file a run made. A PDF may be shown by the browser; the others are always saved.
 pub async fn file(
     State(app): State<Arc<App>>,
@@ -692,21 +726,16 @@ pub async fn file(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Response> {
     let run = own(&app, &user, id).await?;
-    if run.status != "done" {
-        return Err(ApiError::Conflict("the report is not ready".into()));
-    }
-    let format = OutputFormat::from_name(&run.format)
-        .ok_or_else(|| ApiError::Internal(format!("run {id} has format {}", run.format)))?;
-    let bytes = tokio::fs::read(output_path(&app, id, format)).await?;
-    let name = format!("{}.{}", run.name, format.name());
-    Ok(attachment(bytes, format.content_type(), &name, format == OutputFormat::Pdf))
+    let inline = run.format == OutputFormat::Pdf.name();
+    run.into_file(&app, inline).await
 }
 
-/// Deletes expired sessions, access of AI tools and runs, and output files that no run refers to.
+/// Deletes expired sessions, API keys, access of AI tools and runs, and output files that no run refers to.
 pub async fn clean_up(app: &App) -> ApiResult<()> {
     for sql in [
         "DELETE FROM sessions WHERE expires_at < now()",
         "DELETE FROM ai_access WHERE expires_at < now()",
+        "DELETE FROM api_keys WHERE expires_at < now()",
         "DELETE FROM ai_tokens WHERE expires_at < now()",
         "DELETE FROM oauth_codes WHERE expires_at < now()",
         // Anyone can register a tool. Most that nobody agrees to at once are never used.

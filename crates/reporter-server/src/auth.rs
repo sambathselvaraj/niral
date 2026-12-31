@@ -55,6 +55,24 @@ pub async fn find_user(app: &App, id: Uuid) -> ApiResult<User> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(&app.db).await?)
 }
 
+/// The person for whom a program works, if they may still sign in. Read again for every request, so
+/// that a change of the account counts at once. `confirmed` is whether single sign-on said within
+/// the last `SESSION_HOURS` who they are.
+pub async fn still_allowed(app: &App, id: Uuid, confirmed: bool) -> ApiResult<User> {
+    let user = find_user(app, id).await?;
+    if user.disabled {
+        return Err(ApiError::SignedOut);
+    }
+    // Only the provider knows whether they may still sign in, as with a session in the browser.
+    if !user.has_password && !confirmed {
+        return Err(ApiError::Forbidden(format!(
+            "sign in to Niral in the browser again. Without a password, this works for \
+             {SESSION_HOURS} hours after each single sign-on"
+        )));
+    }
+    Ok(user)
+}
+
 impl User {
     pub fn is_admin(&self) -> bool {
         self.role == Role::Admin
@@ -300,8 +318,8 @@ pub async fn need_password(app: &App, user: &User, password: String) -> ApiResul
     Ok(())
 }
 
-/// Also signs the user out everywhere, except for the session in `keep`, and ends the access of
-/// their AI tools and API keys.
+/// Also signs the user out everywhere, except for the session in `keep`, and ends their API keys and
+/// the access of their AI tools.
 async fn set_password(app: &App, id: Uuid, hash: &str, keep: Option<Vec<u8>>) -> ApiResult<()> {
     let mut tx = app.db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")

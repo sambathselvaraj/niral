@@ -79,6 +79,15 @@ The server fills these in, and the person running the report cannot change them.
   give out *Manage* and *write code* with that in mind. The assistant can only change the draft on the screen. It cannot
   save, publish or delete.
 
+## Other programs
+
+- **An API key for running reports acts as the person who made it**, and works only under `/api/v1`. There it can run
+  published reports, or only those in chosen folders and the folders inside them. When all of those are deleted, it can run none.
+- It sees only the runs that it started, and not those of its owner or of other keys.
+- It is separate from the keys for AI tools. Neither works in place of the other, and a browser session does not work there.
+- The server keeps only a hash of it. It stops under the same conditions as the access of AI tools, but there is no switch
+  for all of them, because it lets nobody do what they could not do with their password.
+
 ## Where it is decided
 
 | What | Where |
@@ -87,12 +96,13 @@ The server fills these in, and the person running the report cannot change them.
 | Whether a person may design with a connection | the SQL function `can_use_connection` |
 | SQL, scripts, files and datasets in a report that is saved or previewed | `prepare` in `access.rs` |
 | Who an AI tool works for | `owner` in `ai/access.rs`, for every request |
+| Who a program works for, and which reports it can run | `Caller` in `keys.rs`, for every request |
 | What an AI can do | `ai/tools.rs`, which uses the same checks as the app |
 | What a report knows about the person | `User::person` in `auth.rs`, read at the start of every run |
 
 Rights are read from the database for every request, so changes take effect at once. Results that a person already has
 stay under *My runs* until they expire. The tests `permissions`, `groups`
-and `reports_know_who_runs_them` in `crates/reporter-server/tests/api.rs` cover them.
+and `reports_know_who_runs_them` in `crates/reporter-server/tests/api.rs` cover them, and those in `keys.rs` next to it the API keys.
 
 Designers who had *Edit* before *Manage* existed kept *Edit*. They cannot publish or delete until somebody gives them
 *Manage*, because that also lets them invite others.

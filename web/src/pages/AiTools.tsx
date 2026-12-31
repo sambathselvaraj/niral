@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Plus, Trash2 } from "lucide-react";
-import { useId, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router";
 import { api } from "../api";
-import { shortDate, useAi, useUser } from "../session";
+import { shortDate, useAi } from "../session";
 import type { AiAccess } from "../types";
 import {
   Button,
   ConfirmDialog,
-  Dialog,
   Empty,
   ErrorNote,
   Field,
@@ -17,10 +17,9 @@ import {
   Loading,
   Select,
   Tag,
-  TextField,
   useTitle,
 } from "../ui";
-import { notify } from "../ui/announce";
+import { Command, KeyDialog } from "./keys";
 
 const TOOLS = [
   ["claude", "Claude Code"],
@@ -94,6 +93,9 @@ export function AiTools() {
         Tools such as Claude Code can build and change reports for you. They can do what you can do in this app, and no
         more. Every change is saved as a new version, which others only see once it is published.
       </p>
+      <p className="muted">
+        To run reports from a program of your own, make a key under <Link to="/api-keys">API keys</Link> instead.
+      </p>
       <section className="stack">
         <h2>Connect a tool</h2>
         <Field label="Tool">{(ids) => <Select {...ids} value={tool} options={TOOLS} onChange={setTool} />}</Field>
@@ -132,6 +134,8 @@ export function AiTools() {
       )}
       {making && (
         <KeyDialog
+          path="/ai/keys"
+          power="work on reports as you"
           onClose={() => {
             setMaking(false);
             refresh();
@@ -152,118 +156,5 @@ export function AiTools() {
         </ConfirmDialog>
       )}
     </div>
-  );
-}
-
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    notify("Copied.");
-  } catch {
-    // Browsers only allow it on pages with HTTPS.
-    notify("The browser did not allow copying. Select the text and copy it yourself.", true);
-  }
-}
-
-function Command({ label, text, note }: { label: string; text: string; note: string }) {
-  const id = useId();
-  return (
-    <div className="stack tight" role="group" aria-labelledby={id}>
-      <strong id={id}>{label}</strong>
-      <div className="command">
-        <pre tabIndex={0}>{text}</pre>
-        <IconButton label={`Copy: ${label}`} onClick={() => void copy(text)}>
-          <Copy size={16} aria-hidden />
-        </IconButton>
-      </div>
-      <span className="hint">{note}</span>
-    </div>
-  );
-}
-
-const DAYS = [
-  ["30", "30 days"],
-  ["90", "90 days"],
-  ["365", "1 year"],
-] as const;
-
-function KeyDialog({ onClose }: { onClose: () => void }) {
-  const user = useUser();
-  const [name, setName] = useState("");
-  const [days, setDays] = useState<(typeof DAYS)[number][0]>("90");
-  const [key, setKey] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const make = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setKey(await api.post<string>("/ai/keys", { name: name.trim(), days: Number(days) }));
-    } catch (e) {
-      setError(e);
-    }
-    setBusy(false);
-  };
-  if (key !== null) {
-    return (
-      <Dialog
-        key="made"
-        title="Your new key"
-        onClose={onClose}
-        onSubmit={onClose}
-        footer={
-          <Button type="submit" kind="primary">
-            Done
-          </Button>
-        }
-      >
-        <p>Copy it now, because it is not shown again. Whoever has it can work on reports as you.</p>
-        <Field label="API key">
-          {(ids) => (
-            <div className="row">
-              <input {...ids} className="grow" readOnly value={key} onFocus={(e) => e.target.select()} />
-              <IconButton label="Copy the key" onClick={() => void copy(key)}>
-                <Copy size={16} aria-hidden />
-              </IconButton>
-            </div>
-          )}
-        </Field>
-      </Dialog>
-    );
-  }
-  return (
-    <Dialog
-      key="new"
-      title="New API key"
-      size="small"
-      onClose={onClose}
-      onSubmit={() => void make()}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={busy}>
-            Make the key
-          </Button>
-        </>
-      }
-    >
-      <TextField
-        label="Name"
-        hint="So that you know later what it is for"
-        value={name}
-        onChange={setName}
-        required
-        maxLength={100}
-        autoComplete="off"
-        placeholder="Laptop"
-      />
-      <Field
-        label="Lasts for"
-        hint={user.has_password ? undefined : "It pauses when you have not signed in here for 12 hours"}
-      >
-        {(ids) => <Select {...ids} value={days} options={DAYS} onChange={setDays} />}
-      </Field>
-      <ErrorNote error={error} />
-    </Dialog>
   );
 }

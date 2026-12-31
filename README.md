@@ -446,6 +446,19 @@ encrypted. The [setup guide](docs/admin-guide.md#send-reports-by-email) has the 
 
 **Fill in *Allowed domains*.** Without it, designers can send reports to any address in the world.
 
+## Run reports from other programs
+
+Everybody can make an API key under *API keys*. With it, a program runs the published reports that the person can run, or only
+those in chosen folders, and can do nothing else:
+
+```sh
+curl --fail-with-body "https://reports.example.com/api/v1/reports/REPORT_ID/file" \
+  -H "Authorization: Bearer YOUR_KEY" \
+  --json '{"format": "pdf", "params": {"region": "North"}}' -o report.pdf
+```
+
+The [user guide](docs/user-guide.md#run-reports-from-other-programs) has the other requests, also for long reports.
+
 ## Settings
 
 | Variable | Default | Meaning |
