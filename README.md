@@ -455,6 +455,9 @@ curl --fail-with-body "https://reports.example.com/api/v1/reports/REPORT_ID/file
 
 The [user guide](docs/user-guide.md#run-reports-from-other-programs) has the other requests, also for long reports.
 
+With the same key, a website can [show a report to its visitors](docs/user-guide.md#show-a-report-on-your-website), who need no account.
+Its server chooses the values that visitors cannot change, such as the number of the customer.
+
 ## Settings
 
 | Variable | Default | Meaning |

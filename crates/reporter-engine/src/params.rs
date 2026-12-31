@@ -68,7 +68,8 @@ pub fn resolve(
     if problems.is_empty() { Ok(out) } else { Err(problems) }
 }
 
-fn is_blank(json: &Json) -> bool {
+/// Whether a value counts as none, so that the default takes its place.
+pub fn is_blank(json: &Json) -> bool {
     match json {
         Json::Null => true,
         Json::String(s) => s.is_empty(),

@@ -4,6 +4,7 @@
 use crate::access::parse_id;
 use crate::error::{ApiError, ApiResult};
 use crate::keys::Caller;
+use crate::links::{self, LinkForm, Made};
 use crate::load::{Prompt, Supplied};
 use crate::runs::{self, Order, Run};
 use crate::{App, not_found};
@@ -15,6 +16,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use reporter_engine::OutputFormat;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use sqlx::types::Uuid;
 use std::sync::Arc;
 
@@ -28,6 +30,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/reports/{id}/parameters", get(parameters))
         .route("/reports/{id}/file", post(make_file))
         .route("/reports/{id}/runs", post(start))
+        .route("/reports/{id}/links", post(make_link))
         .route("/runs/{id}", get(status))
         .route("/runs/{id}/cancel", post(cancel))
         .route("/runs/{id}/file", get(file))
@@ -43,18 +46,18 @@ struct Form {
     format: OutputFormat,
 }
 
+fn read<T: DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
+    serde_json::from_slice(body)
+        .map_err(|e| ApiError::Invalid(format!("the request cannot be read: {e}")))
+}
+
 async fn order(app: &App, caller: &Caller, id: &str, body: &[u8]) -> ApiResult<(Uuid, Order)> {
     let id = parse_id(id)?;
     caller.need_report(app, id).await?;
-    let form = if body.is_empty() {
-        Form::default()
-    } else {
-        serde_json::from_slice(body)
-            .map_err(|e| ApiError::Invalid(format!("the request cannot be read: {e}")))?
-    };
+    let form = if body.is_empty() { Form::default() } else { read(body)? };
     let report = runs::published(app, &caller.user, id).await?;
     let Form { params, format } = form;
-    Ok((id, Order { report, params, format, key: Some(caller.key) }))
+    Ok((id, Order { report, params, format, key: Some(caller.key), link: None }))
 }
 
 async fn parameters(
@@ -110,6 +113,19 @@ async fn start(
     let (id, order) = order(&app, &caller, &id, &body).await?;
     let (run, _) = runs::start(app.clone(), &caller.user, Some(id), order).await?;
     Ok((StatusCode::ACCEPTED, Json(own(&app, &caller, run).await?)).into_response())
+}
+
+/// Makes an address with which a website shows the report to one visitor.
+async fn make_link(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Made>> {
+    let id = parse_id(&id)?;
+    caller.need_report(&app, id).await?;
+    let form: LinkForm = read(&body)?;
+    links::create(app, &caller, id, form).await
 }
 
 /// Not the other runs of the owner, which can be of reports that the key may not run.

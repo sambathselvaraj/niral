@@ -39,7 +39,8 @@ export function ApiKeys() {
         </Button>
       </div>
       <p className="muted">
-        With a key, another program can run published reports as you and download the files. It can do nothing else.
+        With a key, another program can run published reports as you, download the files, or show a report to the visitors
+        of your website. It can do nothing else.
       </p>
       <Command
         label="Run a report"
@@ -48,6 +49,8 @@ export function ApiKeys() {
       />
       <p>
         <Link to="/help#run-reports-from-other-programs">Parameters, other formats and long reports</Link>
+        <br />
+        <Link to="/help#show-a-report-on-your-website">Show a report on your website</Link>
       </p>
       <ErrorNote error={keys.error} />
       {keys.data?.length === 0 && <p className="muted">There are no keys yet.</p>}

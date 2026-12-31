@@ -17,6 +17,12 @@ export default defineConfig({
     // The bundled fonts and the user guide live outside this folder.
     fs: { allow: [".", "../assets", "../docs"] },
   },
-  build: { target: "es2023", chunkSizeWarningLimit: 900, license: { fileName: "licenses.md" } },
+  build: {
+    target: "es2023",
+    chunkSizeWarningLimit: 900,
+    license: { fileName: "licenses.md" },
+    // The app, and the page that other websites show in a frame.
+    rolldownOptions: { input: ["index.html", "embed.html"] },
+  },
   test: { environment: "happy-dom" },
 });

@@ -325,3 +325,324 @@ async fn hanging_up_stops_the_report() {
     let stopped = get(&server, &key, &format!("{path}/file")).await;
     stopped.refused(StatusCode::CONFLICT, "was stopped");
 }
+
+const SITE: &str = "https://portal.example.com";
+
+/// What the browser of a visitor does with a link.
+struct Visitor<'s> {
+    server: &'s Server,
+    page: String,
+    token: String,
+}
+
+impl<'s> Visitor<'s> {
+    fn new(server: &'s Server, made: &Value) -> Self {
+        let url = text(&made["url"]);
+        let (page, token) = url.strip_prefix(ORIGIN).unwrap().split_once('#').unwrap();
+        Visitor { server, page: page.into(), token: token.into() }
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Value) -> Reply {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/embed{path}"))
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .body(Body::from(body.to_string()));
+        let reply = self.server.router.clone().oneshot(request.unwrap()).await.unwrap();
+        Reply {
+            status: reply.status(),
+            headers: reply.headers().clone(),
+            bytes: reply.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        }
+    }
+
+    async fn get(&self, path: &str) -> Reply {
+        self.call("GET", path, Value::Null).await
+    }
+
+    async fn run(&self, params: Value, format: &str) -> Value {
+        let form = json!({"params": params, "format": format});
+        let id = text(&self.call("POST", "/runs", form).await.ok());
+        for _ in 0..400 {
+            let state = self.get(&format!("/runs/{id}")).await.ok();
+            if !matches!(state["status"].as_str(), Some("queued" | "running")) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the run never ended");
+    }
+
+    async fn csv(&self, params: Value) -> String {
+        let run = self.run(params, "csv").await;
+        assert_eq!(run["status"], "done", "{run}");
+        let file = self.get(&format!("/runs/{}/file", text(&run["id"]))).await;
+        String::from_utf8(file.bytes).unwrap().replace("\r\n", " ").replace('\u{feff}', "")
+    }
+
+    /// The page and which websites may show it.
+    async fn frame(&self) -> (StatusCode, String) {
+        let reply = send(self.server, None, "GET", &self.page, "").await;
+        let policy = reply.headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        let (_, ancestors) = policy.split_once("frame-ancestors ").unwrap();
+        (reply.status, ancestors.to_owned())
+    }
+}
+
+/// The orders of one customer, from an amount that anybody may choose.
+fn of_customer(connection: &str) -> Value {
+    let sql = "SELECT n AS id FROM generate_series(1, 9) n
+        WHERE (:customer::int IS NULL OR n % 3 = :customer) AND n >= :least";
+    let mut definition = orders(connection);
+    definition["datasets"][0]["source"]["sql"] = json!(sql);
+    definition["parameters"] = json!([
+        {"name": "customer", "type": "integer", "label": "Customer"},
+        {"name": "least", "type": "integer", "default": 1},
+        {"name": "note", "type": "text", "default": "internal"},
+    ]);
+    definition
+}
+
+#[tokio::test]
+async fn websites_show_a_report_to_their_visitors() {
+    let server = Server::with("links_show", |config| {
+        let web = config.data_dir.with_file_name("web");
+        std::fs::create_dir_all(&web).unwrap();
+        for page in ["index.html", "embed.html"] {
+            std::fs::write(web.join(page), page).unwrap();
+        }
+        config.web_dir = Some(web);
+    })
+    .await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let robot = server.user("robot", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[(&robot, "view")]).await;
+    let connection = connection(&admin, &[]).await;
+    let id = published(&admin, &folder, of_customer(&connection)).await;
+    let key = key(&robot, Value::Null).await;
+    let links = format!("/reports/{id}/links");
+    let link = async |params: Value, ask: Value| {
+        let form = json!({"site": SITE, "params": params, "ask": ask});
+        post(&server, &key, &links, form).await.ok()
+    };
+
+    let made = link(json!({"customer": 1}), json!(["least"])).await;
+    assert_eq!(made["defaults"], json!(["note"]));
+    let one = Visitor::new(&server, &made);
+    let two = Visitor::new(&server, &link(json!({"customer": 2}), json!([])).await);
+
+    // Only that website can put it into a frame, and nobody can do that with the rest of Niral.
+    assert_eq!(one.frame().await, (StatusCode::OK, SITE.into()));
+    let reply = send(&server, None, "GET", &one.page, "").await;
+    assert_eq!(
+        (&reply.bytes[..], &reply.headers["content-type"]),
+        (&b"embed.html"[..], &"text/html; charset=utf-8".parse().unwrap())
+    );
+    for path in ["/", "/embed.html", "/embed/7", "/embed/00000000-0000-0000-0000-000000000000"] {
+        let policy =
+            send(&server, None, "GET", path, "").await.headers["content-security-policy"].clone();
+        assert!(policy.to_str().unwrap().ends_with("frame-ancestors 'none'"), "{path}");
+    }
+
+    // Visitors get their own rows, and are asked only what the website wanted.
+    let shown = one.get("").await.ok();
+    assert_eq!(shown["name"], "Orders");
+    let names: Vec<_> = shown["prompts"].as_array().unwrap().iter().map(|p| &p["name"]).collect();
+    assert_eq!(names, ["least"]);
+    assert!(!shown.to_string().contains("customer"));
+    assert_eq!(one.csv(json!({})).await, "1 4 7 ");
+    assert_eq!(one.csv(json!({"least": 4})).await, "4 7 ");
+    assert_eq!(two.get("").await.ok()["prompts"], json!([]));
+    assert_eq!(two.csv(json!({})).await, "2 5 8 ");
+    let pdf = one.run(json!({}), "pdf").await;
+    assert_eq!(pdf["pages"], 1);
+
+    // They cannot change that, not even with an empty value.
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    for (visitor, params, message) in [
+        (&one, json!({"customer": 2}), "\"customer\" cannot be chosen here"),
+        (&one, json!({"customer": null}), "\"customer\" cannot be chosen here"),
+        (&one, json!({"note": "x"}), "\"note\" cannot be chosen here"),
+        (&two, json!({"least": 1}), "\"least\" cannot be chosen here"),
+    ] {
+        visitor.call("POST", "/runs", json!({"params": params})).await.refused(invalid, message);
+    }
+
+    // They see no other runs: not of another visitor, nor of people here. Nor do people here find
+    // those of visitors, but the program does.
+    let run = text(&pdf["id"]);
+    let of_robot = robot.post(&format!("/reports/{id}/runs"), json!({"params": {}})).await.ok();
+    robot.wait(of_robot.clone()).await;
+    for other in [&run, of_robot.as_str().unwrap()] {
+        for (method, end) in [("GET", ""), ("GET", "/file"), ("POST", "/cancel")] {
+            let reply = two.call(method, &format!("/runs/{other}{end}"), json!({})).await;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {end}");
+        }
+    }
+    assert_eq!(robot.get("/runs").await.ok().as_array().unwrap().len(), 1);
+    assert_eq!(get(&server, &key, &format!("/runs/{run}")).await.ok()["status"], "done");
+
+    // The link opens nothing else, and nothing else opens it.
+    for path in ["/api/me", "/api/runs", &format!("/api/reports/{id}/prompts")] {
+        let reply = send(&server, Some(&one.token), "GET", path, "").await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let reply = send(&server, Some(&one.token), "POST", &format!("/api/v1{links}"), "{}").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    for token in [Some(key.as_str()), Some(""), None] {
+        let reply = send(&server, token, "GET", "/api/embed", "").await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(robot.get("/embed").await.status, StatusCode::UNAUTHORIZED);
+
+    // It ends when it should, and with the rights of the key. An expired one still has its page.
+    let sql =
+        "UPDATE runs SET expires_at = 'infinity' WHERE expires_at > now() + interval '1 hour'";
+    let late = sqlx::query(sql).execute(&server.app.db).await.unwrap();
+    assert_eq!(late.rows_affected(), 0, "files are kept no longer than the link");
+    sqlx::query("UPDATE links SET runs_left = 0").execute(&server.app.db).await.unwrap();
+    let reply = one.call("POST", "/runs", json!({})).await;
+    reply.refused(StatusCode::TOO_MANY_REQUESTS, "run too often");
+    invite(&admin, &folder, "user", &robot.id, Value::Null).await.ok();
+    assert_eq!(one.get(&format!("/runs/{run}/file")).await.status, StatusCode::NOT_FOUND);
+    invite(&admin, &folder, "user", &robot.id, json!("view")).await.ok();
+    assert_eq!(one.get(&format!("/runs/{run}/file")).await.status, StatusCode::OK);
+    sqlx::query("UPDATE links SET expires_at = now()").execute(&server.app.db).await.unwrap();
+    for path in ["", &format!("/runs/{run}/file")] {
+        assert_eq!(one.get(path).await.status, StatusCode::UNAUTHORIZED);
+    }
+    runs::clean_up(&server.app).await.unwrap();
+    assert_eq!(one.frame().await.1, SITE);
+
+    let last = Visitor::new(&server, &link(json!({"customer": 1}), json!([])).await);
+    assert_eq!(last.get("").await.status, StatusCode::OK);
+    let of_key = robot.get("/keys").await.ok()[0]["id"].clone();
+    robot.call("DELETE", &format!("/keys/{}", text(&of_key)), Value::Null).await.ok();
+    assert_eq!(last.get("").await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(last.frame().await.1, "'none'");
+    // Without the key they are still not among the runs of its owner.
+    assert_eq!(robot.get("/runs").await.ok().as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_link_shows_no_more_than_it_was_made_for() {
+    let server = Server::new("links_wrong").await;
+    let admin = server.user("admin", Role::Admin, true).await;
+    let sales = folder(&admin, "Sales", &[]).await;
+    let staff = folder(&admin, "Staff", &[]).await;
+    let connection = connection(&admin, &[]).await;
+    let mut definition = of_customer(&connection);
+    definition["parameters"][1] =
+        json!({"name": "least", "type": "integer", "required": true, "label": "Least"});
+    let id = published(&admin, &sales, definition.clone()).await;
+    let secret = published(&admin, &staff, report("C", json!([]))).await;
+    let key = key(&admin, json!([sales])).await;
+    let make = async |id: &str, change: Value| {
+        let mut form = json!({"site": SITE, "params": {"customer": 1}, "ask": ["least"]});
+        form.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        post(&server, &key, &format!("/reports/{id}/links"), form).await
+    };
+
+    // The website hears about every mistake that would show too much.
+    for (change, message) in [
+        (json!({"site": "https://*.example.com"}), "site must be the address"),
+        (json!({"minutes": 0}), "1 to 1440 minutes"),
+        (json!({"minutes": 1441}), "1 to 1440 minutes"),
+        (json!({"parms": {}}), "unknown field `parms`"),
+        (json!({"theme": "green"}), "unknown variant `green`"),
+        (json!({"params": {"customer": null}}), "the value of \"customer\" is empty"),
+        (json!({"params": {"customer": ""}}), "the value of \"customer\" is empty"),
+        (json!({"params": {"customer": []}}), "the value of \"customer\" is empty"),
+        (json!({"ask": ["customer"]}), "both in params and in ask"),
+        (json!({"ask": ["least", "costumer"]}), "no parameter \"costumer\""),
+        (json!({"params": {"costumer": 1}}), "the report has problems"),
+        (json!({"params": {"customer": "all"}}), "the report has problems"),
+        // Neither given nor asked for, and there is no default.
+        (json!({"ask": []}), "the report has problems"),
+    ] {
+        make(&id, change).await.refused(StatusCode::UNPROCESSABLE_ENTITY, message);
+    }
+    assert_eq!(make(&secret, json!({"params": {}, "ask": []})).await.status, StatusCode::NOT_FOUND);
+    let made = make(&id, json!({"theme": "dark", "minutes": 5})).await.ok();
+    assert!(text(&made["url"]).contains("?theme=dark#"));
+
+    // Visitors can correct what they typed.
+    let visitor = Visitor::new(&server, &made);
+    let failed = visitor.run(json!({"least": "many"}), "pdf").await;
+    assert_eq!(failed["problems"][0]["component"], "least");
+    assert_eq!(visitor.csv(json!({"least": 2})).await, "4 7 ");
+
+    // What went wrong inside is for the people of the website, and only the number for visitors.
+    let publish = async |definition: &Value, version: i32| {
+        let form = json!({"definition": definition, "base_version": version - 1});
+        admin.put(&format!("/reports/{id}"), form).await.ok();
+        admin.put(&format!("/reports/{id}/published"), json!({"version": version})).await.ok();
+    };
+    definition["datasets"][0]["source"]["sql"] = json!("SELECT n AS id FROM secret_table n");
+    publish(&definition, 2).await;
+    let failed = visitor.run(json!({"least": 2}), "pdf").await;
+    let number = text(&failed["id"]);
+    assert_eq!(failed["status"], "failed");
+    assert!(text(&failed["error"]).contains(&number));
+    let file = visitor.get(&format!("/runs/{number}/file")).await;
+    for told in [failed.to_string(), String::from_utf8(file.bytes).unwrap()] {
+        assert!(!told.contains("secret_table"), "{told}");
+    }
+    let known = get(&server, &key, &format!("/runs/{number}")).await.ok();
+    assert!(text(&known["error"]).contains("secret_table"));
+
+    // When a parameter gets another name, nobody sees everything instead.
+    definition["parameters"][0]["name"] = json!("client");
+    definition["datasets"][0]["source"]["sql"] = json!("SELECT 1 AS id");
+    publish(&definition, 3).await;
+    let failed = visitor.run(json!({"least": 2}), "pdf").await;
+    assert_eq!((&failed["status"], &failed["problems"]), (&json!("failed"), &json!([])));
+
+    // A choice that comes from a broken dataset does not explain itself to visitors either.
+    definition["parameters"][0]["name"] = json!("customer");
+    definition["parameters"][1]["options"] =
+        json!({"from": "dataset", "dataset": "orders", "value": "id", "label": "id"});
+    definition["datasets"][0]["source"]["sql"] = json!("SELECT 1 AS id FROM secret_table");
+    publish(&definition, 4).await;
+    let reply = visitor.get("").await;
+    assert!(!String::from_utf8_lossy(&reply.bytes).contains("secret_table"));
+    reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "cannot be shown at the moment");
+    admin.put(&format!("/reports/{id}/published"), json!({"version": null})).await.ok();
+    assert_eq!(visitor.get("").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn visitors_wait_their_turn() {
+    let server = Server::new("links_busy").await;
+    let admin = server.user("admin", Role::Admin, true).await;
+    let sales = folder(&admin, "Sales", &[]).await;
+    let connection = connection(&admin, &[]).await;
+    let source =
+        json!({"type": "query", "connection": connection, "sql": "SELECT pg_sleep(15)::text AS x"});
+    let slow = report("Slow", json!([{"name": "slow", "source": source}]));
+    let id = published(&admin, &sales, slow).await;
+    let key = key(&admin, Value::Null).await;
+    let link = async || {
+        let path = format!("/reports/{id}/links");
+        Visitor::new(&server, &post(&server, &key, &path, json!({"site": SITE})).await.ok())
+    };
+    let start = async |v: &Visitor<'_>| v.call("POST", "/runs", json!({})).await;
+
+    let (one, two) = (link().await, link().await);
+    let mut started = Vec::new();
+    for _ in 0..3 {
+        started.push(text(&start(&one).await.ok()));
+    }
+    start(&one).await.refused(StatusCode::TOO_MANY_REQUESTS, "other reports");
+    // One visitor does not use up what others may do, nor what the owner of the key may.
+    let other = text(&start(&two).await.ok());
+    let own = admin.post(&format!("/reports/{id}/runs"), json!({})).await.ok();
+    for run in started {
+        one.call("POST", &format!("/runs/{run}/cancel"), json!({})).await.ok();
+    }
+    two.call("POST", &format!("/runs/{other}/cancel"), json!({})).await.ok();
+    admin.post(&format!("/runs/{}/cancel", text(&own)), json!({})).await.ok();
+    assert_eq!(admin.wait(own).await["status"], "cancelled");
+}

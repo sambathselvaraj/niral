@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { problemText, sentence } from "../api";
+import { errorText, isVisitor, problemText, sentence } from "../api";
 import type { OutputFormat, Prompt } from "../types";
 import { Button, ErrorNote, Loader } from "../ui";
+import { notify } from "../ui/announce";
 import { Export } from "./Export";
 import { ParamForm, type Values } from "./ParamForm";
 import { PdfView } from "./PdfView";
+import { saveFile } from "./save";
 import { useRun } from "./useRun";
 
 interface Props {
@@ -67,13 +69,24 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
             label={`Pages of ${name}`}
             exports={
               <>
-                <Button
-                  href={`/api/runs/${run.id}/file`}
-                  download={`${name}.pdf`}
-                  icon={<Download size={16} aria-hidden />}
-                >
-                  PDF
-                </Button>
+                {isVisitor() ? (
+                  <Button
+                    icon={<Download size={16} aria-hidden />}
+                    onClick={() =>
+                      void saveFile(run.id, `${name}.pdf`).catch((e: unknown) => notify(errorText(e), true))
+                    }
+                  >
+                    PDF
+                  </Button>
+                ) : (
+                  <Button
+                    href={`/api/runs/${run.id}/file`}
+                    download={`${name}.pdf`}
+                    icon={<Download size={16} aria-hidden />}
+                  >
+                    PDF
+                  </Button>
+                )}
                 <Export name={name} begin={(format) => begin(shown, format)} />
               </>
             }

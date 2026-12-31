@@ -22,7 +22,7 @@ pub use control::{Control, Stop};
 pub use export::OutputFormat;
 pub use expr::{ParamValue, Person};
 pub use layout::{MAX_PAGES, Warning};
-pub use params::resolve as resolve_params;
+pub use params::{is_blank, resolve as resolve_params};
 
 use chrono::{DateTime, Utc};
 use display::DisplayList;

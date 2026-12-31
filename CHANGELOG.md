@@ -3,6 +3,11 @@
 What each version of Niral brings. Before you update, make a
 [backup](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#backups).
 
+## Next
+
+- **Show a report on your website,** to visitors without an account. Your server chooses what each of them sees, with an API key.
+  The [user guide](https://github.com/sambathselvaraj/niral/blob/main/docs/user-guide.md#show-a-report-on-your-website) has the steps.
+
 ## 0.1.0
 
 The first release. Niral is a web app for designing reports and producing them as PDF, Excel and CSV, on your own server.

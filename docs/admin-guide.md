@@ -95,6 +95,8 @@ reports.example.com {
 
 With nginx, also set `client_max_body_size 50m;`, or it refuses larger uploads.
 
+- **Do not let the proxy set `X-Frame-Options` or a `Content-Security-Policy`.** Niral sends its own, and others would keep reports from
+  [appearing on your websites](user-guide.md#show-a-report-on-your-website).
 - **Changes are refused from any other address,** with *The request came from another site*. If you see that, compare
   the address in the browser with `REPORTER_PUBLIC_URL`.
 - **When the address changes later,** also change the redirect address at Google, Microsoft and Zoho.

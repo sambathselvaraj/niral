@@ -790,7 +790,8 @@ system. It needs an API key, which everybody can make under *API keys* in the me
 
 - **The key acts as you.** It runs every published report that you can run, or only those in the folders you choose, with the
   folders inside them. A report that shows [people only their own data](#show-people-only-their-own-data) shows yours.
-- **It can do nothing else.** It cannot change anything, and sees only the reports it ran itself.
+- **It can do nothing else,** apart from [showing a report on your website](#show-a-report-on-your-website). It cannot change
+  anything, and sees only the reports it ran itself.
 - **It is shown once.** Keep it like a password, and out of the code of the program. If it gets into the wrong hands,
   delete it under *API keys*. It stops working at once.
 - **It ends** on its date, when you change your password, and when your account is turned off.
@@ -834,6 +835,7 @@ Each needs the header `Authorization: Bearer YOUR_KEY`. The addresses begin with
 | `GET /runs/RUN_ID` | shows how far it is, its warnings, or what went wrong |
 | `GET /runs/RUN_ID/file` | gets the file |
 | `POST /runs/RUN_ID/cancel` | stops it |
+| `POST /reports/REPORT_ID/links` | makes a link to [show the report on a website](#show-a-report-on-your-website) |
 
 When a request fails, the answer is JSON such as
 `{"error": "the report has problems", "problems": [{"component": "region", "message": "a value is needed", …}]}`:
@@ -846,6 +848,68 @@ When a request fails, the answer is JSON such as
 | 409 | the report is not ready yet, or was stopped |
 | 422 | a value or the request is wrong, or the report failed. Trying again does not help until that is changed |
 | 429 | five of your reports are already running or waiting. Try again later |
+
+## Show a report on your website
+
+A website of yours, such as a portal for customers, can show a published report inside its own pages. The visitors need no
+account in Niral. Each time somebody opens the page, your server asks Niral for a link and puts it into the page.
+
+**1. Your server makes a link,** with an [API key](#run-reports-from-other-programs):
+
+```sh
+curl --fail-with-body "https://reports.example.com/api/v1/reports/REPORT_ID/links" \
+  -H "Authorization: Bearer YOUR_KEY" \
+  --json '{"site": "https://portal.example.com", "params": {"customer": 42}, "ask": ["year"]}'
+```
+
+The answer is such as `{"url": "https://reports.example.com/embed/…", "expires_at": "…", "defaults": []}`.
+
+**2. Your page shows it:**
+
+```html
+<iframe src="THE_URL" title="Your orders" style="width: 100%; height: 80vh; border: 0"></iframe>
+```
+
+| In the request | Meaning |
+| --- | --- |
+| `site` | needed. The address of your website without a path. Browsers show the report on no other website |
+| `params` | values that you decide on. Visitors can neither change nor see them, unless the report prints them |
+| `ask` | the names of parameters that visitors fill in themselves |
+| `minutes` | how long the link works, up to 1440. Usually 60 |
+| `theme` | `light` or `dark`. Without it, the report follows the device of the visitor |
+
+All other parameters keep their defaults. The answer lists them as `defaults`, so look there once for one that you forgot.
+
+### So that visitors see only their own data
+
+- **Find out who the visitor is on your server,** and never in the browser. Take the customer from their session there, and not from
+  the address of the page or a form.
+- **Give what decides about the data in `params`,** and never in `ask`. Niral refuses an empty value, because a report could show
+  everything then.
+- **The report has to use that parameter** in every dataset, for example with `WHERE customer_id = :customer`. Make the parameter *required* and
+  give it no default. Then a page that forgets it shows nothing.
+- **Reports see the owner of the key, and not the visitor,** in `globals.username` and `globals.groups`. Reports that show [people only
+  their own data](#show-people-only-their-own-data) in that way show what the owner may see.
+- **The choices of a parameter in `ask` are the same for everybody.** Do not ask for one whose list has the names of all your customers.
+- **Keep the key on your server.** With it, anybody could make links with other values. Use an account that sees only the folder with
+  these reports.
+- **Whoever has the link can open the report until the link ends,** as with a file that you send. Make a new one for each visit, and do not
+  store it.
+
+### When it does not show
+
+| What you see | What to do |
+| --- | --- |
+| An empty frame, or *refused to connect* | `site` is not exactly the address of the page, with `https://` and the port if it has one. Or the key was deleted. The console of the browser says more |
+| *This report has been open for too long* | the link has ended. Load the page again, or give it more `minutes` |
+| *The report could not be made*, with a number | your program sees the reason at `/api/v1/runs/NUMBER`, for a day |
+| *Not found* | the report is no longer published, or the owner of the key lost access |
+| *Run too often* | one link runs a report up to 100 times. Load the page again |
+
+- A visitor can have three runs at once, and all visitors together a hundred. They wait in the same line as everybody else, so
+  many visitors make Niral slower for all.
+- What visitors run does not appear under *My runs*.
+- A frame with the attribute `sandbox` needs `allow-scripts allow-same-origin allow-downloads`.
 
 ## Bring reports from SSRS
 

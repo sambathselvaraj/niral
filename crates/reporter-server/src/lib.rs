@@ -12,6 +12,7 @@ mod error;
 mod groups;
 mod import;
 mod keys;
+mod links;
 mod load;
 pub mod mail;
 mod mail_settings;
@@ -228,6 +229,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/draft/script", post(runs::script))
         .route("/draft/design", post(runs::design))
         .route("/draft/import", post(import::import))
+        .route("/embed", get(links::show))
+        .route("/embed/runs", post(links::run))
+        .route("/embed/runs/{id}", get(links::status))
+        .route("/embed/runs/{id}/cancel", post(links::cancel))
+        .route("/embed/runs/{id}/file", get(links::file))
         .route("/runs", get(runs::list))
         .route("/runs/{id}", get(runs::status))
         .route("/runs/{id}/cancel", post(runs::cancel))
@@ -238,6 +244,7 @@ pub fn router(app: Arc<App>) -> Router {
 
     // For programs and not for browsers, so these do not need to come from our own page.
     let outside = Router::new()
+        .route("/embed/{id}", get(links::page))
         .route("/mcp", post(ai::mcp::serve))
         .route("/.well-known/oauth-protected-resource", get(ai::mcp::resource))
         .route("/.well-known/oauth-protected-resource/mcp", get(ai::mcp::resource))
@@ -265,7 +272,11 @@ pub fn router(app: Arc<App>) -> Router {
         SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value))
     };
     router
-        .layer(set(header::CONTENT_SECURITY_POLICY, CONTENT_POLICY))
+        // The page for other websites has its own.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CONTENT_POLICY),
+        ))
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::REFERRER_POLICY, "same-origin"))
         // Browsers would otherwise guess, and could keep an old start page after an upgrade.
@@ -302,6 +313,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     ai::assistant::AiEvent::export_all(&config)?;
     ai::access::AiAccess::export_all(&config)?;
     keys::ApiKey::export_all(&config)?;
+    links::Embedded::export_all(&config)?;
     ai::oauth::AiRequest::export_all(&config)?;
     groups::UserGroup::export_all(&config)?;
     connections::ConnectionGrants::export_all(&config)?;

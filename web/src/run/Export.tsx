@@ -3,6 +3,7 @@ import { errorText, problemText, sentence } from "../api";
 import type { OutputFormat, Run } from "../types";
 import { Button } from "../ui";
 import { notify } from "../ui/announce";
+import { saveFile } from "./save";
 import { useRun } from "./useRun";
 
 export const FORMATS: Record<OutputFormat, string> = { pdf: "PDF", xlsx: "Excel", csv: "CSV" };
@@ -25,7 +26,7 @@ export function Export({ name, begin }: Props) {
     }
     if (!run || busy || reported.current === run.id) return;
     reported.current = run.id;
-    if (run.status === "done") save(run, name);
+    if (run.status === "done") save(run, name).catch((e: unknown) => notify(errorText(e), true));
     else if (run.status === "failed") notify(failure(run), true);
   }, [run, busy, error, name]);
 
@@ -50,12 +51,10 @@ export function Export({ name, begin }: Props) {
   ));
 }
 
-function save(run: Run, name: string) {
-  const link = document.createElement("a");
-  link.href = `/api/runs/${run.id}/file`;
-  link.download = `${name}.${run.format}`;
-  link.click();
-  notify(`${link.download} was saved`);
+async function save(run: Run, name: string) {
+  const file = `${name}.${run.format}`;
+  await saveFile(run.id, file);
+  notify(`${file} was saved`);
   // These stay until dismissed, because they can mean that a value looks different.
   for (const w of run.warnings) notify(`${w.component ? `${w.component}: ` : ""}${w.message}`, true);
 }

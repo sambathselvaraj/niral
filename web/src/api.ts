@@ -16,10 +16,22 @@ export function setSignedOutHandler(handler: () => void) {
   onSignedOut = handler;
 }
 
+/** The secret of a visitor who sees one report on another website. */
+let visitor: string | null = null;
+export function visitWith(secret: string | null) {
+  visitor = secret;
+}
+export const isVisitor = () => visitor !== null;
+
 async function send(path: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, init);
+    if (visitor === null) response = await fetch(`/api${path}`, init);
+    else {
+      const headers = { ...init.headers, Authorization: `Bearer ${visitor}` };
+      // Whoever is signed in here in the same browser has nothing to do with it.
+      response = await fetch(`/api/embed${path}`, { ...init, headers, credentials: "omit" });
+    }
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError("The server cannot be reached. Check your connection.", 0);

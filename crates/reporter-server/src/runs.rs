@@ -25,9 +25,20 @@ use tokio::sync::{Notify, OwnedSemaphorePermit};
 use tokio::task::JoinHandle;
 
 const MAX_PER_USER: usize = 5;
+/// One for the pages and one for each other format.
+const MAX_PER_LINK: usize = 3;
+/// The visitors of websites together. More would only wait, and keep people here waiting too.
+const MAX_VISITORS: usize = 100;
 
 /// Shown instead of what only the log should say.
 pub const SERVER_FAULT: &str = "something went wrong on the server";
+
+/// Who may only have a few runs at once.
+#[derive(Clone, Copy, PartialEq)]
+enum Limited {
+    Person(Uuid),
+    Link(Uuid),
+}
 
 /// Runs that are waiting or working, so that they can be cancelled. Those of a schedule
 /// belong to nobody here, because they do not count towards what a person may start.
@@ -35,15 +46,15 @@ pub const SERVER_FAULT: &str = "something went wrong on the server";
 pub struct Active(Mutex<HashMap<Uuid, Underway>>);
 
 struct Underway {
-    user: Option<Uuid>,
+    by: Option<Limited>,
     cancel: Arc<Notify>,
 }
 
 impl Active {
-    fn add(&self, run: Uuid, user: Option<Uuid>) -> Arc<Notify> {
+    fn add(&self, run: Uuid, by: Option<Limited>) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
         let mut runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        runs.insert(run, Underway { user, cancel: notify.clone() });
+        runs.insert(run, Underway { by, cancel: notify.clone() });
         notify
     }
 
@@ -58,9 +69,9 @@ impl Active {
         }
     }
 
-    fn count(&self, user: Uuid) -> usize {
+    fn count(&self, which: impl Fn(Limited) -> bool) -> usize {
         let runs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        runs.values().filter(|r| r.user == Some(user)).count()
+        runs.values().filter(|r| r.by.is_some_and(&which)).count()
     }
 }
 
@@ -75,6 +86,15 @@ pub struct Order {
     pub format: OutputFormat,
     /// The API key that asked for it, if one did.
     pub key: Option<Uuid>,
+    /// The link of the visitor who asked for it, if one did.
+    pub link: Option<ForLink>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ForLink {
+    pub id: Uuid,
+    /// Nobody can get the file after that.
+    pub until: DateTime<Utc>,
 }
 
 struct Output {
@@ -92,16 +112,17 @@ struct Recorded {
     cancelled: Arc<Notify>,
 }
 
-/// `counts` is whether the run uses up one of the few that a person may have at once.
+/// `by` is whose few runs at once it uses up, if anybody's.
 async fn record(
     app: &App,
     user: &User,
     report_id: Option<Uuid>,
     order: Order,
-    counts: bool,
+    by: Option<Limited>,
 ) -> ApiResult<Recorded> {
-    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format, key_id)
-        VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6) RETURNING id";
+    let sql = "INSERT INTO runs (user_id, report_id, name, expires_at, format, key_id, link_id)
+        VALUES ($1, $2, $3, LEAST(now() + make_interval(secs => $4), $8), $5, $6, $7)
+        RETURNING id";
     let person = user.person(app).await?;
     let id: Uuid = sqlx::query_scalar(sql)
         .bind(user.id)
@@ -110,9 +131,11 @@ async fn record(
         .bind(app.config.keep_output.as_secs_f64())
         .bind(order.format.name())
         .bind(order.key)
+        .bind(order.link.map(|l| l.id))
+        .bind(order.link.map(|l| l.until))
         .fetch_one(&app.db)
         .await?;
-    let cancelled = app.active.add(id, counts.then_some(user.id));
+    let cancelled = app.active.add(id, by);
     Ok(Recorded { id, order, user: person, cancelled })
 }
 
@@ -137,10 +160,21 @@ pub async fn start(
     report_id: Option<Uuid>,
     order: Order,
 ) -> ApiResult<(Uuid, JoinHandle<()>)> {
-    if app.active.count(user.id) >= MAX_PER_USER {
+    let (by, most) = match order.link {
+        Some(link) => (Limited::Link(link.id), MAX_PER_LINK),
+        None => (Limited::Person(user.id), MAX_PER_USER),
+    };
+    if app.active.count(|other| other == by) >= most {
         return Err(ApiError::TooMany("wait for your other reports to finish".into()));
     }
-    let run = record(&app, user, report_id, order, true).await?;
+    if order.link.is_some()
+        && app.active.count(|other| matches!(other, Limited::Link(_))) >= MAX_VISITORS
+    {
+        return Err(ApiError::TooMany(
+            "many people are looking at reports; try again in a minute".into(),
+        ));
+    }
+    let run = record(&app, user, report_id, order, Some(by)).await?;
     let id = run.id;
     Ok((id, tokio::spawn(perform(app, run))))
 }
@@ -154,9 +188,9 @@ pub async fn scheduled(
     params: Supplied,
     format: OutputFormat,
 ) -> ApiResult<Result<PathBuf, String>> {
-    let order = Order { report, params, format, key: None };
+    let order = Order { report, params, format, key: None, link: None };
     // Several schedules are often due together. The workers take them one after another.
-    let run = record(app, owner, Some(report_id), order, false).await?;
+    let run = record(app, owner, Some(report_id), order, None).await?;
     let id = run.id;
     perform(app.clone(), run).await;
     let run = own(app, owner, id).await?;
@@ -194,7 +228,7 @@ async fn work(
     user: Person,
     cancelled: Arc<Notify>,
 ) -> ApiResult<Option<Output>> {
-    let Order { report, params, format, key: _ } = order;
+    let Order { report, params, format, .. } = order;
     let report = Arc::new(report);
     let permit = tokio::select! {
         () = cancelled.notified() => return Ok(None),
@@ -287,7 +321,11 @@ async fn finish(
         Err(e) => ("failed", Some(e.to_string()), Vec::new(), Vec::new(), None),
     };
     let sql = "UPDATE runs SET status = $2, error = $3, problems = $4, warnings = $5, pages = $6,
-               finished_at = now() WHERE id = $1";
+               finished_at = now(),
+               -- A visitor may complain later than the file would have been kept.
+               expires_at = CASE WHEN $2 = 'failed' THEN now() + make_interval(secs => $7)
+                   ELSE expires_at END
+               WHERE id = $1";
     sqlx::query(sql)
         .bind(id)
         .bind(status)
@@ -295,6 +333,7 @@ async fn finish(
         .bind(Db(problems))
         .bind(Db(warnings))
         .bind(pages)
+        .bind(app.config.keep_output.as_secs_f64())
         .execute(&app.db)
         .await?;
     Ok(())
@@ -303,9 +342,9 @@ async fn finish(
 #[derive(Deserialize)]
 pub struct RunForm {
     #[serde(default)]
-    params: Supplied,
+    pub params: Supplied,
     #[serde(default)]
-    format: OutputFormat,
+    pub format: OutputFormat,
 }
 
 pub async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
@@ -326,7 +365,7 @@ pub async fn run_report(
     Json(form): Json<RunForm>,
 ) -> ApiResult<Json<Uuid>> {
     let report = published(&app, &user, id).await?;
-    let order = Order { report, params: form.params, format: form.format, key: None };
+    let order = Order { report, params: form.params, format: form.format, key: None, link: None };
     start(app, &user, Some(id), order).await.map(|(run, _)| Json(run))
 }
 
@@ -492,7 +531,7 @@ pub async fn preview(
 ) -> ApiResult<Json<Uuid>> {
     let draft = check_draft(&app, &user, draft).await?;
     let Draft { definition: report, params, format, report_id, .. } = draft;
-    let order = Order { report, params, format, key: None };
+    let order = Order { report, params, format, key: None, link: None };
     start(app, &user, report_id, order).await.map(|(run, _)| Json(run))
 }
 
@@ -695,9 +734,9 @@ pub struct Run {
     finished_at: Option<DateTime<Utc>>,
 }
 
-/// People see only their own runs.
+/// People see only their own runs, without those of visitors of websites.
 pub async fn list(State(app): State<Arc<App>>, user: User) -> ApiResult<Json<Vec<Run>>> {
-    let sql = "SELECT * FROM runs WHERE user_id = $1 AND expires_at > now()
+    let sql = "SELECT * FROM runs WHERE user_id = $1 AND link_id IS NULL AND expires_at > now()
                ORDER BY created_at DESC LIMIT 50";
     Ok(Json(sqlx::query_as(sql).bind(user.id).fetch_all(&app.db).await?))
 }
@@ -726,6 +765,28 @@ pub async fn cancel(
 }
 
 impl Run {
+    /// Without what is none of the business of somebody on another website. The owner of the key
+    /// can look the number up.
+    pub fn for_visitor(mut self, ask: &[String]) -> Self {
+        self.warnings.0 = json!([]);
+        if self.status != "failed" {
+            return self;
+        }
+        let asked = |p: &serde_json::Value| ask.iter().any(|name| p["component"] == **name);
+        let mut problems = self.problems.0.as_array().cloned().unwrap_or_default();
+        // One that the visitor cannot correct says nothing to them.
+        if problems.is_empty() || !problems.iter().all(asked) {
+            problems.clear();
+            self.error = Some(format!(
+                "the report could not be made. If it stays like this, tell the people of this \
+                 website, with the number {}",
+                self.id
+            ));
+        }
+        self.problems.0 = problems.into();
+        self
+    }
+
     /// The file that it made, or why there is none. `inline` lets a browser show it.
     pub async fn into_file(self, app: &App, inline: bool) -> ApiResult<Response> {
         match self.status.as_str() {
@@ -768,6 +829,8 @@ pub async fn clean_up(app: &App) -> ApiResult<()> {
         "DELETE FROM sessions WHERE expires_at < now()",
         "DELETE FROM ai_access WHERE expires_at < now()",
         "DELETE FROM api_keys WHERE expires_at < now()",
+        // For a while longer, their page says that they have ended.
+        "DELETE FROM links WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM ai_tokens WHERE expires_at < now()",
         "DELETE FROM oauth_codes WHERE expires_at < now()",
         // Anyone can register a tool. Most that nobody agrees to at once are never used.

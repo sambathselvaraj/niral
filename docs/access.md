@@ -90,6 +90,19 @@ The server fills these in, and the person running the report cannot change them.
 - The server keeps only a hash of it. It stops under the same conditions as the access of AI tools, but there is no switch
   for all of them, because it lets nobody do what they could not do with their password.
 
+## Visitors of other websites
+
+- **A link shows one report to somebody without an account.** A program makes it with an API key. It works for a time that the
+  program chooses, up to a day, and can do no more than the key: when the key ends or its owner loses access, so does the link.
+- **The program fixes the values of parameters.** This is the only thing that keeps the data of visitors apart, so here a parameter is
+  protection. Visitors can only choose those that the program names. An empty value is refused, and so is a parameter that the
+  report does not have, because in both cases a default could show everything.
+- The owner of the key is who runs the report. A program cannot say who the visitor is in `globals.username`, because the owner of
+  a key could then see the data of others.
+- Visitors see only the runs of their link, and no messages that name tables or servers.
+- Only `/embed/…` can be put into a frame, and only by the website that the link names. That page is apart from the app, and
+  uses no session. The secret is behind the `#` of the address, which browsers do not send, and the server keeps only a hash of it.
+
 ## Where it is decided
 
 | What | Where |
@@ -99,12 +112,13 @@ The server fills these in, and the person running the report cannot change them.
 | SQL, scripts, files and datasets in a report that is saved or previewed | `prepare` in `access.rs` |
 | Who an AI tool works for | `owner` in `ai/access.rs`, for every request |
 | Who a program works for, and which reports it can run | `Caller` in `keys.rs`, for every request |
+| What a visitor of another website sees | `Visitor` in `links.rs`, for every request |
 | What an AI can do | `ai/tools.rs`, which uses the same checks as the app |
 | What a report knows about the person | `User::person` in `auth.rs`, read at the start of every run |
 
 Rights are read from the database for every request, so changes take effect at once. Results that a person already has
 stay under *My runs* until they expire. The tests `permissions`, `groups`
-and `reports_know_who_runs_them` in `crates/reporter-server/tests/api.rs` cover them, and those in `keys.rs` next to it the API keys.
+and `reports_know_who_runs_them` in `crates/reporter-server/tests/api.rs` cover them, and those in `keys.rs` next to it the API keys and links.
 
 Designers who had *Edit* before *Manage* existed kept *Edit*. They cannot publish or delete until somebody gives them
 *Manage*, because that also lets them invite others.

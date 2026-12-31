@@ -40,6 +40,7 @@ export type { MailSecurity } from "./generated/MailSecurity";
 export type { MailServer } from "./generated/MailServer";
 export type { MailSettings } from "./generated/MailSettings";
 export type { Member } from "./generated/Member";
+export type { Embedded } from "./generated/Embedded";
 export type { MicrosoftApp } from "./generated/MicrosoftApp";
 export type { Note } from "./generated/Note";
 export type { On } from "./generated/On";

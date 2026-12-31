@@ -160,6 +160,7 @@ p.loading { color: var(--muted); }
 .runner > aside { padding: 16px; border-inline-end: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
 .runner > section { min-block-size: 0; }
 @media (max-width: 720px) { .runner { grid-template-columns: minmax(0, 1fr); block-size: auto; } .runner > section { block-size: 80dvh; } }
+.embedded { block-size: 100dvh; overflow-y: auto; }
 .pdf { block-size: 100%; display: flex; flex-direction: column; background: var(--desk); min-block-size: 0; }
 .pdf-bar { display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--panel); border-block-end: 1px solid var(--line); flex-wrap: wrap; }
 .pdf-pages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; align-items: safe center; }
