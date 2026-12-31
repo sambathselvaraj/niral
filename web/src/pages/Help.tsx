@@ -4,6 +4,8 @@ import { useEffect } from "react";
 import { useLocation } from "react-router";
 import setup from "../../../docs/admin-guide.md?raw";
 import guide from "../../../docs/user-guide.md?raw";
+import { version } from "../../package.json";
+import { BRAND } from "../brand";
 import { useUser } from "../session";
 import { Empty, useTitle } from "../ui";
 
@@ -41,9 +43,12 @@ function Guide({ children }: { children: string }) {
         items={headings.filter((h) => h.level === 2 || h.level === 3)}
         density="compact"
       />
-      <Markdown className="help-text" contentWidth="75ch">
-        {children}
-      </Markdown>
+      <div className="help-text">
+        <Markdown contentWidth="75ch">{children}</Markdown>
+        <p className="hint">
+          {BRAND} {version}
+        </p>
+      </div>
     </div>
   );
 }

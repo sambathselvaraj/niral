@@ -39,6 +39,7 @@ it("shows administrators how to set up the server", () => {
   const page = show(<SetupHelp />, "admin");
   expect(screen.getByRole("heading", { level: 1, name: "Setup guide" })).toBeTruthy();
   expect(missing(setup, "", page)).toEqual([]);
+  expect(page.textContent).toMatch(/Niral \d+\.\d+\.\d+$/);
   const links = [...page.querySelectorAll("a")].map((a) => a.getAttribute("href"));
   expect(links).toContain("/help#show-people-only-their-own-data");
   expect(links.filter((href) => href?.includes(".md"))).toEqual([]);

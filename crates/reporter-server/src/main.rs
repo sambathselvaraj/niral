@@ -66,7 +66,11 @@ async fn serve() -> Result<(), String> {
     let listen = app.config.listen;
     let listener =
         tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;
-    tracing::info!("listening on {listen}, for {}", app.config.public_url);
+    tracing::info!(
+        "Niral {} is listening on {listen}, for {}",
+        env!("CARGO_PKG_VERSION"),
+        app.config.public_url
+    );
     axum::serve(listener, router(app))
         .with_graceful_shutdown(stop_signal())
         .await

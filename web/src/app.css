@@ -191,6 +191,7 @@ p.loading { color: var(--muted); }
 /* The guides */
 .help { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: start; gap: 40px; }
 .help-text { min-inline-size: 0; }
+.help-text > .hint { margin-block-start: 24px; }
 .help-text :is(h1, h2, h3) { scroll-margin-block-start: 24px; }
 .help-contents { order: 1; position: sticky; inset-block-start: 24px; max-block-size: calc(100dvh - 48px); overflow-y: auto; }
 @media (max-width: 1000px) {
