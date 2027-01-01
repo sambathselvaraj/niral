@@ -405,7 +405,7 @@ a new report. It needs the permission to write code. Nothing is saved until you 
 
 These have no counterpart in Niral. You get a marked box, or a note:
 
-- subreports, tables inside other tables, gauges, maps, and images from a database or an address
+- subreports, gauges, maps, and images from a database or an address
 - the report's own Visual Basic code, which is kept as a remark in the report script
 - `Top N` filters of a dataset, and filters that come after a `Top N`
 - starting page numbers again, and what only works on a screen, such as links and showing details with a click

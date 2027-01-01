@@ -7,7 +7,8 @@ import {
   type ContainerId,
   declaredNames,
   findItem,
-  fitTable,
+  fitTables,
+  nameTables,
   getCell,
   insertCopies,
   newReport,
@@ -88,6 +89,7 @@ export function open(
   from: Partial<Pick<DesignerState, "id" | "folderId" | "baseVersion" | "publishedVersion" | "notes">>,
 ) {
   last = { key: "", at: 0 };
+  report = tidy(report);
   set({
     address,
     report,
@@ -107,6 +109,9 @@ export function open(
   });
 }
 
+/** A script keeps its tables as it writes them. */
+const tidy = (report: Report) => (report.design === undefined ? produce(report, nameTables) : report);
+
 let keys = 0;
 /** A merge key for one drag, so that all of it undoes together. */
 export const dragKey = () => `drag${++keys}`;
@@ -121,6 +126,7 @@ export function edit(change: (draft: Report) => void, mergeKey = "") {
 
 /** Puts another report in place of this one, which can be undone like any change. */
 export function replace(next: Report, mergeKey = "") {
+  next = tidy(next);
   const { report, past } = get();
   if (next === report) return;
   const now = Date.now();
@@ -178,7 +184,7 @@ export function editItem(name: string, change: (item: Item) => void, mergeKey = 
       const item = findItem(draft, name)?.item;
       if (!item) return;
       change(item);
-      fitTable(item);
+      fitTables(draft, item);
     },
     mergeKey && `${name}:${mergeKey}`,
   );

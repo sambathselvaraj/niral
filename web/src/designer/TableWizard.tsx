@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { mm, newMatrix, newTable } from "./model";
+import type { SampleColumn } from "../types";
+import { tableOf } from "./chart";
+import { findTable, guessMatch, matchFilter, mm, newMatrix, newTable, type TableKind } from "./model";
 import { Button, Checkbox, Dialog, Field, Select } from "../ui";
 import { addTable, type TableRequest, TYPE_NAMES } from "./actions";
 import { loadFields, useDesigner } from "./store";
@@ -15,7 +17,12 @@ export const AGGREGATES = [
 /** Asks what a new table or matrix should show. */
 export function TableWizard({ request, onClose }: { request: TableRequest; onClose: () => void }) {
   const report = useDesigner((s) => s.report);
-  const [dataset, setDataset] = useState(request.dataset ?? report.datasets[0]?.name ?? "");
+  const around = findTable(report, tableOf(report, request.place) ?? "");
+  const [dataset, setDataset] = useState(() => {
+    // Inside a table, more about its rows is most likely in another dataset.
+    const other = around && report.datasets.find((d) => d.name !== around.dataset);
+    return request.dataset ?? (other || report.datasets[0])?.name ?? "";
+  });
   const fields = useDesigner((s) => s.fields[dataset]);
   const error = useDesigner((s) => s.fieldErrors[dataset]);
   const [without, setWithout] = useState<string[]>([]);
@@ -27,9 +34,13 @@ export function TableWizard({ request, onClose }: { request: TableRequest; onClo
   const [aggregate, setAggregate] = useState<(typeof AGGREGATES)[number][0]>("sum");
   const matrix = request.kind === "matrix";
 
+  const outer = around && around.dataset !== dataset ? around.dataset : "";
+  const outerFields = useDesigner((s) => s.fields[outer]);
+
   useEffect(() => {
     if (dataset && !fields) void loadFields(dataset);
-  }, [dataset, fields]);
+    if (outer && !outerFields) void loadFields(outer);
+  }, [dataset, fields, outer, outerFields]);
 
   const all = fields ?? [];
   const numbers = all.filter((f) => f.type === "decimal" || f.type === "integer");
@@ -41,12 +52,15 @@ export function TableWizard({ request, onClose }: { request: TableRequest; onClo
   const insert = () => {
     const { page } = report;
     const width = page.width - page.margin_left - page.margin_right - request.place.x;
+    const names = (columns?: SampleColumn[]) => (columns ?? []).map((c) => c.name);
+    const match = outer ? guessMatch(names(fields), names(outerFields), outer) : null;
+    const inPlace = (table: TableKind) => ({ ...table, filter: match && matchFilter(match) });
     if (matrix && valueField) {
       const choices = { dataset, row: rowField, column: columnField, value: valueField, aggregate, totals };
-      addTable((draft) => newMatrix(draft, choices), request.place);
+      addTable((draft) => inPlace(newMatrix(draft, choices)), request.place);
     } else {
       const choices = { dataset, columns: chosen, groupBy: groupBy || null, totals };
-      addTable((draft) => newTable(draft, choices, Math.max(width, mm(40))), request.place);
+      addTable((draft) => inPlace(newTable(draft, choices, Math.max(width, mm(40)))), request.place);
     }
     onClose();
   };
@@ -89,6 +103,13 @@ export function TableWizard({ request, onClose }: { request: TableRequest; onClo
             />
           )}
         </Field>
+      )}
+      {around && (
+        <p className="muted">
+          {outer
+            ? `The table shows the rows that belong to each row of ${around.name}. You can choose how they match afterwards.`
+            : `The table shows the rows of the group around it in ${around.name}.`}
+        </p>
       )}
       {error && <p className="error-note">The fields could not be loaded. {error}</p>}
       {!matrix && all.length > 0 && (

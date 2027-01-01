@@ -230,7 +230,7 @@ export function KindView({ kind, scale, container, renderItem }: Props) {
     case "chart":
       return <ChartView kind={kind} scale={scale} />;
     case "tablix":
-      // Tables have a view of their own.
-      return null;
+      // Tables have a view of their own, except for one that a script puts straight into a cell.
+      return <div className="d-placeholder">Table</div>;
   }
 }

@@ -107,3 +107,65 @@ describe("placing charts", () => {
     expect(item?.type === "chart" && item.dataset).toBe("Orders");
   });
 });
+
+describe("tables inside tables", () => {
+  const nested = () => {
+    const r = report();
+    r.datasets.push({ name: "Items", source: null, column_types: [], transform: null });
+    const choose = (dataset: string, columns: string[]) =>
+      m.newTable(r, { dataset, columns: columns.map((n) => field(n)), groupBy: null, totals: false }, m.mm(100));
+    c.addTableItem(r, choose("Sales", ["id", "b"]), { container: "body", x: 0, y: 0 });
+    const cell = { table: "Table", part: "body", row: 1, column: 1 } as const;
+    const target = m.getCell(r, cell);
+    if (target?.content?.type === "text") target.content.text = "";
+    const name = c.addTableItem(r, choose("Items", ["a", "b", "c"]), { container: "body", cell, x: 0, y: 0 });
+    return { r, name: name ?? "" };
+  };
+
+  it("fit their cell, which grows with them", () => {
+    const { r, name } = nested();
+    const [outer, inner] = [m.findTable(r, "Table"), m.findTable(r, name)];
+    expect(inner?.columns).toEqual([12_666, 12_666, 12_666]);
+    expect(outer?.rows[1]?.height).toBe(m.mm(13));
+    const row = inner?.rows[1];
+    if (!inner || !row) return;
+    row.height = m.mm(30);
+    m.fitTables(r, inner);
+    expect(outer?.rows[1]?.height).toBe(m.mm(37));
+    expect(outer?.height).toBe(m.mm(43));
+  });
+
+  it("know the rows around them", () => {
+    const { r, name } = nested();
+    expect(m.outerDataset(r, name)).toBe("Sales");
+    expect(m.outerDataset(r, "Table")).toBeUndefined();
+    expect(m.datasetAt(r, { item: name })).toBe("Items");
+    expect(m.tableAround(r, name)?.name).toBe("Table");
+  });
+
+  it("are matched by a pair of fields", () => {
+    expect(m.guessMatch(["id", "order_id"], ["id", "customer"], "Orders")).toEqual({ inner: "order_id", outer: "id" });
+    expect(m.guessMatch(["Customer No", "name"], ["name", "customer_no"], "X")).toEqual({
+      inner: "Customer No",
+      outer: "customer_no",
+    });
+    expect(m.guessMatch(["id", "a"], ["id", "b"], "X")).toBeNull();
+    const match = { inner: 'Order "No"', outer: "id" };
+    expect(m.matchFilter(match)).toBe('fields["Order \\"No\\""] == outer.id');
+    expect(m.readMatch(m.matchFilter(match))).toEqual(match);
+    expect(m.readMatch("fields.a == outer.b && fields.c > 1")).toBeNull();
+  });
+
+  it("get a name when a script or an import left them without", () => {
+    const { r, name } = nested();
+    const cell = { table: "Table", part: "body", row: 1, column: 1 } as const;
+    const target = m.getCell(r, cell);
+    const table = m.findTable(r, name);
+    if (!target || !table) return;
+    const place = ["name", "x", "y", "width", "height", "visible"];
+    target.content = Object.fromEntries(Object.entries(table).filter(([k]) => !place.includes(k))) as m.TableKind;
+    expect(m.findItem(r, name)).toBeNull();
+    m.nameTables(r);
+    expect(m.findTable(r, name)?.dataset).toBe("Items");
+  });
+});

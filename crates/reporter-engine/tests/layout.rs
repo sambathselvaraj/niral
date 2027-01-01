@@ -2,8 +2,9 @@
 
 mod common;
 
-use common::{layout, report, rows, try_layout};
+use common::{content, layout, report, rows, try_layout};
 use reporter_engine::display::Prim;
+use reporter_engine::model::Report;
 use reporter_engine::{Control, RenderError, Stop};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
@@ -527,4 +528,133 @@ fn parts_and_a_text_do_not_mix() {
             "the font size must be between 1 and 500"
         ]
     );
+}
+
+/// Orders in `D`, each with its own items from `L`, 6 mm for every row.
+fn orders(items: &[(&str, i64)], row: Json) -> (Report, Json) {
+    let mut lines = table(
+        0,
+        &["item", "=fields.n"],
+        json!([{"repeat": true}, {"group": {"name": "Line"}}, {}]),
+    );
+    lines["dataset"] = json!("L");
+    lines["filter"] = json!("fields.k == outer.k");
+    lines["columns"] = json!([30000]);
+    lines["rows"] = json!([
+        {"height": 6000, "cells": [cell("=\"item of \" + outer.k")]},
+        {"height": 6000, "cells": [cell("=fields.n")]},
+        {"height": 6000, "cells": [cell("=\"sum \" + sum(fields.n)")]}
+    ]);
+    let mut outer = table(0, &[], json!([{"repeat": true}, {"group": {"name": "Order"}}]));
+    if let Some(row) = row.as_object() {
+        outer["row_groups"][1].as_object_mut().unwrap().extend(row.clone());
+    }
+    outer["columns"] = json!([20000, 40000]);
+    outer["rows"] = json!([
+        {"height": 6000, "cells": [cell("Order"), cell("Items")]},
+        {"height": 6000, "cells": [cell("=fields.k"), content(lines)]}
+    ]);
+    let mut report = report(json!([outer]));
+    report.datasets.push(serde_json::from_value(json!({"name": "L"})).unwrap());
+    let mut names: Vec<&str> = items.iter().map(|i| i.0).collect();
+    names.dedup();
+    let mut data = rows(&names.iter().map(|n| (*n, 0)).collect::<Vec<_>>());
+    data["L"] = rows(items)["D"].clone();
+    (report, data)
+}
+
+#[test]
+fn a_table_in_a_cell_shows_the_rows_that_belong_to_it() {
+    let (report, data) = orders(&[("A", 1), ("A", 2), ("B", 5)], json!({}));
+    let out = layout(&report, &data);
+    assert_eq!(out.warnings, []);
+    let texts = &out.texts()[0];
+    let expected =
+        ["Order", "Items", "A", "item of A", "1", "2", "sum 3", "B", "item of B", "5", "sum 5"];
+    assert_eq!(texts, &expected);
+    // The row of an order is as tall as its items.
+    assert_eq!(out.find("B").1 - out.find("A").1, 4 * 6000);
+}
+
+#[test]
+fn a_table_in_a_cell_goes_on_with_its_headings() {
+    let many: Vec<(&str, i64)> = (1..=40).map(|n| ("A", n)).collect();
+    let (report, data) = orders(&many, json!({}));
+    let out = layout(&report, &data);
+    assert_eq!(out.warnings, []);
+    let texts = out.texts();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    // 100 mm hold 16 rows: two headings and 14 items, and no row is cut.
+    assert_eq!(texts[0].last().unwrap(), "14");
+    assert_eq!(&texts[1][..4], ["Order", "Items", "item of A", "15"]);
+    assert_eq!(texts[1].last().unwrap(), "28");
+    assert_eq!(texts[2].last().unwrap(), "sum 820");
+    let all: Vec<_> = texts.iter().flatten().filter(|t| t.parse::<i64>().is_ok()).collect();
+    assert_eq!(all.len(), 40, "every item once");
+    assert_eq!(out.find("15").1, 2 * 6000 + out.find("Order").1);
+}
+
+#[test]
+fn a_table_in_a_cell_of_the_same_dataset_has_the_rows_of_its_group() {
+    let mut inner = table(0, &["=fields.n"], json!([{"group": {"name": "Row"}}]));
+    inner["name"] = json!("Inner");
+    let mut outer = table(0, &[], json!([{"group": {"name": "Key", "by": ["fields.k"]}}]));
+    outer["columns"] = json!([30000, 30000, 30000]);
+    let share = cell("=sum(fields.n) + \" of \" + sum(fields.n, \"D\")");
+    let boxed = json!({"content": {"type": "rectangle", "items": [inner]}});
+    outer["rows"] = json!([{"height": 6000, "cells": [cell("=fields.k"), share, boxed]}]);
+    let out = layout(&report(json!([outer])), &rows(&[("a", 1), ("b", 2), ("a", 3)]));
+    assert_eq!(out.warnings, []);
+    assert_eq!(out.texts()[0], ["a", "4 of 6", "1", "3", "b", "2 of 6", "2"]);
+}
+
+#[test]
+fn long_tables_in_cells_start_where_there_is_room() {
+    // Two orders: the second starts on the page where the first ends, and goes on twice.
+    let many = (1..=10).map(|n| ("A", n)).chain((11..=45).map(|n| ("B", n)));
+    let (report, data) = orders(&many.collect::<Vec<_>>(), json!({}));
+    let out = layout(&report, &data);
+    let texts = out.texts();
+    assert_eq!(out.find("B").0, 0, "{texts:?}");
+    assert_eq!(out.find("11").0, 0);
+    assert_eq!(texts.len(), 4);
+    let all: Vec<_> = texts.iter().flatten().filter(|t| t.parse::<i64>().is_ok()).collect();
+    assert_eq!(all.len(), 45, "every item once");
+    for page in &texts[1..] {
+        assert_eq!(&page[..3], ["Order", "Items", "item of B"]);
+    }
+    // Each of the last two fits on a page, so neither is divided.
+    let few = (1..=8).map(|n| ("A", n)).chain((11..=18).map(|n| ("B", n)));
+    let (report, data) = orders(&few.collect::<Vec<_>>(), json!({}));
+    assert_eq!(
+        layout(&report, &data).find("B"),
+        (1, 6000 + layout(&report, &data).find("Order").1)
+    );
+}
+
+#[test]
+fn an_inner_table_keeps_its_groups_together() {
+    // Direct in a rectangle on the page it flows; in a cell its breaks are only reported.
+    let (mut report, data) = orders(&[("A", 1), ("A", 2)], json!({}));
+    let mut json = serde_json::to_value(&report).unwrap();
+    json["body"]["items"][0]["rows"][1]["cells"][1]["content"]["row_groups"][1]["page_break"] =
+        json!("between");
+    report = serde_json::from_value(json).unwrap();
+    let out = layout(&report, &data);
+    assert_eq!(out.texts().len(), 1);
+    assert!(out.warnings[0].message.contains("directly on the page"), "{:?}", out.warnings);
+}
+
+#[test]
+fn problems_with_a_table_in_a_cell() {
+    let (mut report, data) = orders(&[("A", 1)], json!({}));
+    let text = serde_json::to_string(&report).unwrap().replace("\"Line\"", "\"Order\"");
+    let same: Report = serde_json::from_str(&text).unwrap();
+    let Err(RenderError::Invalid(problems)) = try_layout(&same, &data) else { panic!() };
+    assert!(format!("{problems:?}").contains("same name"), "{problems:?}");
+    // Nothing surrounds a table on the page.
+    let text = serde_json::to_string(&report).unwrap().replace("\"=fields.k\"", "\"=outer.k\"");
+    report = serde_json::from_str(&text).unwrap();
+    let out = layout(&report, &data);
+    assert!(out.warnings[0].message.contains("outer works only"), "{:?}", out.warnings);
 }

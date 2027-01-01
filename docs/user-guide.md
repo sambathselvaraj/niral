@@ -247,7 +247,22 @@ That is the share of a customer in all sales. Use the format *Percent*.
 
 **A chart or image can stand in a cell.** For several components in one cell, set *Content* to *Free layout*.
 
-A table cannot stand inside another table. If you need that, use a [design script](#a-page-with-several-tables-for-each-customer).
+### A table inside a table
+
+Each order with its own list of items: drop a table into an empty cell of the table of orders, or into a cell with *Free layout*. What it
+shows depends on its dataset:
+
+- **Another dataset,** such as the items of all orders: *Rows that belong together* says which fields have to be equal, for example
+  `order_id` here and `id` in the orders. Niral suggests them. For other conditions, write them into *Only rows where*. There, `outer` is
+  the row around the table: `fields.order_id == outer.id && fields.amount > 0`.
+- **The same dataset:** the table shows the rows of the group around it. So put it into a row of a group, not into one that repeats for
+  every record.
+
+Its heading is printed again when it goes on over the next page. Page breaks between groups work only in tables that stand directly on the
+page. In Excel and CSV files, the inner tables come after the outer one, all of them together in one list that starts with the order.
+
+If a page for each customer should have several tables below each other, a
+[design script](#a-page-with-several-tables-for-each-customer) can do it too.
 
 ## Charts
 
@@ -274,6 +289,7 @@ editor with the fields, parameters and functions, and tells you about mistakes.
 | Write | To get |
 | --- | --- |
 | `fields.amount`, `fields["Unit Price"]` | a field of the current row |
+| `outer.id` | in a [table inside a table](#a-table-inside-a-table): a field of the row around it, if that is of another dataset |
 | `params.year` | a parameter |
 | `globals.page`, `globals.total_pages` | page numbers, only in page headers and footers |
 | `globals.run_at`, `globals.report_name` | facts about this run |
@@ -441,6 +457,8 @@ reported with its line.
 - `rows` lists every kind of row once, with its `height` and one cell for each column. A cell is `#{ content: #{ type: "text", … } }`.
 - `row_groups` says how those rows repeat, in the same order. `#{}` is a row that appears once. With `group`, the rows in it repeat.
   A group without `by` repeats for every record. `children` lists what is inside a group.
+- For a table in a cell, give the cell a `rectangle` with the table in its `items`. Its filter can compare with the row around it:
+  `filter: expr("fields.order_id == outer.id")`.
 - A group can have a `filter`, and a `top` such as `#{ by: expr("sum(fields.amount)"), count: 10 }`. With `percent: true`, `count` is a
   share of all, and `smallest: true` keeps the smallest. Tables and charts have a `top` too.
 
@@ -496,7 +514,7 @@ Small functions such as `row` and `cell` keep a script short, and change the loo
 
 ### A page with several tables for each customer
 
-Drag and drop cannot do this. The script adds one set of components for each customer, and each table shows only that customer's rows.
+The script adds one set of components for each customer, and each table shows only that customer's rows.
 
 ```rust
 report.add_parameter(#{ name: "year", type: "integer", label: "Year", "default": 2026 });

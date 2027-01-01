@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type { ChartForm } from "../types";
 import { Button, Dialog, Field, Select } from "../ui";
 import { type ChartRequest, insertChart } from "./actions";
-import { canSplit, type ChartPlace, FORMS, isDate, newChart, type Period } from "./chart";
-import { type CellRef, datasetAt, isNumber } from "./model";
+import { canSplit, FORMS, isDate, newChart, type Period, tableOf } from "./chart";
+import { datasetAt, isNumber } from "./model";
 import { loadFields, useDesigner } from "./store";
 import { AGGREGATES } from "./TableWizard";
 
@@ -14,16 +14,12 @@ const PERIODS = [
   ["year", "Year"],
 ] as const satisfies readonly (readonly [Period, string])[];
 
-/** The table that a place on the page belongs to, if any. */
-const tableOf = ({ cell, container }: ChartPlace) =>
-  cell?.table ?? (container.startsWith("cell:") ? (JSON.parse(container.slice(5)) as CellRef).table : undefined);
-
 /** Asks what a new chart should show. */
 export function ChartWizard({ request, onClose }: { request: ChartRequest; onClose: () => void }) {
   const report = useDesigner((s) => s.report);
   // Inside a table, a chart covers the rows of the table's group.
   const { place } = request;
-  const [dataset, setDataset] = useState(() => datasetAt(report, { table: tableOf(place) }) ?? "");
+  const [dataset, setDataset] = useState(() => datasetAt(report, { table: tableOf(report, place) }) ?? "");
   const fields = useDesigner((s) => s.fields[dataset]);
   const error = useDesigner((s) => s.fieldErrors[dataset]);
   const [form, setForm] = useState<ChartForm>("column");

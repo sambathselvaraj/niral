@@ -155,6 +155,10 @@ pub struct Scripts {
 #[derive(Clone)]
 pub(crate) struct Params(pub Arc<RunInfo>);
 
+/// What `outer` is where no other dataset surrounds the current one.
+#[derive(Clone)]
+struct NoOuter;
+
 #[derive(Clone)]
 struct Globals {
     info: Arc<RunInfo>,
@@ -198,7 +202,7 @@ impl Scripts {
             ));
         }
         let mut scope = Scope::new();
-        for name in ["fields", "params", "globals"] {
+        for name in ["fields", "outer", "params", "globals"] {
             scope.push(name, ());
         }
         let ast = self
@@ -240,6 +244,7 @@ impl Scripts {
         let mut scope = Scope::new();
         let fields = context.current().map_or(Dynamic::UNIT, Dynamic::from);
         scope.push_dynamic("fields", fields);
+        scope.push("outer", context.outer().map_or(Dynamic::from(NoOuter), Dynamic::from));
         scope.push("params", Params(self.info.clone()));
         scope.push("globals", Globals { info: self.info.clone(), page: context.page });
         scope.push(CONTEXT, Arc::new((expr.unit, context.clone())));
@@ -425,6 +430,11 @@ pub(crate) fn engine(
             }
             let value = row.row.and_then(|r| row.table.get(r as usize, &name));
             Ok(value.map_or(Dynamic::UNIT, to_dynamic))
+        },
+    );
+    engine.register_type_with_name::<NoOuter>("outer").register_indexer_get(
+        |_: &mut NoOuter, _: ImmutableString| -> Result<Dynamic, Box<EvalAltResult>> {
+            Err(failure("outer works only in a table inside a table of another dataset"))
         },
     );
     engine.register_type_with_name::<Params>("params").register_indexer_get(

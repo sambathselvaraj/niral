@@ -181,6 +181,7 @@ pub(crate) fn compile(
         problems: Vec::new(),
         names: HashSet::new(),
         in_page_section: false,
+        around: Vec::new(),
     };
     c.report_settings();
     for d in &report.datasets {
@@ -198,8 +199,8 @@ pub(crate) fn compile(
     c.no_new_pages(&report.page_header.items);
     c.no_new_pages(&report.page_footer.items);
     c.in_page_section = true;
-    let header = c.items(&report.page_header.items, Place::Fixed);
-    let footer = c.items(&report.page_footer.items, Place::Fixed);
+    let header = c.items(&report.page_header.items, Place::Page);
+    let footer = c.items(&report.page_footer.items, Place::Page);
     if c.problems.is_empty() { Ok(CReport { header, body, footer }) } else { Err(c.problems) }
 }
 
@@ -207,8 +208,9 @@ pub(crate) fn compile(
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Body,
-    /// Page sections and tablix cells, which cannot hold a tablix.
-    Fixed,
+    Cell,
+    /// Page sections, which cannot hold a tablix.
+    Page,
 }
 
 struct Compiler<'a> {
@@ -218,6 +220,8 @@ struct Compiler<'a> {
     problems: Vec<Problem>,
     names: HashSet<String>,
     in_page_section: bool,
+    /// The groups of the tables around what is being compiled.
+    around: Vec<String>,
 }
 
 impl Compiler<'_> {
@@ -434,8 +438,8 @@ impl Compiler<'_> {
                 CKind::Chart(Box::new(self.chart(name, c)))
             }
             ItemKind::Tablix(t) => {
-                if place == Place::Fixed {
-                    self.problem(name, "a table cannot be inside a cell, page header or footer");
+                if place == Place::Page {
+                    self.problem(name, "a table cannot be in a page header or footer");
                 }
                 CKind::Tablix(Box::new(self.tablix(name, t)))
             }
@@ -451,7 +455,7 @@ impl Compiler<'_> {
         }
         CCell {
             span: cell.col_span.max(1),
-            content: cell.content.as_ref().map(|k| self.kind(&name, k, Place::Fixed)),
+            content: cell.content.as_ref().map(|k| self.kind(&name, k, Place::Cell)),
             name: name.into(),
         }
     }
@@ -590,6 +594,8 @@ impl Compiler<'_> {
             }
         }
 
+        let before = self.around.len();
+        self.around.extend(groups);
         // A span is only meaningful over columns that always sit next to each other.
         let static_leaf: Vec<bool> = static_leaves(&column_members, false);
         let mut can_break_before = vec![true; t.columns.len()];
@@ -622,6 +628,7 @@ impl Compiler<'_> {
             }
             rows.push(CRow { height: row.height, cells });
         }
+        self.around.truncate(before);
 
         CTablix {
             dataset: t.dataset.clone(),
@@ -712,6 +719,9 @@ impl Compiler<'_> {
     fn group(&mut self, label: &str, g: &model::Group, seen: &mut HashSet<String>) -> CGroup {
         if g.name.is_empty() || !seen.insert(g.name.clone()) {
             self.problem(label, "each group needs its own name");
+        }
+        if self.around.contains(&g.name) {
+            self.problem(label, "a group of the table around this one has the same name");
         }
         if self.report.datasets.iter().any(|d| d.name == g.name) {
             self.problem(label, "a group cannot have the same name as a dataset");

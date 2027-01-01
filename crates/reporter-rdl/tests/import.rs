@@ -755,3 +755,38 @@ fn texts_with_several_looks() {
     same_as_script(&imported.report);
     assert_eq!(pages(&imported.report), ["Total: 2.00|for Ann!"]);
 }
+
+/// SSRS gives a table inside another one the rows of the group around it.
+#[test]
+fn a_table_inside_another_one() {
+    let inner = |more: &str| {
+        table(
+            &text_box(
+                "Inner",
+                "=Sum(Fields!A.Value) &amp; \"/\" &amp; Sum(Fields!A.Value, \"G\")",
+                "",
+            ),
+            more,
+            "",
+        )
+        .replace("\"T\"", "\"Lines\"")
+        .replace("<Group Name=\"G\">", "<Group Name=\"H\">")
+    };
+    let imported = small(&table(&inner(""), "<DataSetName>D</DataSetName>", ""), DATA);
+    assert_eq!(problems(&imported.report), "");
+    assert!(!imported.notes.iter().any(|n| n.must_fix), "{:?}", imported.notes);
+    let json = serde_json::to_value(&imported.report).unwrap();
+    let held = &json["body"]["items"][0]["rows"][0]["cells"][0]["content"]["items"][0];
+    assert_eq!(held["type"], "tablix");
+    assert_eq!(held["dataset"], "D", "it goes without saying");
+    let text = held["rows"][0]["cells"][0]["content"]["text"].as_str().unwrap();
+    assert!(text.contains("sum(fields[\"a\"], \"G\")"), "{text}");
+
+    let other =
+        DATA.replace("</DataSets>", &DATA.replace("<DataSets>", "").replace("\"D\"", "\"E\""));
+    let imported = small(
+        &table(&inner("<DataSetName>E</DataSetName>"), "<DataSetName>D</DataSetName>", ""),
+        &other,
+    );
+    assert!(has(&imported.notes, true, "outer.order_id"), "{:?}", imported.notes);
+}

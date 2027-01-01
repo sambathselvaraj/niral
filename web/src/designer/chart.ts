@@ -1,19 +1,22 @@
 // What the designer does to charts, as plain functions that change a draft in place.
 import type { Cell, Chart, ChartForm, DataType, Report, SampleColumn } from "../types";
 import {
-  acceptsChart,
+  acceptsData,
   cellContainer,
   type CellRef,
   type ContainerId,
   containerItems,
   fieldRef,
   findTable,
+  fitTables,
   getCell,
   heading,
   isBlankText,
   isNumber,
   mm,
   newItem,
+  type TableKind,
+  tableAround,
 } from "./model";
 
 export type ChartKind = { type: "chart" } & Chart;
@@ -139,36 +142,74 @@ export interface ChartPlace {
   y: number;
 }
 
+/** The table that a place on the page belongs to, if any. */
+export function tableOf(report: Report, { cell, container }: ChartPlace) {
+  if (cell) return cell.table;
+  if (container.startsWith("cell:")) return (JSON.parse(container.slice(5)) as CellRef).table;
+  return container.startsWith("item:") ? tableAround(report, container.slice(5))?.name : undefined;
+}
+
 /** Whether a cell shows nothing. New tables have cells that hold blank text. */
 export const isBlank = (cell: Cell) => !cell.content || (cell.content.type === "text" && isBlankText(cell.content));
 
+const inset = mm(1);
+
+/** Puts a rectangle into a blank cell, which a table or chart needs around it. */
+export function roomInCell(report: Report, cell: CellRef) {
+  const table = findTable(report, cell.table);
+  const target = getCell(report, cell);
+  if (!table || !target || !isBlank(target)) return null;
+  const border = { top: null, right: null, bottom: null, left: null };
+  target.content = { type: "rectangle", background: null, border, items: [] };
+  const row = cell.part === "body" ? table.rows[cell.row] : undefined;
+  const columns = cell.part === "body" ? table.columns.slice(cell.column, cell.column + target.col_span) : [];
+  return { container: cellContainer(cell), row, width: columns.reduce((a, b) => a + b, 0) - 2 * inset };
+}
+
 /** Adds a chart and returns its name. */
 export function addChart(report: Report, chart: ChartKind, place: ChartPlace) {
-  const { cell } = place;
   let container = place.container;
   const item = newItem(report, chart, place.x, place.y);
   const { page } = report;
-  if (cell) {
-    // A chart needs a rectangle around it in a cell, and room to be read.
-    const table = findTable(report, cell.table);
-    const target = getCell(report, cell);
-    if (!table || !target || !isBlank(target)) return null;
-    const border = { top: null, right: null, bottom: null, left: null };
-    target.content = { type: "rectangle", background: null, border, items: [] };
-    container = cellContainer(cell);
-    Object.assign(item, { x: mm(1), y: mm(1) });
-    if (cell.part === "body") {
-      const row = table.rows[cell.row];
-      const columns = table.columns.slice(cell.column, cell.column + target.col_span);
-      item.width = Math.max(mm(20), columns.reduce((a, b) => a + b, 0) - mm(2));
+  if (place.cell) {
+    // A chart needs room to be read.
+    const room = roomInCell(report, place.cell);
+    if (!room) return null;
+    container = room.container;
+    Object.assign(item, { x: inset, y: inset });
+    if (room.row) {
+      item.width = Math.max(mm(20), room.width);
       item.height = mm(48);
-      if (row) row.height = Math.max(row.height, mm(50));
+      room.row.height = Math.max(room.row.height, mm(50));
     }
   } else if (container === "body") {
     const room = page.width - page.margin_left - page.margin_right - item.x;
     item.width = Math.max(mm(30), Math.min(item.width, room));
   }
-  if (!acceptsChart(report, container)) return null;
+  if (!acceptsData(report, container)) return null;
   containerItems(report, container)?.push(item);
+  return item.name;
+}
+
+/** Adds a table and returns its name. In a cell it is made as wide as that. */
+export function addTableItem(report: Report, table: TableKind, place: ChartPlace) {
+  let container = place.container;
+  const item = newItem(report, table, place.x, place.y);
+  if (place.cell) {
+    const room = roomInCell(report, place.cell);
+    if (!room) return null;
+    container = room.container;
+    Object.assign(item, { x: inset, y: inset });
+    if (room.row && item.type === "tablix" && item.width > room.width) {
+      const share = room.width / item.width;
+      const narrower = (width: number) => Math.max(mm(5), Math.floor(width * share));
+      item.columns = item.columns.map(narrower);
+      item.row_header_widths = item.row_header_widths.map(narrower);
+    }
+  }
+  if (!acceptsData(report, container)) return null;
+  containerItems(report, container)?.push(item);
+  const added = findTable(report, item.name);
+  if (added) fitTables(report, added);
   return item.name;
 }

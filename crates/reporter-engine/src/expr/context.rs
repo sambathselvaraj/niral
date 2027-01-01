@@ -126,6 +126,13 @@ impl Context {
         Some(RowRef { table: scope.table.clone(), row })
     }
 
+    /// The row of the table around this one, if that is about another dataset.
+    pub(super) fn outer(&self) -> Option<RowRef> {
+        let inner = self.scopes.last()?;
+        let scope = self.scopes.iter().rev().find(|s| !Arc::ptr_eq(&s.table, &inner.table))?;
+        Some(RowRef { table: scope.table.clone(), row: scope.rows.first().copied() })
+    }
+
     pub(super) fn default_scope(&self) -> Option<&Arc<RowScope>> {
         self.scopes.iter().rev().find(|s| !s.detail)
     }

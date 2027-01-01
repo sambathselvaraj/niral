@@ -78,6 +78,7 @@ fn place(detail: bool) -> Place {
             .take(if detail { 2 } else { 1 })
             .map(|(name, detail)| Group { name: name.into(), detail })
             .collect(),
+        outer: None,
     }
 }
 

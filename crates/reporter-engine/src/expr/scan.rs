@@ -110,8 +110,8 @@ pub(super) fn scan(source: &str) -> Scanned {
                     out.aggregate.get_or_insert_with(|| word.clone());
                 }
             }
-            out.uses_data |= word == "fields" && !after_dot;
-            if after_dot && previous[0] == "fields" {
+            out.uses_data |= matches!(word.as_str(), "fields" | "outer") && !after_dot;
+            if after_dot && matches!(previous[0].as_str(), "fields" | "outer") {
                 out.name_field(&word);
             }
             if after_dot && matches!(word.as_str(), "page" | "total_pages") {
@@ -119,7 +119,8 @@ pub(super) fn scan(source: &str) -> Scanned {
             }
             previous = [std::mem::take(&mut previous[1]), word];
         } else if !c.is_whitespace() && !is_comment(&chars, i) {
-            if c == '"' && previous == ["fields", "["] {
+            if c == '"' && matches!(previous[0].as_str(), "fields" | "outer") && previous[1] == "["
+            {
                 out.name_field(token.iter().collect::<String>().trim_matches('"'));
             }
             let nested = modes.len() > 1;

@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { api, errorText } from "../api";
-import type { Contents, Item, ItemKind, Member, Report, Style, Tablix } from "../types";
+import type { Contents, Item, ItemKind, Member, Report, SampleColumn, Style, Tablix } from "../types";
 import { Button, Checkbox, DraftInput, IconButton, Select } from "../ui";
 import { notify } from "../ui/announce";
 import { ChartProperties } from "./ChartProperties";
@@ -17,17 +17,22 @@ import {
   deleteRow,
   findItem,
   findTable,
-  fitTable,
+  fitTables,
   getCell,
   groupNames,
   groupsOf,
+  guessMatch,
   insertColumn,
   insertRow,
   isNumber,
   leafAt,
+  type Match,
+  matchFilter,
   memberAt,
   mm,
   newKind,
+  outerDataset,
+  readMatch,
   removeGroup,
   type SectionName,
   setSpan,
@@ -35,7 +40,7 @@ import {
   splitText,
   type TableKind,
 } from "./model";
-import { edit, editItem, select, useDesigner } from "./store";
+import { edit, editItem, loadFields, select, useDesigner } from "./store";
 import { TextParts } from "./TextParts";
 
 export function Properties() {
@@ -572,8 +577,56 @@ function ImageChooser({ source, onChange }: { source: string; onChange: (id: str
   );
 }
 
+/** Ties the rows of a table to the row around it, which is of another dataset. */
+function MatchControl({
+  item,
+  outer,
+  onChange,
+}: {
+  item: Item & TableKind;
+  outer: string;
+  onChange: (filter: string) => void;
+}) {
+  const own = useDesigner((s) => s.fields[item.dataset]);
+  const around = useDesigner((s) => s.fields[outer]);
+  useEffect(() => {
+    if (!own) void loadFields(item.dataset);
+    if (!around) void loadFields(outer);
+  }, [own, around, item.dataset, outer]);
+  const match = readMatch(item.filter);
+  if (item.filter && !match) return null;
+  const field = (label: string, key: keyof Match, fields: SampleColumn[] | undefined, other: Match | null) => {
+    const value = match?.[key] ?? "";
+    const names = (fields ?? []).map((f) => f.name);
+    const shown = value && !names.includes(value) ? [value, ...names] : names;
+    return (
+      <Prop label={label}>
+        {(id) => (
+          <Select
+            id={id}
+            value={value}
+            options={[["", "Choose…"], ...shown.map((n) => [n, n] as const)]}
+            onChange={(name) => onChange(name && other ? matchFilter({ ...other, [key]: name }) : "")}
+          />
+        )}
+      </Prop>
+    );
+  };
+  const guess = match ?? guessMatch((own ?? []).map((f) => f.name), (around ?? []).map((f) => f.name), outer);
+  const first = own?.[0] && around?.[0] ? { inner: own[0].name, outer: around[0].name } : null;
+  return (
+    <fieldset className="group-box">
+      <legend>Rows that belong together</legend>
+      {field("Field here", "inner", own, guess ?? first)}
+      {field(`Same in ${outer}`, "outer", around, guess ?? first)}
+      {!match && <p className="muted">All rows are shown in every row around this table. Choose what they have in common.</p>}
+    </fieldset>
+  );
+}
+
 function TableProperties({ item }: { item: Item & TableKind }) {
   const report = useDesigner((s) => s.report);
+  const outer = outerDataset(report, item.name);
   const change = (fn: (t: Tablix) => void) => (draft: Report) => {
     const table = findTable(draft, item.name);
     if (table) fn(table);
@@ -594,10 +647,18 @@ function TableProperties({ item }: { item: Item & TableKind }) {
                 : [[item.dataset, item.dataset || "Choose…"] as const]),
               ...report.datasets.map((d) => [d.name, d.name] as const),
             ]}
-            onChange={(name) => edit(change((t) => (t.dataset = name)))}
+            onChange={(name) =>
+              edit(
+                change((t) => {
+                  t.dataset = name;
+                  if (readMatch(t.filter)) t.filter = null;
+                }),
+              )
+            }
           />
         )}
       </Prop>
+      {outer && <MatchControl item={item} outer={outer} onChange={(filter) => edit(setFilter(filter))} />}
       <Prop label="Only rows where">
         {(id) => (
           <>
@@ -660,7 +721,7 @@ function CellProperties({ at }: { at: CellRef }) {
       const item = findItem(draft, at.table)?.item;
       if (item?.type !== "tablix") return;
       fn(item);
-      fitTable(item);
+      fitTables(draft, item);
     });
   const row = at.part === "body" ? at.row : at.part === "rows" ? placedAt(table, "rows", at.path) : null;
   const column = at.part === "body" ? at.column : at.part === "columns" ? placedAt(table, "columns", at.path) : null;
@@ -995,7 +1056,7 @@ function GroupProperties({ axis, path, member, table, name, setMember }: GroupPr
               const item = findItem(draft, name)?.item;
               if (item?.type !== "tablix") return;
               removeGroup(item, axis, path);
-              fitTable(item);
+              fitTables(draft, item);
             })
           }
           icon={<Trash2 size={14} aria-hidden />}

@@ -106,7 +106,10 @@ A `tablix` is a grid. `columns` are the widths. `rows` lists every kind of row o
 
 - A cell is `{"content": {"type": "text", …}}`, or `{}` if it is empty. The content is a component without name, position and size. With `col_span` 2, the next cell
   is covered, but must still be there as `{}`.
-- A cell can hold text, an image, a barcode or a rectangle, and not another tablix. For a chart or line in a cell, put it into the `items` of a rectangle.
+- A cell can hold text, an image, a barcode or a rectangle. For a chart, line or tablix in a cell, put it into the `items` of a rectangle.
+- A tablix in a cell, such as the items of each order, needs rows of its own. With another dataset, its `filter` picks them by comparing with the row
+  around it, which is `outer`: `"filter": "fields.order_id == outer.id"`. With the same dataset it gets the rows of the group around it. Give its row the
+  height of the inner `rows` together; it grows by itself. `page_break` has no effect in it.
 - `row_groups` says how the rows repeat. Its innermost entries stand for the `rows`, in the same order and number.
   - `{}` is a row that is there once. `{"repeat": true}` is a heading that is printed again on every page.
   - `{"group": {"name": "Sale"}}` repeats for every record.
@@ -190,6 +193,7 @@ are, and need no `=`. The language is Rhai.
 | Write | To get |
 | --- | --- |
 | `fields.amount`, `fields["Unit Price"]` | a field of the current row |
+| `outer.id` | in a tablix in a cell: a field of the row around it, if that is of another dataset |
 | `params.year` | a parameter |
 | `globals.page`, `globals.total_pages` | page numbers, only in page header and footer |
 | `globals.run_at`, `globals.report_name`, `globals.user`, `globals.username`, `globals.groups` | facts about this run |

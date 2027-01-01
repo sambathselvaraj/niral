@@ -14,7 +14,7 @@ import {
   addGroup,
   findItem,
   findTable,
-  fitTable,
+  fitTables,
   groupNames,
   groupsOf,
   heading,
@@ -443,7 +443,7 @@ function GroupDialog({ table: name, axis, path }: Extract<DialogRequest, { open:
       if (item?.type !== "tablix" || !field) return;
       const group = uniqueGroupName(draft, heading(field));
       addGroup(item, axis, path, { name: group, field, header, totalRow: axis === "rows" && totalRow });
-      fitTable(item);
+      fitTables(draft, item);
     });
     closeDialog();
   };

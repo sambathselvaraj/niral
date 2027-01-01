@@ -187,7 +187,7 @@ describe("items", () => {
     ]);
   });
 
-  it("move between containers, but tables stay in the body", () => {
+  it("move between containers, but tables stay out of headers", () => {
     const { report } = withTable();
     add(report, "text");
     add(report, "rectangle");
@@ -208,7 +208,7 @@ describe("items", () => {
     add(report, "text");
     m.placeItem(report, "Text", inside, 0, 0);
     expect(m.findItem(report, "Text")?.siblings).toBe(m.containerItems(report, inside));
-    expect(m.acceptsTable(report, inside)).toBe(false);
+    expect(m.acceptsData(report, inside)).toBe(true);
     m.removeItems(report, ["Text"]);
     expect(m.findItem(report, "Text")).toBeNull();
     check(table);

@@ -989,7 +989,7 @@ impl<'a> Importer<'a> {
                 })
             }
             "Image" => self.image(node, item),
-            "Tablix" => self.tablix(node, item, depth),
+            "Tablix" => self.tablix(node, item, place),
             "Chart" => self.chart(node, item),
             "Subreport" => self.placeholder(item, "A subreport"),
             "GaugePanel" => self.placeholder(item, "A gauge"),

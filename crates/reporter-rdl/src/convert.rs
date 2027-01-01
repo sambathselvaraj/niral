@@ -85,6 +85,20 @@ pub struct Place {
     pub table: Option<Table>,
     /// Outermost first.
     pub groups: Vec<Group>,
+    /// Where the table stands, if that is inside another one.
+    pub outer: Option<Box<Place>>,
+}
+
+impl Place {
+    /// The table on the page that this is in.
+    fn outermost(&self) -> Option<&Table> {
+        self.outer.as_ref().and_then(|o| o.outermost()).or(self.table.as_ref())
+    }
+
+    fn has_group(&self, name: &str) -> bool {
+        self.groups.iter().any(|g| g.name == name)
+            || self.outer.as_ref().is_some_and(|o| o.has_group(name))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1188,10 +1202,19 @@ impl<'a> Converter<'a> {
             Some(Ast::Text(name)) => name,
             Some(_) => return Err("the scope of a summary is not a plain name".into()),
         };
-        if self.place.groups.iter().any(|g| &g.name == name) {
+        if self.place.has_group(name) {
             return Ok(Some(name.clone()));
         }
-        if let Some(t) = table {
+        // Inside another table, only what surrounds both has a name.
+        if let (Some(t), Some(_)) = (table, &self.place.outer)
+            && &t.name == name
+        {
+            return match &self.place.groups[..] {
+                [] => Ok(None),
+                _ => Err(format!("{name} is inside another table, where it has no name in Niral")),
+            };
+        }
+        if let Some(t) = self.place.outermost() {
             // In Niral the dataset's name means the rows this table shows.
             if &t.name == name {
                 return Ok(Some(t.dataset.clone()));
@@ -1213,6 +1236,10 @@ impl<'a> Converter<'a> {
     fn outer_scope(&mut self, scope: &Ast) -> Result<String> {
         match (&self.place.table, scope) {
             (None, _) => Err("a running value works only inside a table".into()),
+            (Some(_), Ast::Nothing) if self.place.outer.is_some() => {
+                Err("a running value in a table inside another one needs the name of a group"
+                    .into())
+            }
             (Some(t), Ast::Nothing) => Ok(t.dataset.clone()),
             (Some(_), scope) => {
                 Ok(self.scope(Some(scope))?.ok_or("a running value needs the name of a group")?)

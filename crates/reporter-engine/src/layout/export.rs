@@ -1,9 +1,9 @@
 //! Evaluates the tables of a report into grids of values, for spreadsheets. Uses the same
 //! groups, filters and visibility as the pages, so an export never holds more than they show.
 
-use super::tablix::{Column, Expanded, Instance, Rows};
+use super::tablix::{Column, Expanded, Instance, Rows, region};
 use super::{LayoutError, Renderer, Result, Warning, top_down};
-use crate::compile::{CItem, CKind, CReport, CTablix};
+use crate::compile::{CGroup, CItem, CKind, CReport, CTablix};
 use crate::display::Color;
 use crate::expr::{Context, RowScope};
 use crate::model::Align;
@@ -53,6 +53,14 @@ impl Cell {
     }
 }
 
+/// What a row of a table inside another table belongs to, such as the number of an order.
+#[derive(Clone)]
+pub(super) struct Lead {
+    label: Arc<str>,
+    width: Um,
+    cell: Option<Cell>,
+}
+
 /// The rows of a sheet while they are being filled in.
 struct Grid<'c> {
     t: &'c CTablix,
@@ -62,6 +70,8 @@ struct Grid<'c> {
     sheet: &'c mut Sheet,
     /// Still among the headings that start the table.
     heading: bool,
+    /// Whether any of its cells holds a table.
+    nests: bool,
 }
 
 impl Renderer<'_> {
@@ -81,7 +91,10 @@ impl Renderer<'_> {
             match &item.kind {
                 CKind::Tablix(_) | CKind::Rectangle(_)
                     if !self.prop(&item.visible, context, &item.name, true)? => {}
-                CKind::Tablix(t) => out.extend(self.sheet(t, &item.name, context)?),
+                CKind::Tablix(t) => {
+                    out.extend(self.sheet(t, &item.name, context, false)?);
+                    out.append(&mut self.inner);
+                }
                 CKind::Rectangle(r) => self.sheets(&r.items, context, out)?,
                 _ => {}
             }
@@ -89,10 +102,17 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn sheet(&mut self, t: &CTablix, name: &Arc<str>, context: &Context) -> Result<Option<Sheet>> {
-        let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(None) };
-        let table = whole.table().clone();
-        let rows = self.filtered(&t.filter, &t.top, name, context, &whole)?;
+    /// The sheet of a table. An `inner` one without rows has none.
+    fn sheet(
+        &mut self,
+        t: &CTablix,
+        name: &Arc<str>,
+        context: &Context,
+        inner: bool,
+    ) -> Result<Option<Sheet>> {
+        let Some((around, own)) = region(&t.dataset, context) else { return Ok(None) };
+        let table = around.table().clone();
+        let rows = self.filtered(&t.filter, &t.top, name, context, &around)?;
         let levels = t.row_header_widths.len();
         let mut sheet = Sheet {
             name: name.clone(),
@@ -104,14 +124,14 @@ impl Renderer<'_> {
         if let (true, Some(text)) = (rows.is_empty(), &t.no_rows_text) {
             sheet.widths.extend(&t.columns);
             sheet.rows.push(vec![Some(Cell::text(text.clone()))]);
-            return Ok(Some(sheet));
+            return Ok((!inner).then_some(sheet));
         }
 
-        let filtered = RowScope::new(Some(&t.dataset), table.clone(), rows.clone(), false);
+        let filtered = RowScope::new(own, table.clone(), rows.clone(), false);
         let outer = context.within(filtered);
         let (column_tree, _) = self.instances(&t.column_members, &rows, &outer)?;
         let (row_tree, ordered) = self.instances(&t.row_members, &rows, &outer)?;
-        let context = context.within(RowScope::new(Some(&t.dataset), table, ordered, false));
+        let context = context.within(RowScope::new(own, table, ordered, false));
         let mut expanded = Expanded::around(context.scopes.len());
         self.expand_columns(t, &column_tree, &context, 0, &mut expanded)?;
         let Expanded { columns, headers, .. } = expanded;
@@ -132,7 +152,10 @@ impl Renderer<'_> {
             sheet.spans.push((header.levels.clone(), covered));
         }
 
-        let mut grid = Grid { t, columns: &columns, levels, sheet: &mut sheet, heading: true };
+        let mut contents = t.rows.iter().flat_map(|r| &r.cells).filter_map(|c| c.content.as_ref());
+        let nests = contents.any(holds_tablix);
+        let mut grid =
+            Grid { t, columns: &columns, levels, sheet: &mut sheet, heading: true, nests };
         self.grid(&mut grid, &row_tree, &context, 0)?;
         // A span of a single cell is no span.
         sheet.spans.retain(|(rows, columns)| rows.len() * columns.len() > 1);
@@ -157,6 +180,10 @@ impl Renderer<'_> {
                 continue;
             }
             g.heading &= instance.scope.is_none() && (member.repeat || member.leaf.is_none());
+            let leads = self.leads.len();
+            if let (true, Some(group)) = (g.nests, &member.group) {
+                self.lead(group, &member.name, &inner)?;
+            }
             let start = g.sheet.rows.len();
             if let Some(body) = member.leaf {
                 self.cells += g.levels + g.columns.len();
@@ -177,6 +204,10 @@ impl Renderer<'_> {
                     }
                     row[g.levels + covered.start] = cell;
                 }
+                if g.nests {
+                    let detail = member.group.as_ref().is_some_and(|g| g.by.is_empty());
+                    self.inside(g, body, &row, detail, &inner)?;
+                }
                 g.sheet.rows.push(row);
                 if g.heading {
                     g.sheet.head = g.sheet.rows.len();
@@ -195,6 +226,75 @@ impl Renderer<'_> {
                     row[level].clone_from(&cell);
                 }
             }
+            self.leads.truncate(leads);
+        }
+        Ok(())
+    }
+
+    /// Notes what a group is about, for the tables in it.
+    fn lead(&mut self, group: &CGroup, name: &str, context: &Context) -> Result<()> {
+        for by in &group.by {
+            let value = self.value(by, context, name)?.unwrap_or(Value::Null);
+            let look = Look {
+                align: matches!(value, Value::Date(_) | Value::DateTime(_)).then_some(Align::Left),
+                ..Look::default()
+            };
+            let text = value.to_plain_text().into();
+            let cell = Some(Cell { value, text, format: Arc::default(), look });
+            self.leads.push(Lead { label: group.name.as_str().into(), width: Um(30_000), cell });
+        }
+        Ok(())
+    }
+
+    /// Adds the rows of the tables in a row to sheets of their own.
+    fn inside(
+        &mut self,
+        g: &Grid,
+        body: usize,
+        row: &[Option<Cell>],
+        detail: bool,
+        context: &Context,
+    ) -> Result<()> {
+        let leads = self.leads.len();
+        let first = row.iter().position(|c| c.as_ref().is_some_and(|c| !c.text.is_empty()));
+        if let (true, Some(i)) = (detail, first) {
+            let above = g.sheet.head.checked_sub(1).and_then(|r| g.sheet.rows[r][i].as_ref());
+            let label = above.map(|c| c.text.clone()).unwrap_or_default();
+            self.leads.push(Lead { label, width: g.sheet.widths[i], cell: row[i].clone() });
+        }
+        for (covered, cell) in g.t.rows[body].covering(g.columns) {
+            if let Some(content) = &cell.content {
+                let context = g.columns[covered.start].context(context);
+                self.nested_sheets(content, &cell.name, &context)?;
+            }
+        }
+        self.leads.truncate(leads);
+        Ok(())
+    }
+
+    fn nested_sheets(&mut self, kind: &CKind, name: &Arc<str>, context: &Context) -> Result<()> {
+        match kind {
+            CKind::Tablix(t) => {
+                let place = self.inner.len();
+                let Some(mut sheet) = self.sheet(t, name, context, true)? else { return Ok(()) };
+                self.cells += self.leads.len() * sheet.rows.len();
+                sheet.belong_to(&self.leads);
+                match self.inner.iter_mut().find(|s| s.name == sheet.name) {
+                    Some(before) => before.append(sheet),
+                    None => self.inner.insert(place, sheet),
+                }
+            }
+            CKind::Rectangle(r) => {
+                for i in top_down(&r.items) {
+                    let item = &r.items[i];
+                    if holds_tablix(&item.kind)
+                        && self.prop(&item.visible, context, &item.name, true)?
+                    {
+                        self.nested_sheets(&item.kind, &item.name, context)?;
+                    }
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -252,6 +352,55 @@ impl Renderer<'_> {
             }
             CKind::Image { .. } | CKind::Line { .. } | CKind::Chart(_) | CKind::Tablix(_) => None,
         })
+    }
+}
+
+impl Sheet {
+    /// Puts columns in front that say what every row belongs to.
+    fn belong_to(&mut self, leads: &[Lead]) {
+        self.widths.splice(0..0, leads.iter().map(|l| l.width));
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            let heading = i + 1 == self.head;
+            let above = i < self.head;
+            row.splice(
+                0..0,
+                leads.iter().map(|l| match above {
+                    true => heading.then(|| Cell::text(l.label.clone())),
+                    false => l.cell.clone(),
+                }),
+            );
+        }
+        for (_, columns) in &mut self.spans {
+            *columns = columns.start + leads.len()..columns.end + leads.len();
+        }
+    }
+
+    /// Adds the rows of the same table from another place, under one heading if it is the same.
+    fn append(&mut self, other: Sheet) {
+        fn words(sheet: &Sheet) -> impl Iterator<Item = Vec<&str>> {
+            sheet.rows[..sheet.head]
+                .iter()
+                .map(|r| r.iter().map(|c| c.as_ref().map_or("", |c| &*c.text)).collect())
+        }
+        let same = self.head == other.head && words(self).eq(words(&other));
+        let skip = if same { other.head } else { 0 };
+        if !same {
+            let down = self.rows.len();
+            let moved = other.spans.into_iter();
+            self.spans.extend(moved.map(|(r, c)| (r.start + down..r.end + down, c)));
+        }
+        if other.widths.len() > self.widths.len() {
+            self.widths = other.widths;
+        }
+        self.rows.extend(other.rows.into_iter().skip(skip));
+    }
+}
+
+pub(super) fn holds_tablix(kind: &CKind) -> bool {
+    match kind {
+        CKind::Tablix(_) => true,
+        CKind::Rectangle(r) => r.items.iter().any(|i| holds_tablix(&i.kind)),
+        _ => false,
     }
 }
 

@@ -6,7 +6,9 @@ mod fragment;
 mod tablix;
 
 use crate::barcode;
-use crate::compile::{CBorders, CChart, CItem, CKind, CPart, CProp, CReport, CStyle, CText};
+use crate::compile::{
+    CBorders, CChart, CItem, CKind, CPart, CProp, CReport, CStyle, CTablix, CText,
+};
 use crate::control::{Control, Stop};
 use crate::display::{Color, DisplayList, Page, Prim, Rect};
 use crate::expr::{Context, EvalError, Expr, Scripts};
@@ -64,6 +66,9 @@ pub(crate) struct Renderer<'a> {
     chart_plans: HashMap<*const CChart, Arc<chart::Plan>>,
     /// How many cells an export holds so far.
     cells: usize,
+    /// What the table being exported belongs to, and the sheets of the tables in others.
+    leads: Vec<export::Lead>,
+    inner: Vec<Sheet>,
 }
 
 /// Content together with the box drawn around it. The final height comes later, because a
@@ -94,6 +99,12 @@ impl Boxed {
         }
     }
 
+    /// Where the first row of a table in it ends, with the headings above it.
+    fn first_keep(&self) -> Option<Um> {
+        let Content::Fragment(f) = &self.content else { return None };
+        Some(f.keeps.iter().map(|(_, to)| *to).min()? + self.padding)
+    }
+
     fn min_height(&self) -> Um {
         match &self.content {
             Content::Fragment(f) if f.height > Um::ZERO => f.height + self.padding + self.padding,
@@ -102,7 +113,7 @@ impl Boxed {
     }
 
     fn draw(&self, width: Um, height: Um) -> Fragment {
-        let mut out = Fragment { height, prims: Vec::new() };
+        let mut out = Fragment { height, ..Fragment::default() };
         if let Some(color) = self.background {
             out.fill(Rect::new(Um::ZERO, Um::ZERO, width, height), color);
         }
@@ -243,6 +254,8 @@ impl<'a> Renderer<'a> {
             images: HashMap::new(),
             warnings: Vec::new(),
             cells: 0,
+            leads: Vec::new(),
+            inner: Vec::new(),
             warning_index: HashMap::new(),
             chart_plans: HashMap::new(),
         }
@@ -477,7 +490,11 @@ impl<'a> Renderer<'a> {
         Boxed {
             background: Some(GRID),
             valign: VAlign::Middle,
-            ..Boxed::plain(Content::Fragment(Fragment { height: shaped.height(), prims }))
+            ..Boxed::plain(Content::Fragment(Fragment {
+                height: shaped.height(),
+                prims,
+                ..Fragment::default()
+            }))
         }
     }
 
@@ -604,7 +621,7 @@ impl<'a> Renderer<'a> {
         image
     }
 
-    /// Evaluates any component except a line, a chart or a tablix, to a known width.
+    /// Evaluates any component except a line or a chart, to a known width.
     fn boxed(&mut self, kind: &CKind, width: Um, context: &Context, name: &str) -> Result<Boxed> {
         Ok(match kind {
             CKind::Text(t) => self.text(t, width, context, name)?,
@@ -644,11 +661,28 @@ impl<'a> Renderer<'a> {
                     None => Content::Fragment(Fragment::default()),
                 })
             }
+            CKind::Tablix(t) => {
+                Boxed::plain(Content::Fragment(self.nested(t, width, context, name)?))
+            }
             // Compilation rejects these as the content of a cell.
-            CKind::Line { .. } | CKind::Chart(_) | CKind::Tablix(_) => {
+            CKind::Line { .. } | CKind::Chart(_) => {
                 Boxed::plain(Content::Fragment(Fragment::default()))
             }
         })
+    }
+
+    /// A table that is not directly on the page.
+    fn nested(
+        &mut self,
+        t: &CTablix,
+        width: Um,
+        context: &Context,
+        name: &str,
+    ) -> Result<Fragment> {
+        let mut pager = Pager::endless(width);
+        let top = Cursor { page: 0, y: Um::ZERO };
+        let end = self.tablix(&mut pager, t, name, context, top, Um::ZERO)?;
+        Ok(pager.into_fragment(end.y))
     }
 
     fn item(&mut self, item: &CItem, context: &Context) -> Result<Fragment> {
@@ -656,14 +690,14 @@ impl<'a> Renderer<'a> {
             let color = self.prop(color, context, &item.name, Color::default())?;
             let rect = Rect::new(Um::ZERO, Um::ZERO, item.rect.width, item.rect.height);
             let prims = vec![Prim::Stroke { rect, thickness: *thickness, color }];
-            return Ok(Fragment { height: item.rect.height, prims });
+            return Ok(Fragment { height: item.rect.height, prims, ..Fragment::default() });
         }
         if let CKind::Chart(chart) = &item.kind {
             let prims =
                 self.chart(chart, &item.name, context, item.rect.width, item.rect.height)?;
             let rect = Rect::new(Um::ZERO, Um::ZERO, item.rect.width, item.rect.height);
             let prims = vec![Prim::Group { rect, prims: prims.into() }];
-            return Ok(Fragment { height: item.rect.height, prims });
+            return Ok(Fragment { height: item.rect.height, prims, ..Fragment::default() });
         }
         let boxed = self.boxed(&item.kind, item.rect.width, context, &item.name)?;
         Ok(boxed.draw(item.rect.width, boxed.min_height().max(item.rect.height)))
@@ -736,7 +770,7 @@ impl<'a> Renderer<'a> {
             let x = x + item.rect.x;
             let end = match &item.kind {
                 CKind::Tablix(t) => self.tablix(pager, t, &item.name, context, at, x)?,
-                CKind::Rectangle(r) if contains_tablix(&r.items) => {
+                CKind::Rectangle(r) if export::holds_tablix(&item.kind) => {
                     let background = self.background(&r.background, context, &item.name)?;
                     let border = self.borders(&r.border, context, &item.name)?;
                     let before = pager.sheet(at.page, 0).len();
@@ -792,14 +826,6 @@ fn frame(
         sheet.splice(under..under, shifted(back.prims, x, Um::ZERO));
         sheet.extend(shifted(front.prims, x, Um::ZERO));
     }
-}
-
-fn contains_tablix(items: &[CItem]) -> bool {
-    items.iter().any(|i| match &i.kind {
-        CKind::Tablix(_) => true,
-        CKind::Rectangle(r) => contains_tablix(&r.items),
-        _ => false,
-    })
 }
 
 fn top_down(items: &[CItem]) -> Vec<usize> {

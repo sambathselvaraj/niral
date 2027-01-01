@@ -19,12 +19,11 @@ import type { DataType } from "../types";
 import { IconButton, Loading } from "../ui";
 import {
   addComponent,
-  chartPlace,
+  dataPlace,
   type ChartRequest,
   dropPayload,
   freePlace,
   insertField,
-  tablePlace,
   type TableRequest,
   TYPE_NAMES,
 } from "./actions";
@@ -73,8 +72,8 @@ export function SidePanel() {
               type="button"
               onPointerDown={(e) => startPayloadDrag(e, { kind: "component", type, label }, drop)}
               onClick={() => {
-                if (type === "table" || type === "matrix") askTable({ kind: type, place: tablePlace(freePlace()) });
-                else if (type === "chart") askChart({ place: chartPlace(freePlace()) });
+                if (type === "table" || type === "matrix") askTable({ kind: type, place: dataPlace(freePlace()) });
+                else if (type === "chart") askChart({ place: dataPlace(freePlace()) });
                 else addComponent(type);
               }}
             >
@@ -166,7 +165,7 @@ function DatasetFields({ name, hasSource }: { name: string; hasSource: boolean }
           className="grow"
           title="Drag onto the page for a table of this data"
           onPointerDown={(e) => startPayloadDrag(e, { kind: "dataset", dataset: name, label: name }, drop)}
-          onClick={() => askTable({ kind: "table", place: tablePlace(freePlace()), dataset: name })}
+          onClick={() => askTable({ kind: "table", place: dataPlace(freePlace()), dataset: name })}
         >
           <Database size={14} aria-hidden /> {name}
         </button>

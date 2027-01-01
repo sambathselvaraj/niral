@@ -1,7 +1,7 @@
 //! Tables and matrices. First the groups are expanded into instances and every row is
 //! evaluated and measured, then the rows are dealt out over pages.
 
-use super::fragment::{Cursor, Fragment, Pager, shifted};
+use super::fragment::{Cursor, Fragment, Head, Pager, cut, shifted, strips};
 use super::{Boxed, LayoutError, MAX_PAGES, Renderer, Result};
 use crate::compile::{CCell, CGroup, CMember, CRow, CTablix, CTop};
 use crate::display::Rect;
@@ -72,7 +72,7 @@ struct RowData {
 
 enum Node {
     Row { index: usize, repeat: bool, leads: bool },
-    Group(GroupNode),
+    Group(Box<GroupNode>),
 }
 
 impl Node {
@@ -108,6 +108,19 @@ struct Segment {
     band: Fragment,
 }
 
+/// The rows that a table or chart starts from, and the name of its dataset if that is all of them.
+/// Inside a table of the same dataset, only the rows around it count, and the name goes on to mean
+/// those of the outermost table.
+pub(super) fn region<'d>(
+    dataset: &'d str,
+    context: &Context,
+) -> Option<(Arc<RowScope>, Option<&'d str>)> {
+    let whole = context.data.get(dataset)?;
+    let around = context.scopes.iter().rev().find(|s| Arc::ptr_eq(s.table(), whole.table()));
+    let around = around.unwrap_or(whole);
+    Some((around.clone(), Arc::ptr_eq(around, whole).then_some(dataset)))
+}
+
 impl<'a> Renderer<'a> {
     pub(super) fn tablix(
         &mut self,
@@ -118,15 +131,15 @@ impl<'a> Renderer<'a> {
         at: Cursor,
         x: Um,
     ) -> Result<Cursor> {
-        let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(at) };
-        let table = whole.table().clone();
-        let rows = self.filtered(&t.filter, &t.top, name, context, &whole)?;
+        let Some((around, own)) = region(&t.dataset, context) else { return Ok(at) };
+        let table = around.table().clone();
+        let rows = self.filtered(&t.filter, &t.top, name, context, &around)?;
 
         if let (true, Some(text)) = (rows.is_empty(), &t.no_rows_text) {
             let style = TextStyle { family: SANS.into(), size: 900, bold: false, italic: true };
             let width = t.row_header_widths.iter().chain(&t.columns).copied().sum();
             let shaped = self.shaper.shape(text, &style, HAlign::Left, width);
-            let mut fragment = Fragment { height: shaped.height(), prims: Vec::new() };
+            let mut fragment = Fragment { height: shaped.height(), ..Fragment::default() };
             for (line, l) in shaped.lines.iter().enumerate() {
                 fragment.prims.push(crate::display::Prim::Text {
                     rect: Rect::new(Um::ZERO, l.top, width, l.height),
@@ -138,22 +151,30 @@ impl<'a> Renderer<'a> {
             return Ok(pager.place(fragment, x, at).1);
         }
 
-        let filtered = RowScope::new(Some(&t.dataset), table.clone(), rows.clone(), false);
+        let filtered = RowScope::new(own, table.clone(), rows.clone(), false);
         let outer = context.within(filtered);
         let (column_tree, _) = self.instances(&t.column_members, &rows, &outer)?;
         let (row_tree, ordered) = self.instances(&t.row_members, &rows, &outer)?;
-        let context = context.within(RowScope::new(Some(&t.dataset), table, ordered, false));
+        let context = context.within(RowScope::new(own, table, ordered, false));
 
         let mut expanded = Expanded::around(context.scopes.len());
         self.expand_columns(t, &column_tree, &context, 0, &mut expanded)?;
         let Expanded { columns, headers, .. } = expanded;
 
         let header_width: Um = t.row_header_widths.iter().copied().sum();
-        let ranges = segments(t, &columns, pager.width - x - header_width);
+        // Only a page can go on to the right.
+        let room = if pager.endless { pager.height } else { pager.width - x - header_width };
+        let ranges = segments(t, &columns, room);
         for range in &ranges {
             let width: Um = columns[range.clone()].iter().map(|c| c.width).sum();
             if x + header_width + width > pager.width + Um(100) {
-                self.warn(name, "a column is wider than the page");
+                self.warn(
+                    name,
+                    match pager.endless {
+                        true => "it is wider than its place",
+                        false => "a column is wider than the page",
+                    },
+                );
             }
         }
         let segments = self.header_bands(t, &context, &columns, &headers, ranges, header_width)?;
@@ -178,6 +199,7 @@ impl<'a> Renderer<'a> {
         };
         placer.start(&nodes)?;
         placer.nodes(&nodes)?;
+        placer.end_heads(0);
         Ok(placer.at)
     }
 
@@ -502,7 +524,10 @@ impl<'a> Renderer<'a> {
         let total: Um = heights.iter().copied().sum();
         let mut segments: Vec<Segment> = ranges
             .into_iter()
-            .map(|columns| Segment { columns, band: Fragment { height: total, prims: Vec::new() } })
+            .map(|columns| Segment {
+                columns,
+                band: Fragment { height: total, ..Fragment::default() },
+            })
             .collect();
         for (sheet, x, width, levels, boxed) in drawn {
             let y = heights[..levels.start].iter().copied().sum();
@@ -567,7 +592,7 @@ impl<'a> Renderer<'a> {
                 }
                 _ => None,
             };
-            nodes.push(Node::Group(GroupNode {
+            nodes.push(Node::Group(Box::new(GroupNode {
                 header,
                 children,
                 height: data[start..].iter().map(|r| r.height).sum(),
@@ -580,7 +605,7 @@ impl<'a> Renderer<'a> {
                     PageBreak::None | PageBreak::After => false,
                 },
                 break_after: member.page_break == PageBreak::After,
-            }));
+            })));
         }
         Ok(nodes)
     }
@@ -733,8 +758,37 @@ impl<'n> Placer<'_, 'n, '_, '_> {
             self.at = Cursor { page: self.at.page + 1, y: Um::ZERO };
             self.fresh = true;
         }
+        self.keep(needed);
+        let top = self.at.y;
         self.band();
+        self.head(top, 0);
         Ok(())
+    }
+
+    /// Asks the page around an endless one not to end in the next `height`.
+    fn keep(&mut self, height: Um) {
+        if self.pager.endless && height > Um::ZERO {
+            self.pager.keeps.push((self.at.y, self.at.y + height));
+        }
+    }
+
+    /// Everything drawn since `top`, from drawing number `first` on, is a heading for what follows.
+    fn head(&mut self, top: Um, first: usize) {
+        let height = self.at.y - top;
+        if !self.pager.endless || height <= Um::ZERO {
+            return;
+        }
+        let drawn = self.pager.sheet(0, 0)[first..].to_vec();
+        let prims = shifted(drawn, Um::ZERO, Um::ZERO - top).collect();
+        let (from, to) = (self.at.y, Um(i64::MAX / 8));
+        self.pager.heads.push(Head { from, to, x: Um::ZERO, height, prims });
+    }
+
+    /// The headings from number `first` on end here.
+    fn end_heads(&mut self, first: usize) {
+        for head in self.pager.heads.iter_mut().skip(first) {
+            head.to = head.to.min(self.at.y);
+        }
     }
 
     fn band(&mut self) {
@@ -750,11 +804,10 @@ impl<'n> Placer<'_, 'n, '_, '_> {
         let mut height = Um::ZERO;
         for node in nodes {
             match node {
-                Node::Row { index, leads, .. } => {
-                    height += self.data[*index].height;
-                    if !leads {
-                        break;
-                    }
+                Node::Row { index, leads: true, .. } => height += self.data[*index].height,
+                Node::Row { index, .. } => {
+                    height += self.start_height(*index);
+                    break;
                 }
                 Node::Group(g) if g.leads => height += self.node_height(node),
                 Node::Group(g) => {
@@ -766,12 +819,27 @@ impl<'n> Placer<'_, 'n, '_, '_> {
         height
     }
 
+    /// How much of a row has to fit where it starts: all of it, unless it is longer than a page
+    /// and a table in it says where it can be divided.
+    fn start_height(&self, index: usize) -> Um {
+        let row = &self.data[index];
+        if !self.pager.endless && row.height <= self.capacity() {
+            return row.height;
+        }
+        row.cells.iter().filter_map(|c| c.boxed.first_keep()).max().unwrap_or(row.height)
+    }
+
     fn nodes(&mut self, nodes: &'n [Node]) -> Result<()> {
+        let heads = self.pager.heads.len();
         for (i, node) in nodes.iter().enumerate() {
+            let (top, first) = match self.pager.endless && node.repeats() {
+                true => (self.at.y, self.pager.sheet(0, 0).len()),
+                false => (Um::ZERO, 0),
+            };
             match node {
                 Node::Row { index, repeat, leads } => {
                     let needed =
-                        if *leads { self.lead(&nodes[i..]) } else { self.data[*index].height };
+                        if *leads { self.lead(&nodes[i..]) } else { self.start_height(*index) };
                     self.row(*index, needed)?;
                     if !repeat {
                         // Not needed again, and long tables have many of these.
@@ -787,17 +855,24 @@ impl<'n> Placer<'_, 'n, '_, '_> {
                 && let Some(open) = self.open.last_mut()
             {
                 open.repeated.push(node);
+                self.head(top, first);
             }
         }
+        self.end_heads(heads);
         Ok(())
     }
 
     /// `ahead` is the height to keep on one page, if what follows belongs to it.
     fn group(&mut self, group: &'n GroupNode, ahead: Um) -> Result<()> {
-        if (group.break_before || self.break_pending) && !self.fresh {
+        if self.pager.endless && (group.break_before || group.break_after) {
+            self.renderer.warn(self.name, "only a table directly on the page can start new pages");
+        } else if (group.break_before || self.break_pending) && !self.fresh {
             self.new_page()?;
         }
         let whole = group.keep_together && group.height <= self.capacity();
+        if whole {
+            self.keep(group.height);
+        }
         let needed = if whole { group.height } else { self.lead(&group.children) };
         let needed = if ahead <= self.capacity() { needed.max(ahead) } else { needed };
         if !self.fresh && needed > self.room() {
@@ -812,7 +887,7 @@ impl<'n> Placer<'_, 'n, '_, '_> {
         if let Some(Open { header: Some(header), top, .. }) = self.open.pop() {
             self.group_header(header, top);
         }
-        self.break_pending |= group.break_after;
+        self.break_pending |= group.break_after && !self.pager.endless;
         Ok(())
     }
 
@@ -875,11 +950,7 @@ impl<'n> Placer<'_, 'n, '_, '_> {
     fn draw_row(&mut self, index: usize) {
         for sheet in 0..self.segments.len() {
             let fragment = self.row_fragment(index, sheet);
-            self.pager.sheet(self.at.page, sheet).extend(shifted(
-                fragment.prims,
-                self.x,
-                self.at.y,
-            ));
+            self.pager.put(fragment, sheet, self.x, self.at);
         }
         self.at.y += self.data[index].height;
     }
@@ -887,7 +958,7 @@ impl<'n> Placer<'_, 'n, '_, '_> {
     fn row_fragment(&self, index: usize, sheet: usize) -> Fragment {
         let row = &self.data[index];
         let range = &self.segments[sheet].columns;
-        let mut out = Fragment { height: row.height, prims: Vec::new() };
+        let mut out = Fragment { height: row.height, ..Fragment::default() };
         let mut x = self.header_width;
         let mut next = range.start;
         for cell in row.cells.iter().filter(|c| range.contains(&c.column)) {
@@ -902,12 +973,14 @@ impl<'n> Placer<'_, 'n, '_, '_> {
     fn row(&mut self, index: usize, needed: Um) -> Result<()> {
         let height = self.data[index].height;
         // Keeping a heading with what follows is not worth it if a whole page is too short.
-        let needed = if needed > self.capacity() { height } else { needed };
+        let needed = if needed > self.capacity() { self.start_height(index) } else { needed };
         if (needed > self.room() || self.break_pending) && !self.fresh {
             self.new_page()?;
         }
         self.break_pending = false;
         if height <= self.room() {
+            self.keep(needed);
+            self.keep(height);
             self.draw_row(index);
             self.fresh = false;
             return Ok(());
@@ -919,19 +992,10 @@ impl<'n> Placer<'_, 'n, '_, '_> {
         let mut from = Um::ZERO;
         loop {
             let limit = from + self.room();
-            let mut to = height.min(limit);
-            if to < height {
-                loop {
-                    let next = parts.iter().map(|p| p.break_before(from, to)).min().unwrap_or(to);
-                    if next == to {
-                        break;
-                    }
-                    to = next;
-                }
-                if to <= from && self.fresh {
-                    to = limit;
-                }
-            }
+            let to = match height <= limit {
+                true => height,
+                false => cut(&parts, from, limit, self.pager.height, self.fresh),
+            };
             if to > from {
                 for (sheet, part) in parts.iter().enumerate() {
                     let part = part.slice(from, to);
@@ -946,6 +1010,13 @@ impl<'n> Placer<'_, 'n, '_, '_> {
                 return Ok(());
             }
             self.new_page()?;
+            if let Some((height, strips)) = strips(&parts, from, self.room()) {
+                for (sheet, strip) in strips.into_iter().enumerate() {
+                    let prims = shifted(strip.prims, self.x, self.at.y);
+                    self.pager.sheet(self.at.page, sheet).extend(prims);
+                }
+                self.at.y += height;
+            }
         }
     }
 }

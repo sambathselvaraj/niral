@@ -4,7 +4,7 @@ import { api, errorText, problemText } from "../api";
 import type { Problem, Report } from "../types";
 import { Button, Dialog } from "../ui";
 import { CodeEditor, type Suggestion } from "../ui/CodeEditor";
-import { fieldRef, groupNames } from "./model";
+import { fieldRef, findTable, groupNames, outerDataset, tableAround } from "./model";
 import { useDesigner } from "./store";
 
 const FUNCTIONS: [string, string][] = [
@@ -54,16 +54,22 @@ export function scriptFunctions(script: string): Suggestion[] {
 export function useSuggestions(dataset: string | undefined): Suggestion[] {
   const report = useDesigner((s) => s.report);
   const fields = useDesigner((s) => (dataset ? s.fields[dataset] : undefined));
+  const selection = useDesigner((s) => s.selection);
+  const item = selection.items[0] ?? "";
+  const table = selection.cell?.table ?? (findTable(report, item) ?? tableAround(report, item))?.name;
+  const outer = (table && outerDataset(report, table)) ?? "";
+  const around = useDesigner((s) => s.fields[outer]);
   return useMemo(
     () => [
       ...(fields ?? []).map((f) => ({ label: fieldRef(f.name), detail: "field" })),
+      ...(around ?? []).map((f) => ({ label: fieldRef(f.name).replace(/^fields/, "outer"), detail: "field around" })),
       ...report.parameters.map((p) => ({ label: `params.${p.name}`, detail: "parameter" })),
       ...GLOBALS.map(([name, detail]) => ({ label: `globals.${name}`, detail })),
       ...scriptFunctions(report.script),
       ...FUNCTIONS.map(([label, detail]) => ({ label, detail })),
       ...groupNames(report).map((g) => ({ label: JSON.stringify(g), detail: "group" })),
     ],
-    [report, fields],
+    [report, fields, around],
   );
 }
 
@@ -126,6 +132,7 @@ export function ExpressionDialog({ title, value, bare, dataset, apply, onDone, o
 
   const groups: [string, Suggestion[]][] = [
     ["Fields", suggestions.filter((s) => s.detail === "field")],
+    ["Fields around the table", suggestions.filter((s) => s.detail === "field around")],
     ["Parameters", suggestions.filter((s) => s.detail === "parameter")],
     ["Report", suggestions.filter((s) => s.label.startsWith("globals."))],
     ["Groups", suggestions.filter((s) => s.detail === "group")],

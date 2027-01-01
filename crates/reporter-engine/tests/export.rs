@@ -3,7 +3,7 @@
 mod common;
 
 use calamine::{Data, Reader, Xlsx, open_workbook_from_rs};
-use common::{fixture, input, report, rows};
+use common::{content, fixture, input, report, rows};
 use reporter_engine::model::Report;
 use reporter_engine::text::Fonts;
 use reporter_engine::{Exported, RenderError};
@@ -253,4 +253,36 @@ fn parts_of_a_text_are_one_cell() {
         csv(&report(json!([table])), &rows(&[("a", 1), ("b", 2)])),
         "a: 1.00\r\nb: 2.00\r\n"
     );
+}
+
+#[test]
+fn a_table_in_a_cell_has_a_sheet_of_its_own() {
+    let mut inner = table(&[("=fields.n", None)]);
+    inner["dataset"] = json!("L");
+    inner["filter"] = json!("fields.k == outer.k");
+    inner["no_rows_text"] = json!("Nothing");
+    let cell = |text: &str| json!({"content": {"type": "text", "text": text}});
+    inner["rows"] = json!([{"height": 6000, "cells": [cell("Amount")]}, inner["rows"][0]]);
+    inner["row_groups"] = json!([{"repeat": true}, {"group": {"name": "Line"}}]);
+    let mut outer = table(&[("=fields.k", None), ("", None)]);
+    let mut row = outer["rows"][0].clone();
+    row["cells"][1] = content(inner);
+    outer["rows"] = json!([{"height": 6000, "cells": [cell("Order"), cell("Items")]}, row]);
+    outer["row_groups"] = json!([{"repeat": true}, {"group": {"name": "Row"}}]);
+    let mut report = report(json!([outer]));
+    report.datasets.push(serde_json::from_value(json!({"name": "L"})).unwrap());
+    let mut data = rows(&[("a", 0), ("b", 0), ("c", 0)]);
+    data["L"] = rows(&[("a", 1), ("a", 2), ("c", 3)])["D"].clone();
+    assert_eq!(
+        csv(&report, &data),
+        "Order,Items\r\na,\r\nb,\r\nc,\r\n\r\nOrder,Amount\r\na,1\r\na,2\r\nc,3\r\n"
+    );
+    let (sheets, _) = sheets(&report, &data);
+    assert_eq!(sheets.iter().map(|s| &*s.0).collect::<Vec<_>>(), ["T", "T, row 2, column 2"]);
+
+    // In a group, its value leads.
+    let mut grouped = serde_json::to_value(&report).unwrap();
+    grouped["body"]["items"][0]["row_groups"][1]["group"]["by"] = json!(["fields.k"]);
+    let grouped = serde_json::from_value(grouped).unwrap();
+    assert!(csv(&grouped, &data).ends_with("\r\n\r\nRow,Amount\r\na,1\r\na,2\r\nc,3\r\n"));
 }

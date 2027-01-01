@@ -49,6 +49,14 @@ pub fn report(items: Json) -> Report {
     .unwrap()
 }
 
+/// A component as the content of a cell, which has no name or place of its own.
+pub fn content(mut item: Json) -> Json {
+    for key in ["name", "x", "y", "width", "height"] {
+        item.as_object_mut().unwrap().remove(key);
+    }
+    json!({"content": item})
+}
+
 /// Rows of `k` (text) and `n` (integer).
 pub fn rows(rows: &[(&str, i64)]) -> Json {
     json!({"D": {

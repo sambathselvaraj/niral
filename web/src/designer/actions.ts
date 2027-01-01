@@ -3,10 +3,9 @@ import type { DataType, Report, SampleColumn } from "../types";
 import { openDialog } from "./dialogs";
 import { type Payload, targetAt, type Target } from "./drag";
 import { PX_PER_UM } from "./ItemView";
-import { addChart, type ChartKind, type ChartPlace, isBlank } from "./chart";
+import { addChart, addTableItem, type ChartKind, type ChartPlace, isBlank } from "./chart";
 import {
-  acceptsChart,
-  acceptsTable,
+  acceptsData,
   type CellRef,
   type ContainerId,
   containerItems,
@@ -57,14 +56,12 @@ export function addComponent(type: SimpleType, place = freePlace()) {
   select({ items: [name] });
 }
 
-export function addTable(make: (draft: Parameters<Parameters<typeof edit>[0]>[0]) => TableKind, place: Place) {
-  let name = "";
+export function addTable(make: (draft: Report) => TableKind, place: ChartPlace) {
+  let name: string | null = null;
   edit((draft) => {
-    const item = newItem(draft, make(draft), place.x, place.y);
-    containerItems(draft, place.container)?.push(item);
-    name = item.name;
+    name = addTableItem(draft, make(draft), place);
   });
-  select({ items: [name] });
+  if (name) select({ items: [name] });
 }
 
 function fillCell(cell: CellRef, type: SimpleType) {
@@ -104,7 +101,7 @@ export function insertField(dataset: string, field: SampleColumn) {
 
 export interface TableRequest {
   kind: "table" | "matrix";
-  place: Place;
+  place: ChartPlace;
   dataset?: string;
 }
 
@@ -112,9 +109,9 @@ export interface ChartRequest {
   place: ChartPlace;
 }
 
-/** Charts that cannot stay where they were asked for go below everything in the body. */
-export function chartPlace(place: Place): ChartPlace {
-  return acceptsChart(useDesigner.getState().report, place.container) ? place : bodyPlace();
+/** Tables and charts that cannot stay where they were asked for go below everything in the body. */
+export function dataPlace(place: ChartPlace): ChartPlace {
+  return place.cell || acceptsData(useDesigner.getState().report, place.container) ? place : bodyPlace();
 }
 
 export function insertChart(chart: ChartKind, place: ChartPlace) {
@@ -125,11 +122,6 @@ export function insertChart(chart: ChartKind, place: ChartPlace) {
     if (table) fitTable(table);
   });
   if (name) select({ items: [name] });
-}
-
-/** Tables always end up in the body, wherever they were asked for. */
-export function tablePlace(place: Place): Place {
-  return acceptsTable(useDesigner.getState().report, place.container) ? place : bodyPlace();
 }
 
 function bodyPlace(): Place {
@@ -149,20 +141,27 @@ export function dropPayload(
   if (!target) return;
   const { cell } = target;
   const place = placeOf(target);
+  /** Where a table or chart goes, unless it is a cell that is taken. */
+  const free = () => {
+    const taken = cell && getCell(useDesigner.getState().report, cell);
+    if (!taken || isBlank(taken)) return dataPlace(cell ? { ...place, cell } : place);
+    notify("This cell already has something in it. Empty it first, or set it to free layout.", true);
+    return null;
+  };
   if (payload.kind === "dataset") {
-    ask.table({ kind: "table", place: tablePlace(place), dataset: payload.dataset });
+    const at = free();
+    if (at) ask.table({ kind: "table", place: at, dataset: payload.dataset });
   } else if (payload.kind === "field") {
     if (cell) {
       edit((draft) => putField(draft, cell, payload.dataset, payload.field));
       select({ cell });
     } else addField(payload.dataset, payload.field, place);
   } else if (payload.type === "table" || payload.type === "matrix") {
-    ask.table({ kind: payload.type, place: tablePlace(place) });
+    const at = free();
+    if (at) ask.table({ kind: payload.type, place: at });
   } else if (payload.type === "chart") {
-    const target = cell && getCell(useDesigner.getState().report, cell);
-    if (target && !isBlank(target))
-      notify("This cell already has something in it. Empty it first, or set it to free layout.", true);
-    else ask.chart({ place: cell ? { ...place, cell } : chartPlace(place) });
+    const at = free();
+    if (at) ask.chart({ place: at });
   } else if (cell) fillCell(cell, payload.type);
   else addComponent(payload.type, place);
 }

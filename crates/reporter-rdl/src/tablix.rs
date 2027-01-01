@@ -63,15 +63,23 @@ fn header_sizes(node: Xml, depth: usize) -> Vec<Um> {
 }
 
 impl<'a> Importer<'a> {
-    pub fn tablix(&mut self, node: Xml<'a>, item: &str, depth: usize) -> ItemKind {
-        let dataset = match (text(node, "DataSetName"), &self.names.datasets[..]) {
-            (Some(name), _) => name.trim().to_owned(),
+    pub fn tablix(&mut self, node: Xml<'a>, item: &str, around: &Place) -> ItemKind {
+        let outer = around.table.as_ref();
+        let dataset = match (text(node, "DataSetName"), outer, &self.names.datasets[..]) {
+            (Some(name), ..) => name.trim().to_owned(),
+            (None, Some(outer), _) => outer.dataset.clone(),
             // It may be left out if there is only one.
-            (None, [only]) => only.name.clone(),
+            (None, None, [only]) => only.name.clone(),
             _ => return self.placeholder(item, "A table without a dataset"),
         };
-        if depth > 0 && node.ancestors().any(|a| a.tag_name().name() == "TablixCell") {
-            return self.placeholder(item, "A table inside another table");
+        if outer.is_some_and(|o| o.dataset != dataset) {
+            self.must_fix(
+                item,
+                "This table shows another dataset than the table around it. Niral shows all of its \
+                 rows each time. Pick those that belong there with a condition such as \
+                 fields.order_id == outer.order_id.",
+                None,
+            );
         }
         let column_root = find(node, "TablixColumnHierarchy");
         let row_root = find(node, "TablixRowHierarchy");
@@ -85,7 +93,8 @@ impl<'a> Importer<'a> {
             filtered: find(node, "Filters").is_some(),
             matrix,
         };
-        let place = Place { table: Some(table), groups: Vec::new() };
+        let outer = outer.is_some().then(|| Box::new(around.clone()));
+        let place = Place { table: Some(table), groups: Vec::new(), outer };
 
         let (filter, top) = self.region_filter(node, item, &place, &dataset, true);
         let sorts = self.sorts(node, item, &place);
@@ -331,7 +340,8 @@ impl<'a> Importer<'a> {
             if direct && visible == true.into() {
                 return Some(kind);
             }
-            // A cell has no rule for hiding what is in it, and takes no lines or charts.
+            // A cell has no rule for hiding what is in it, and takes no lines or charts. A table
+            // can only be edited with a name of its own.
             let inner = Item {
                 name: self.unique(&format!("{item}_content")),
                 x: Um::ZERO,
@@ -420,6 +430,7 @@ impl<'a> Importer<'a> {
                 matrix: false,
             }),
             groups: Vec::new(),
+            outer: None,
         };
         let series = list(node, "ChartData/ChartSeriesCollection", "ChartSeries");
         let form_of = |s: &Xml| {

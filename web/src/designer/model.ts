@@ -213,26 +213,8 @@ export function containerItems(report: Report, id: ContainerId): Item[] | null {
   return report[id as SectionName].items;
 }
 
-/** Tables only fit in the body, directly or inside a rectangle. */
-export function acceptsTable(report: Report, id: ContainerId) {
-  if (id === "body") return true;
-  if (!id.startsWith("item:")) return false;
-  const list = containerItems(report, id);
-  const inBody = [...itemsIn(report.body.items)];
-  const nestedInCell = inBody.some(
-    ({ item }) =>
-      item.type === "tablix" &&
-      [...cellsOf(item)].some(
-        (c) =>
-          c.content?.type === "rectangle" &&
-          [...itemsIn(c.content.items)].some((n) => n.item.type === "rectangle" && n.item.items === list),
-      ),
-  );
-  return !nestedInCell && inBody.some(({ item }) => item.type === "rectangle" && item.items === list);
-}
-
-/** Charts fit anywhere except in page headers and footers, which are printed on every page. */
-export function acceptsChart(report: Report, id: ContainerId) {
+/** Tables and charts fit anywhere except in page headers and footers, which are on every page. */
+export function acceptsData(report: Report, id: ContainerId) {
   if (id === "page_header" || id === "page_footer") return false;
   const list = containerItems(report, id);
   return ![...itemsIn(report.page_header.items), ...itemsIn(report.page_footer.items)].some(
@@ -242,8 +224,8 @@ export function acceptsChart(report: Report, id: ContainerId) {
 
 /** Whether a component, with everything in it, may be put in a container. */
 function accepts(report: Report, id: ContainerId, item: Item) {
-  const types = new Set([...itemsIn([item])].map((found) => found.item.type));
-  return (!types.has("tablix") || acceptsTable(report, id)) && (!types.has("chart") || acceptsChart(report, id));
+  const inside = [...itemsIn([item])];
+  return !inside.some((found) => found.item.type === "tablix" || found.item.type === "chart") || acceptsData(report, id);
 }
 
 export function uniqueName(report: Report, base: string) {
@@ -519,6 +501,18 @@ export function tableSize(table: Tablix): [number, number] {
 /** Keeps the item's box equal to the table drawn in it. */
 export function fitTable(item: Item) {
   if (item.type === "tablix") [item.width, item.height] = tableSize(item);
+}
+
+/** Like `fitTable`, and makes room in the tables around it. */
+export function fitTables(report: Report, item: Item) {
+  fitTable(item);
+  for (let inner = item, around = tableAround(report, item.name); around; inner = around, around = tableAround(report, around.name)) {
+    for (const row of around.rows) {
+      const holds = row.cells.some((c) => c.content?.type === "rectangle" && c.content.items.includes(inner));
+      if (holds) row.height = Math.max(row.height, inner.y + inner.height);
+    }
+    fitTable(around);
+  }
 }
 
 function blankRow(table: Tablix, like: number) {
@@ -925,16 +919,73 @@ export function renameDataset(report: Report, from: string, to: string) {
   }
 }
 
-/** The table around a component or cell, if any. */
+/** The nearest table around a component, if any. */
 export function tableAround(report: Report, name: string) {
+  let nearest: (Item & TableKind) | null = null;
+  // A table comes after those around it.
   for (const { item } of allItems(report)) {
     if (item.type !== "tablix") continue;
     for (const cell of cellsOf(item)) {
       if (cell.content?.type !== "rectangle") continue;
-      for (const inner of itemsIn(cell.content.items)) if (inner.item.name === name) return item;
+      for (const inner of itemsIn(cell.content.items)) if (inner.item.name === name) nearest = item;
     }
   }
-  return null;
+  return nearest;
+}
+
+// Tables inside tables
+
+/** The dataset of the rows around a table, which its expressions call `outer`. */
+export function outerDataset(report: Report, table: string) {
+  const own = findTable(report, table)?.dataset;
+  let around = tableAround(report, table);
+  while (around && around.dataset === own) around = tableAround(report, around.name);
+  return around?.dataset;
+}
+
+/** Fields of two datasets with the same value in rows that belong together. */
+export interface Match {
+  inner: string;
+  outer: string;
+}
+
+export const matchFilter = ({ inner, outer }: Match) =>
+  `${fieldRef(inner)} == ${fieldRef(outer).replace(/^fields/, "outer")}`;
+
+/** Reads a filter that `matchFilter` wrote. Any other is left to the person who wrote it. */
+export function readMatch(filter: string | null): Match | null {
+  const name = String.raw`(?:\.([A-Za-z_]\w*)|\[("(?:[^"\\]|\\.)*")\])`;
+  const m = new RegExp(`^fields${name}\\s*==\\s*outer${name}$`).exec(filter?.trim() ?? "");
+  if (!m) return null;
+  const read = (plain?: string, quoted?: string) => plain ?? (JSON.parse(quoted ?? '""') as string);
+  return { inner: read(m[1], m[2]), outer: read(m[3], m[4]) };
+}
+
+/** What most likely ties two datasets together, such as `order_id` to the `id` of an order. */
+export function guessMatch(inner: string[], outer: string[], around: string): Match | null {
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const isKey = (name: string) => /(id|no|nr|number|code|key)$/.test(plain(name));
+  const one = plain(around).replace(/s$/, "");
+  for (const o of outer.filter((name) => plain(name) === "id")) {
+    const i = inner.find((name) => plain(name) === `${one}id`);
+    if (i) return { inner: i, outer: o };
+  }
+  const shared = inner.flatMap((i) => outer.filter((o) => plain(o) === plain(i) && plain(o) !== "id").map((o) => ({ inner: i, outer: o })));
+  return shared.find((m) => isKey(m.inner)) ?? shared[0] ?? null;
+}
+
+/** Gives every table that fills a cell a name and a place, so that it can be edited here. */
+export function nameTables(report: Report) {
+  const border = { top: null, right: null, bottom: null, left: null };
+  // Goes on into the tables it names, because they are found next.
+  for (const { item } of allItems(report)) {
+    if (item.type !== "tablix") continue;
+    for (const cell of cellsOf(item)) {
+      if (cell.content?.type !== "tablix") continue;
+      const table = newItem(report, cell.content);
+      cell.content = { type: "rectangle", background: null, border, items: [table] };
+    }
+  }
 }
 
 /** The dataset whose fields can be used plainly: the table's, or else the first one. */
