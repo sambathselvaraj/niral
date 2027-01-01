@@ -45,6 +45,16 @@ describe("a new chart", () => {
   });
 });
 
+it("what the largest are compared by follows the value", () => {
+  const bars = chart();
+  bars.top = { by: bars.values[0]?.value ?? "", count: 5, percent: false, smallest: false };
+  c.keepOrder(bars, (d) => d.values[0] && (d.values[0].value = "count()"));
+  expect(bars.top.by).toBe("count()");
+  bars.top.by = "max(fields.sold)";
+  c.keepOrder(bars, (d) => d.values[0] && (d.values[0].value = "sum(fields.n)"));
+  expect(bars.top.by).toBe("max(fields.sold)");
+});
+
 it("the order follows a changed value or category", () => {
   const pie = chart({ form: "pie" });
   c.keepOrder(pie, (d) => d.values[0] && (d.values[0].value = "count()"));

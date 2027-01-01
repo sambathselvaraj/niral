@@ -138,7 +138,8 @@ fn scripts_keep_every_property() {
     }
     let chart = json!({
         "type": "chart", "dataset": "D", "filter": "=fields.n > 0", "form": "bar",
-        "category": "fields.k", "category_format": "yyyy",
+        "category": "fields.k", "category_format": "yyyy", "category_filter": "count() > 1",
+        "top": {"by": "sum(fields.n)", "count": 12.5, "percent": true},
         "sort": [{"by": "sum(fields.n)", "descending": true}], "series": "=fields.s",
         "values": [{"value": "sum(fields.n)", "label": "N"}], "format": "N0", "title": "=\"T\"",
         "legend": "right", "stacked": true, "show_values": true, "other_label": "Rest",
@@ -146,12 +147,13 @@ fn scripts_keep_every_property() {
     });
     let cell = |content: Json| json!({"col_span": 1, "content": content});
     let member = json!({
-        "group": {"name": "G", "by": ["fields.k"], "sort": [{"by": "=fields.k", "descending": true}]},
+        "group": {"name": "G", "by": ["fields.k"], "sort": [{"by": "=fields.k", "descending": true}],
+            "filter": "count() > 1", "top": {"by": "count()", "count": "=1 + 2", "smallest": true}},
         "header": cell(text.clone()), "visible": "=true", "keep_together": true, "page_break": "between",
         "children": [{"repeat": true, "visible": false, "header": {}}, {"group": {"name": "D2"}}]
     });
     let tablix = json!({
-        "type": "tablix", "dataset": "D", "filter": "fields.n > 0", "columns": [20000, 12345],
+        "type": "tablix", "dataset": "D", "filter": "fields.n > 0", "top": {"by": "fields.n", "count": 5}, "columns": [20000, 12345],
         "rows": [
             {"height": 6000, "cells": [{"col_span": 2, "content": text}, {}]},
             {"height": 0, "cells": [cell(json!({"type": "barcode", "value": "=text(1)", "symbology": "ean13"})),

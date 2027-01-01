@@ -2,10 +2,11 @@
 import { Sigma, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { notify } from "../ui/announce";
-import type { Border, Borders, Report } from "../types";
-import { DraftInput, IconButton } from "../ui";
+import type { Border, Borders, Report, Top } from "../types";
+import { DraftInput, IconButton, Select } from "../ui";
 import { openDialog } from "./dialogs";
 import { mm } from "./model";
+import { edit } from "./store";
 
 export function Prop({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
@@ -102,6 +103,93 @@ export function ExpressionText({ placeholder, ...props }: ExpressionProps & { pl
         </>
       )}
     </Prop>
+  );
+}
+
+const KEEP = [
+  ["all", "All"],
+  ["largest", "The largest"],
+  ["smallest", "The smallest"],
+] as const;
+
+/** Keeps only the largest or smallest few. */
+export function TopControl({
+  label,
+  value,
+  first,
+  dataset,
+  change,
+}: {
+  label: string;
+  value: Top | null;
+  /** What to compare by until something else is chosen. */
+  first: string;
+  dataset: string;
+  change: (to: (top: Top | null) => Top | null) => (draft: Report) => void;
+}) {
+  const changed = (changes: Partial<Top>) => change((top) => top && { ...top, ...changes });
+  const set = (changes: Partial<Top>) => edit(changed(changes));
+  const setCount = (text: string) => {
+    const number = Number(text.trim().replace(",", "."));
+    if (text.trim().startsWith("=")) set({ count: text.trim() });
+    else if (text.trim() && number >= 0) set({ count: number });
+  };
+  return (
+    <>
+      <Prop label={label}>
+        {(id) => (
+          <Select
+            id={id}
+            value={!value ? "all" : value.smallest ? "smallest" : "largest"}
+            options={KEEP}
+            onChange={(keep) =>
+              edit(
+                change((top) =>
+                  keep === "all"
+                    ? null
+                    : { ...(top ?? { by: first, count: 10, percent: false }), smallest: keep === "smallest" },
+                ),
+              )
+            }
+          />
+        )}
+      </Prop>
+      {value && (
+        <>
+          <Prop label="How many">
+            {(id) => (
+              <>
+                <DraftInput
+                  id={id}
+                  className="count"
+                  title="A number, or an expression such as =params.count"
+                  spellCheck={false}
+                  value={String(value.count)}
+                  onCommit={setCount}
+                />
+                <Select
+                  aria-label="How many, as"
+                  value={value.percent ? "percent" : "number"}
+                  options={[
+                    ["number", "Number"],
+                    ["percent", "Percent"],
+                  ]}
+                  onChange={(unit) => set({ percent: unit === "percent" })}
+                />
+              </>
+            )}
+          </Prop>
+          <ExpressionText
+            label="Compared by"
+            bare
+            value={value.by}
+            dataset={dataset}
+            apply={(draft, by) => by && changed({ by })(draft)}
+            onChange={(by) => by.trim() && set({ by: by.trim().replace(/^=/, "") })}
+          />
+        </>
+      )}
+    </>
   );
 }
 

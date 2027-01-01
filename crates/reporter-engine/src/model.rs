@@ -116,10 +116,19 @@ impl Member {
         if let Some(group) = &mut self.group {
             group.by.iter_mut().for_each(|by| visit(Slot::Always, by));
             group.sort.iter_mut().for_each(|s| visit(Slot::Always, &mut s.by));
+            group.filter.iter_mut().for_each(|f| visit(Slot::Always, f));
+            group.top.iter_mut().for_each(|t| t.expressions(visit));
         }
         self.visible.iter_mut().for_each(|v| prop(v, visit));
         self.header.iter_mut().for_each(|c| c.expressions(visit));
         self.children.iter_mut().for_each(|m| m.expressions(visit));
+    }
+}
+
+impl Top {
+    fn expressions(&mut self, visit: &mut Visit) {
+        visit(Slot::Always, &mut self.by);
+        prop(&mut self.count, visit);
     }
 }
 
@@ -141,12 +150,15 @@ impl ItemKind {
             ItemKind::Chart(c) => {
                 visit(Slot::Marked, &mut c.title);
                 visit(Slot::Always, &mut c.category);
-                c.filter.iter_mut().chain(&mut c.series).for_each(|e| visit(Slot::Always, e));
+                let all = c.filter.iter_mut().chain(&mut c.category_filter).chain(&mut c.series);
+                all.for_each(|e| visit(Slot::Always, e));
+                c.top.iter_mut().for_each(|t| t.expressions(visit));
                 c.sort.iter_mut().for_each(|s| visit(Slot::Always, &mut s.by));
                 c.values.iter_mut().for_each(|v| visit(Slot::Always, &mut v.value));
             }
             ItemKind::Tablix(t) => {
                 t.filter.iter_mut().for_each(|f| visit(Slot::Always, f));
+                t.top.iter_mut().for_each(|t| t.expressions(visit));
                 t.corner.expressions(visit);
                 t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| c.expressions(visit));
                 let members = t.row_groups.iter_mut().chain(&mut t.column_groups);
@@ -710,6 +722,12 @@ pub struct Chart {
     pub category: String,
     #[serde(default)]
     pub category_format: Option<String>,
+    /// Leaves out the categories for which it is not true.
+    #[serde(default)]
+    pub category_filter: Option<String>,
+    /// Only the largest or smallest categories.
+    #[serde(default)]
+    pub top: Option<Top>,
     /// Order of the categories. Empty keeps the order of first appearance.
     #[serde(default)]
     pub sort: Vec<Sort>,
@@ -796,6 +814,9 @@ pub struct Tablix {
     pub dataset: String,
     #[serde(default)]
     pub filter: Option<String>,
+    /// Only the largest or smallest of the rows that `filter` leaves.
+    #[serde(default)]
+    pub top: Option<Top>,
     pub columns: Vec<Um>,
     pub rows: Vec<TablixRow>,
     pub row_groups: Vec<Member>,
@@ -871,6 +892,27 @@ pub struct Group {
     /// Empty keeps the order of first appearance.
     #[serde(default)]
     pub sort: Vec<Sort>,
+    /// Leaves out the groups for which it is not true. Totals around them still count their rows.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Only the largest or smallest of the groups that `filter` leaves.
+    #[serde(default)]
+    pub top: Option<Top>,
+}
+
+/// The largest or smallest few. More than `count` are kept when the last ones are equal.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Top {
+    /// Expression to compare by, without the leading `=`.
+    pub by: String,
+    pub count: Prop<f64>,
+    /// `count` is a share of all, out of 100.
+    #[serde(default)]
+    pub percent: bool,
+    #[serde(default)]
+    pub smallest: bool,
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]

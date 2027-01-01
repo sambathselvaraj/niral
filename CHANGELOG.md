@@ -8,7 +8,12 @@ What each version of Niral brings. Before you update, make a
 - **Choices that depend on another parameter,** such as the cities of a country. Parameters can also start with values from a dataset.
 - **Hidden parameters.** Nobody is asked for them, and only people who can change the report can set them. One that starts with the
   username shows people only their own rows.
-- **More of a report from SSRS is taken over:** hidden parameters, choices that depend on others, and start values from a dataset.
+- **Only the largest or smallest:** tables, groups and charts can show the top ten, or the top ten percent. Groups and the categories of a
+  chart can also have a condition.
+- **`like(text, "A*")`** compares a text with a pattern.
+- **More of a report from SSRS is taken over:** hidden parameters, choices that depend on others, start values from a dataset, `Like`,
+  `Top N` and `Bottom N`, and the filters of groups.
+- Fixed: a filter on the categories or series of a chart from SSRS was left out without a note, so that the chart showed too much.
 
 ## 0.2.0
 

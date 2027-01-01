@@ -9,7 +9,7 @@ use crate::xml::{Xml, find, is_true, list, name, text};
 use crate::{DataSource, Imported, Note, sql};
 use reporter_engine::model::{
     self, Align, Border, Borders, DefaultFrom, Fit, ImageItem, Item, ItemKind, LineItem, Options,
-    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, VAlign,
+    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, Top, VAlign,
 };
 use reporter_engine::units::Um;
 use std::collections::{HashMap, HashSet};
@@ -453,21 +453,43 @@ impl<'a> Importer<'a> {
 
     /// Niral filters in a table or in the query, so a dataset's own filter becomes a script.
     fn dataset_filter(&mut self, d: Xml, dataset: &str) -> Option<String> {
-        let condition = self.region_filter(d, dataset, &Place::default(), dataset)?;
+        let condition = self.region_filter(d, dataset, &Place::default(), dataset, false).0?;
         Some(format!(
             "// The filter from SSRS.\nlet kept = [];\nfor fields in rows {{\n    if {condition} \
              {{ kept.push(fields); }}\n}}\nkept"
         ))
     }
 
-    /// The filters of a dataset, table or chart as one condition.
+    /// The filters of a dataset, table or chart.
     pub fn region_filter(
         &mut self,
         node: Xml,
         item: &str,
         place: &Place,
         dataset: &str,
-    ) -> Option<String> {
+        can_rank: bool,
+    ) -> (Option<String>, Option<Top>) {
+        self.filters(node, item, place, Some(dataset), can_rank)
+    }
+
+    /// The filters of a group, where `place` is inside it.
+    pub fn group_filter(
+        &mut self,
+        group: Xml,
+        item: &str,
+        place: &Place,
+    ) -> (Option<String>, Option<Top>) {
+        self.filters(group, item, place, None, true)
+    }
+
+    fn filters(
+        &mut self,
+        node: Xml,
+        item: &str,
+        place: &Place,
+        dataset: Option<&str>,
+        can_rank: bool,
+    ) -> (Option<String>, Option<Top>) {
         for f in list(node, "Filters", "Filter") {
             let is = |operators: &[&str]| {
                 text(f, "Operator").is_some_and(|o| operators.contains(&o.trim()))
@@ -483,10 +505,24 @@ impl<'a> Importer<'a> {
                     text(f, "FilterExpression"),
                 );
             }
+            if is(&["Like"]) {
+                self.check(
+                    item,
+                    "This filter compares with a pattern. Niral tells capital letters from small \
+                     ones, and only * stands for any text, not %. Compare the number of rows with \
+                     SSRS.",
+                    Some(value),
+                );
+            }
         }
-        find(node, "Filters")?;
-        let mut converter = Converter::for_dataset(&self.names, place, dataset);
-        let result = filter(node, &mut converter);
+        if find(node, "Filters").is_none() {
+            return (None, None);
+        }
+        let mut converter = match dataset {
+            Some(dataset) => Converter::for_dataset(&self.names, place, dataset),
+            None => Converter::new(&self.names, place),
+        };
+        let result = filter(node, &mut converter, can_rank);
         let guessed = std::mem::take(&mut converter.guessed);
         self.remember(guessed);
         self.filter_result(item, result)
@@ -505,10 +541,10 @@ impl<'a> Importer<'a> {
     fn filter_result(
         &mut self,
         item: &str,
-        result: Result<Option<String>, (String, String)>,
-    ) -> Option<String> {
+        result: Result<(Option<String>, Option<Top>), (String, String)>,
+    ) -> (Option<String>, Option<Top>) {
         match result {
-            Ok(filter) => filter,
+            Ok(filters) => filters,
             Err((reason, original)) => {
                 self.must_fix(
                     item,
@@ -518,7 +554,7 @@ impl<'a> Importer<'a> {
                     ),
                     Some(&original),
                 );
-                Some(blocked(&original))
+                (Some(blocked(&original)), None)
             }
         }
     }
@@ -1310,16 +1346,26 @@ fn json_value(text: &str, data_type: model::DataType) -> Option<serde_json::Valu
     }
 }
 
-/// All filters of a table or dataset as one condition. An error comes with the original.
-fn filter(node: Xml, converter: &mut Converter) -> Result<Option<String>, (String, String)> {
+/// All filters as one condition, and how many of the largest to keep after it. An error comes with
+/// the original.
+fn filter(
+    node: Xml,
+    converter: &mut Converter,
+    can_rank: bool,
+) -> Result<(Option<String>, Option<Top>), (String, String)> {
     let mut all: Vec<String> = Vec::new();
+    let mut top: Option<Top> = None;
     for f in list(node, "Filters", "Filter") {
         let left = text(f, "FilterExpression").unwrap_or_default();
         let operator = text(f, "Operator").unwrap_or_default().trim();
         let values = list(f, "FilterValues", "FilterValue");
         let shown: Vec<_> = values.iter().filter_map(|v| v.text()).collect();
         let original = format!("{left} {operator} {}", shown.join(", "));
-        let mut one = || -> Result<String, String> {
+        let mut one = || -> Result<Option<String>, String> {
+            // SSRS goes through them in order, and Niral always does this one last.
+            if top.is_some() {
+                return Err("another filter comes after Top N or Bottom N".into());
+            }
             let subject = value(left, None)?;
             let mut parsed = Vec::new();
             for v in &values {
@@ -1339,7 +1385,7 @@ fn filter(node: Xml, converter: &mut Converter) -> Result<Option<String>, (Strin
                     let [from, to] = &parsed[..] else { return Err("it needs two values".into()) };
                     let from = compare(Op::GreaterEqual, from)?;
                     let to = compare(Op::LessEqual, to)?;
-                    return Ok(format!("({}) && ({})", from.text, to.text));
+                    return Ok(Some(format!("({}) && ({})", from.text, to.text)));
                 }
                 "In" => {
                     let mut any = Vec::new();
@@ -1358,24 +1404,43 @@ fn filter(node: Xml, converter: &mut Converter) -> Result<Option<String>, (Strin
                     if any.is_empty() {
                         return Err("it has no values".into());
                     }
-                    return Ok(any
-                        .iter()
-                        .map(|a| format!("({a})"))
-                        .collect::<Vec<_>>()
-                        .join(" || "));
+                    let any: Vec<_> = any.iter().map(|a| format!("({a})")).collect();
+                    return Ok(Some(any.join(" || ")));
+                }
+                "Like" => {
+                    let [pattern] = &parsed[..] else { return Err("it needs one value".into()) };
+                    return Ok(Some(converter.like(&subject, pattern)?.text));
+                }
+                "TopN" | "BottomN" | "TopPercent" | "BottomPercent" if can_rank => {
+                    let [count] = &parsed[..] else { return Err("it needs one value".into()) };
+                    let count = converter.number(count)?.text;
+                    top = Some(Top {
+                        by: converter.convert(&subject)?.text,
+                        count: match count.parse() {
+                            Ok(count) => model::Prop::Literal(count),
+                            Err(_) => model::Prop::Expr(format!("={count}")),
+                        },
+                        percent: operator.ends_with("Percent"),
+                        smallest: operator.starts_with("Bottom"),
+                    });
+                    return Ok(None);
+                }
+                "TopN" | "BottomN" | "TopPercent" | "BottomPercent" => {
+                    return Err("Niral has Top N and Bottom N only for tables and groups".into());
                 }
                 _ => return Err(format!("Niral has no filter {operator}")),
             };
             let [to] = &parsed[..] else { return Err("it needs one value".into()) };
-            Ok(compare(op, to)?.text)
+            Ok(Some(compare(op, to)?.text))
         };
-        all.push(one().map_err(|reason| (reason, original.clone()))?);
+        all.extend(one().map_err(|reason| (reason, original.clone()))?);
     }
-    Ok(match &all[..] {
+    let condition = match &all[..] {
         [] => None,
         [one] => Some(one.clone()),
         many => Some(many.iter().map(|f| format!("({f})")).collect::<Vec<_>>().join(" && ")),
-    })
+    };
+    Ok((condition, top))
 }
 
 pub(crate) fn group_expressions<'a>(node: Xml<'a>) -> Vec<&'a str> {

@@ -273,6 +273,91 @@ fn spans_filters_sorting_and_visibility() {
     assert_eq!(out.list.pages[0].prims[0].rect().width.0, 40000);
 }
 
+/// Groups by `k`, and below them a total of everything.
+fn customers(group: Json) -> Json {
+    let mut by_customer = json!({"name": "G", "by": ["fields.k"]});
+    by_customer.as_object_mut().unwrap().extend(group.as_object().unwrap().clone());
+    table(
+        0,
+        &[
+            "=`${fields.k} ${sum(fields.n)} ${running_sum(sum(fields.n, \"G\"), \"D\")}`",
+            "=sum(fields.n)",
+        ],
+        json!([{"group": by_customer}, {}]),
+    )
+}
+
+#[test]
+fn groups_with_a_filter_or_only_the_largest() {
+    let data = rows(&[("a", 5), ("b", 7), ("c", 1), ("a", 5), ("d", 7), ("e", 2)]);
+    let shown = |group: Json| {
+        let out = layout(&report(json!([customers(group)])), &data);
+        assert_eq!(out.warnings, []);
+        let mut texts = out.texts()[0].clone();
+        // What a filter leaves out still counts.
+        assert_eq!(texts.pop().unwrap(), "27");
+        texts.iter().map(|t| t[..1].to_owned()).collect::<String>()
+    };
+    let top = |count: Json, more: Json| {
+        let mut top = json!({"by": "sum(fields.n)", "count": count});
+        top.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"top": top})
+    };
+    assert_eq!(shown(json!({"filter": "sum(fields.n) > 2"})), "abd");
+    assert_eq!(shown(top(json!(1), json!({}))), "a");
+    // Equal ones stay together.
+    assert_eq!(shown(top(json!(2), json!({}))), "abd");
+    assert_eq!(shown(top(json!("=1 + 1"), json!({"smallest": true}))), "ce");
+    // A share of five groups: up for the largest, down for the smallest.
+    assert_eq!(shown(top(json!(25), json!({"percent": true, "smallest": true}))), "c");
+    assert_eq!(shown(top(json!(75), json!({"percent": true}))), "abde");
+    assert_eq!(shown(top(json!(99), json!({}))), "abcde");
+    assert_eq!(shown(top(json!(0), json!({}))), "");
+    // First the filter, then the largest of what is left. The order stays.
+    let mut both = top(json!(1), json!({}));
+    both["filter"] = "fields.k != \"a\"".into();
+    both["sort"] = json!([{"by": "fields.k", "descending": true}]);
+    assert_eq!(shown(both), "db");
+}
+
+#[test]
+fn running_totals_leave_out_dropped_groups() {
+    let mut item = table(
+        0,
+        &["=`${fields.n}: ${row_number(\"D\")}, ${running_sum(fields.n, \"D\")}`"],
+        json!([{"group": {"name": "Row", "filter": "fields.n % 2 == 0"}}]),
+    );
+    let out = layout(&report(json!([item.clone()])), &numbered(5));
+    assert_eq!(out.texts()[0], ["2: 1, 2", "4: 2, 6"]);
+
+    // On the table instead, the others do not count at all.
+    item = table(0, &["=fields.n", "=sum(fields.n)"], json!([detail(), {}]));
+    item["top"] = json!({"by": "fields.n", "count": 2});
+    let out = layout(&report(json!([item])), &numbered(5));
+    assert_eq!(out.texts()[0], ["4", "5", "9"]);
+}
+
+#[test]
+fn matrix_columns_can_be_left_out() {
+    let data = rows(&[("a", 1), ("a", 2), ("b", 3), ("b", 6)]);
+    let mut items = matrix(json!({}));
+    items[0]["column_groups"][0]["group"]["top"] = json!({"by": "sum(fields.n)", "count": 1});
+    let out = layout(&report(items), &data);
+    assert_eq!(out.texts()[0], ["col 2", "corner", "2", "row a", "6", "row b"]);
+}
+
+#[test]
+fn how_many_must_be_a_number() {
+    let broken = customers(json!({"top": {"by": "sum(fields.n)", "count": -1}}));
+    let error = try_layout(&report(json!([broken])), &numbered(1));
+    let Err(RenderError::Invalid(problems)) = error else { panic!("{error:?}") };
+    assert!(problems[0].message.contains("cannot be negative"), "{problems:?}");
+    let unclear = customers(json!({"top": {"by": "sum(fields.n)", "count": "=\"x\""}}));
+    let out = layout(&report(json!([unclear])), &numbered(1));
+    assert_eq!(out.texts()[0], ["1"]);
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+}
+
 #[test]
 fn empty_datasets() {
     let mut item =

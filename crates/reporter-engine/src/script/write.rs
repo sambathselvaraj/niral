@@ -259,7 +259,7 @@ fn string(text: &str) -> String {
 const RESERVED: [&str; 1] = ["default"];
 
 /// The properties people look for first. The rest follows in alphabetical order.
-const ORDER: [&str; 24] = [
+const ORDER: [&str; 27] = [
     "type",
     "name",
     "label",
@@ -273,8 +273,11 @@ const ORDER: [&str; 24] = [
     "format",
     "dataset",
     "filter",
+    "by",
+    "count",
     "form",
     "category",
+    "category_filter",
     "values",
     "title",
     "connection",
@@ -300,7 +303,15 @@ fn is_usual(owner: &Map<String, Json>, key: &str, value: &Json, name: &str, plac
         Json::Bool(false) => {
             matches!(
                 key,
-                "multi" | "required" | "any" | "distinct" | "descending" | "zoned" | "optional"
+                "multi"
+                    | "required"
+                    | "any"
+                    | "distinct"
+                    | "descending"
+                    | "percent"
+                    | "smallest"
+                    | "zoned"
+                    | "optional"
             ) || matches!(key, "stacked" | "show_values" | "repeat" | "keep_together")
         }
         Json::Number(n) => match key {

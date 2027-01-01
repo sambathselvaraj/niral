@@ -319,6 +319,11 @@ impl<'a> Converter<'a> {
         })
     }
 
+    pub fn like(&mut self, text: &Ast, pattern: &Ast) -> Result {
+        let (text, pattern) = (self.text(text)?.text, self.text(pattern)?.text);
+        Ok(Code::atom(format!("like({text}, {pattern})"), Kind::Bool))
+    }
+
     fn guess(&mut self, a: &Code) {
         // Only what comes straight from the data; anything else was reported already.
         if let Some(name) = a.text.strip_prefix("fields[\"").and_then(|t| t.strip_suffix("\"]"))
@@ -475,7 +480,7 @@ impl<'a> Converter<'a> {
                 };
                 return self.is_nothing(other, op == Op::Is);
             }
-            Op::Like => return Err("Niral has no counterpart for Like".into()),
+            Op::Like => return self.like(a, b),
             Op::Equal => "==",
             Op::NotEqual => "!=",
             Op::Less => "<",

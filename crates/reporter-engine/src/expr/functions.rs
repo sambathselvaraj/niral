@@ -88,6 +88,8 @@ fn texts(engine: &mut Engine) {
         Ok(text.replace(from, to))
     });
     engine.register_fn("replaced", |_: (), _: &str, _: &str| ());
+    engine.register_fn("like", |text: &str, pattern: &str| like(text, pattern));
+    engine.register_fn("like", |_: (), _: &str| false);
     engine.register_fn("join", |items: Array, separator: &str| -> Fallible<String> {
         let mut out = String::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -101,6 +103,81 @@ fn texts(engine: &mut Engine) {
         }
         Ok(out)
     });
+}
+
+/// `*` stands for any text, `?` for one character, `#` for a digit, and `[a-f]` or `[!a-f]` for
+/// one that is in the list or not. The same as in Visual Basic, where SSRS has it from.
+fn like(text: &str, pattern: &str) -> Fallible<bool> {
+    enum Part {
+        Any,
+        One,
+        Digit,
+        Is(char),
+        /// The ranges, and whether the character has to be in one of them.
+        In(Vec<(char, char)>, bool),
+    }
+    let mut parts = Vec::new();
+    let mut rest = pattern.chars();
+    while let Some(c) = rest.next() {
+        parts.push(match c {
+            '*' if matches!(parts.last(), Some(Part::Any)) => continue,
+            '*' => Part::Any,
+            '?' => Part::One,
+            '#' => Part::Digit,
+            '[' => {
+                let (list, after) =
+                    rest.as_str().split_once(']').ok_or_else(|| failure("a ] is missing"))?;
+                rest = after.chars();
+                // An empty list stands for nothing at all.
+                if list.is_empty() {
+                    continue;
+                }
+                let inside = list.strip_prefix('!').filter(|l| !l.is_empty());
+                let all: Vec<char> = inside.unwrap_or(list).chars().collect();
+                let (mut ranges, mut i) = (Vec::new(), 0);
+                while let Some(&from) = all.get(i) {
+                    let to = all.get(i + 2).copied().filter(|_| all.get(i + 1) == Some(&'-'));
+                    ranges.push((from, to.unwrap_or(from)));
+                    i += if to.is_some() { 3 } else { 1 };
+                }
+                Part::In(ranges, inside.is_none())
+            }
+            c => Part::Is(c),
+        });
+    }
+    // It may have to try every part at every character.
+    if text.len().saturating_mul(parts.len()) > 10_000_000 {
+        return Err(failure("the text or the pattern is too long"));
+    }
+    let text: Vec<char> = text.chars().collect();
+    let (mut t, mut p) = (0, 0);
+    // Where to go on when the text after the last `*` does not fit: with one character more in it.
+    let mut again: Option<(usize, usize)> = None;
+    while let Some(c) = text.get(t) {
+        let fits = match parts.get(p) {
+            Some(Part::Any) => {
+                again = Some((t, p));
+                p += 1;
+                continue;
+            }
+            Some(Part::One) => true,
+            Some(Part::Digit) => c.is_ascii_digit(),
+            Some(Part::Is(wanted)) => c == wanted,
+            Some(Part::In(ranges, yes)) => {
+                ranges.iter().any(|(from, to)| (from..=to).contains(&c)) == *yes
+            }
+            None => false,
+        };
+        if fits {
+            (t, p) = (t + 1, p + 1);
+        } else if let Some((from, star)) = &mut again {
+            *from += 1;
+            (t, p) = (*from, *star + 1);
+        } else {
+            return Ok(false);
+        }
+    }
+    Ok(parts[p..].iter().all(|p| matches!(p, Part::Any)))
 }
 
 fn numbers(engine: &mut Engine) {

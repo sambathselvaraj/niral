@@ -92,7 +92,7 @@ impl Renderer<'_> {
     fn sheet(&mut self, t: &CTablix, name: &Arc<str>, context: &Context) -> Result<Option<Sheet>> {
         let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(None) };
         let table = whole.table().clone();
-        let rows = self.filtered(&t.filter, name, context, &whole)?;
+        let rows = self.filtered(&t.filter, &t.top, name, context, &whole)?;
         let levels = t.row_header_widths.len();
         let mut sheet = Sheet {
             name: name.clone(),

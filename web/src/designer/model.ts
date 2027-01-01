@@ -645,7 +645,7 @@ export function addGroup(table: Tablix, axis: Axis, path: number[], g: NewGroup)
   if (!placed) return;
   const by = fieldRef(g.field);
   const group = newMember({
-    group: { name: g.name, by: [by], sort: [{ by, descending: false }] },
+    group: { name: g.name, by: [by], sort: [{ by, descending: false }], filter: null, top: null },
     children: [placed.member],
   });
   const list = siblingsAt(groupsOf(table, axis), path);
@@ -727,6 +727,7 @@ export function newTable(report: Report, choices: TableChoices, width: number): 
     type: "tablix",
     dataset,
     filter: null,
+    top: null,
     columns: columns.map(() => each),
     rows: [
       {
@@ -751,7 +752,7 @@ export function newTable(report: Report, choices: TableChoices, width: number): 
     ],
     row_groups: [
       newMember({ repeat: true }),
-      newMember({ group: { name: uniqueGroupName(report, `${dataset} rows`), by: [], sort: [] } }),
+      newMember({ group: { name: uniqueGroupName(report, `${dataset} rows`), by: [], sort: [], filter: null, top: null } }),
     ],
     column_groups: [],
     row_header_widths: [],
@@ -812,7 +813,7 @@ export function newMatrix(report: Report, m: MatrixChoices): TableKind {
     const by = fieldRef(field);
     const format = null;
     return newMember({
-      group: { name: uniqueGroupName(report, heading(field)), by: [by], sort: [{ by, descending: false }] },
+      group: { name: uniqueGroupName(report, heading(field)), by: [by], sort: [{ by, descending: false }], filter: null, top: null },
       header: { col_span: 1, content: { ...textKind(`=${by}`), format, style: defaultStyle({ border, bold: true, background: "#e8eaf5", ...style }) } },
     });
   };
@@ -821,6 +822,7 @@ export function newMatrix(report: Report, m: MatrixChoices): TableKind {
     type: "tablix",
     dataset: m.dataset,
     filter: null,
+    top: null,
     columns: [mm(24), ...(m.totals ? [mm(26)] : [])],
     rows: [
       { height: mm(6), cells: [figure(false), ...(m.totals ? [figure(true)] : [])] },

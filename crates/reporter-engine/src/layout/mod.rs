@@ -17,6 +17,7 @@ use crate::text::{HAlign, SANS, ShapedText, Shaper, TextStyle};
 use crate::units::Um;
 use crate::value::Value;
 use fragment::{Cursor, Fragment, Pager, shifted};
+use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -193,6 +194,13 @@ impl FromValue for f32 {
     fn from_value(value: &Value) -> Option<Self> {
         let size: f32 = value.as_decimal()?.to_string().parse().ok()?;
         (1.0..=500.0).contains(&size).then_some(size)
+    }
+}
+
+impl FromValue for Decimal {
+    const EXPECTED: &'static str = "a number";
+    fn from_value(value: &Value) -> Option<Self> {
+        value.as_decimal()
     }
 }
 

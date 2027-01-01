@@ -3,6 +3,7 @@ import type { ChartForm } from "./ChartForm";
 import type { ChartValue } from "./ChartValue";
 import type { Legend } from "./Legend";
 import type { Sort } from "./Sort";
+import type { Top } from "./Top";
 
 /**
  * Values per category, drawn. Inside a table it covers the rows of the group around it.
@@ -12,6 +13,14 @@ export type Chart = { dataset: string, filter: string | null, form: ChartForm,
  * Expression that gives each row its category, without the leading `=`.
  */
 category: string, category_format: string | null, 
+/**
+ * Leaves out the categories for which it is not true.
+ */
+category_filter: string | null, 
+/**
+ * Only the largest or smallest categories.
+ */
+top: Top | null, 
 /**
  * Order of the categories. Empty keeps the order of first appearance.
  */

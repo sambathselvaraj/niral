@@ -9,7 +9,7 @@ use crate::expr::{Context, Expr, RowScope};
 use crate::model::{ChartForm, Legend};
 use crate::text::{HAlign, SANS, ShapedText, TextStyle};
 use crate::units::Um;
-use crate::value::Value;
+use crate::value::{DataTable, Value};
 use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -241,7 +241,6 @@ impl Renderer<'_> {
         let empty = Data { categories: Vec::new(), ordinal: false, series: Vec::new() };
         let Some(whole) = context.data.get(&c.dataset).cloned() else { return Ok(empty) };
         let table = whole.table().clone();
-        let plan = self.plan(c, name, context, &whole)?;
 
         // Inside a group of the same dataset, only the rows of that group count.
         let around = context
@@ -250,7 +249,8 @@ impl Renderer<'_> {
             .rev()
             .find(|s| !s.is_detail() && Arc::ptr_eq(s.table(), &table))
             .unwrap_or(&whole);
-        let rows = self.filtered(&c.filter, name, context, around)?;
+        let plan = self.plan(c, name, context, &whole, Arc::ptr_eq(around, &whole))?;
+        let mut rows = self.filtered(&c.filter, &None, name, context, around)?;
         if rows.is_empty() {
             return Ok(empty);
         }
@@ -258,6 +258,10 @@ impl Renderer<'_> {
         // scopes below have no name at all, so that they cannot hide one of the report's own.
         let own = Arc::ptr_eq(around, &whole).then_some(c.dataset.as_str());
         let context = context.within(RowScope::new(own, table.clone(), rows.clone(), false));
+        rows = self.chosen_rows(c, name, rows, &context, &table)?;
+        if rows.is_empty() {
+            return Ok(empty);
+        }
 
         let pie = c.form == ChartForm::Pie;
         let mut parts = if pie {
@@ -335,6 +339,7 @@ impl Renderer<'_> {
         name: &str,
         context: &Context,
         whole: &Arc<RowScope>,
+        alone: bool,
     ) -> Result<Option<Arc<Plan>>> {
         let (group, limit) = match (&c.form, &c.series) {
             (ChartForm::Pie, _) => (&c.category, MAX_SLICES),
@@ -346,11 +351,15 @@ impl Renderer<'_> {
         }
         let root =
             Context { data: context.data.clone(), scopes: Vec::new(), row: None, page: None };
-        let rows = self.filtered(&c.filter, name, &root, whole)?;
+        let mut rows = self.filtered(&c.filter, &None, name, &root, whole)?;
         let table = whole.table().clone();
         let scope = |rows: Rows| RowScope::new(None, table.clone(), rows, false);
         let all = RowScope::new(Some(&c.dataset), table.clone(), rows.clone(), false);
         let root = root.within(all);
+        // In a group, each chart has its own largest categories. The plan is for all of them.
+        if alone {
+            rows = self.chosen_rows(c, name, rows, &root, &table)?;
+        }
         let parts = self.partition(group, name, &rows, &root, &table)?;
 
         // Colours go to the largest, in the order the parts are shown.
@@ -386,6 +395,26 @@ impl Renderer<'_> {
         let plan = Arc::new(plan);
         self.chart_plans.insert(c, plan.clone());
         Ok(Some(plan))
+    }
+
+    /// The rows of the categories that are drawn.
+    fn chosen_rows(
+        &mut self,
+        c: &CChart,
+        name: &str,
+        rows: Rows,
+        context: &Context,
+        table: &Arc<DataTable>,
+    ) -> Result<Rows> {
+        if c.category.filter.is_none() && c.category.top.is_none() {
+            return Ok(rows);
+        }
+        let parts = self.partition(&c.category, name, &rows, context, table)?;
+        let (parts, _) = self.chosen(&c.category, name, parts, context, table)?;
+        let mut kept: Vec<u32> = parts.iter().flat_map(|part| part.iter().copied()).collect();
+        // As before, because the first row of a category can matter.
+        kept.sort_unstable();
+        Ok(kept.into())
     }
 
     fn key(&mut self, group: &CGroup, name: &str, context: &Context) -> Result<Value> {

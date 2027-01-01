@@ -141,6 +141,8 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
             name: name.into(),
             by: by.iter().map(|b| b.to_string()).collect(),
             sort: Vec::new(),
+            filter: None,
+            top: None,
         }),
         children,
         ..Default::default()
@@ -175,6 +177,7 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
                 new_page: false,
                 kind: ItemKind::Tablix(Box::new(model::Tablix {
                     dataset: "Sales".into(),
+                    top: None,
                     filter: None,
                     columns: vec![reporter_engine::units::Um(20_000); cells.len()],
                     rows: vec![TablixRow { height: reporter_engine::units::Um(5000), cells }],
@@ -288,6 +291,7 @@ fn texts_and_numbers() {
             ("\"a\" & Nothing & 1.50", &["a1.50", "a1.50"]),
             ("\"n: \" & 1 + 2", &["n: 3", "n: 3"]),
             ("\"Paid: \" & True", &["Paid: True", "Paid: True"]),
+            ("(\"abc\" Like \"a*\") & \" \" & (\"x7\" Like \"[!x]#\")", &["True False"; 2]),
             ("7 \\ 2 & \"/\" & 7 Mod 4 & \"/\" & 2 ^ 3", &["3/3/8", "3/3/8"]),
             ("Round(0.5) & Round(1.5) & Round(2.5)", &["022", "022"]),
             ("Math.Round(2.5, 0, MidpointRounding.AwayFromZero)", &["3", "3"]),
@@ -363,7 +367,6 @@ fn refusals() {
         ("Fields!Paid.Value = 1", "yes/no value with a number"),
         ("\"5\" + 1", "adds a text to a number"),
         ("3 And 1", "bit by bit"),
-        ("\"a\" Like \"b*\"", "Like"),
         ("RunningValue(Fields!Qty.Value, Avg, Nothing)", "running"),
         ("CDate(\"1/2/2026\")", "could not be read"),
         ("Fields!Paid.Value = \"x\"", "kinds of value"),

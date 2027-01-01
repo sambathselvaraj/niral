@@ -2,6 +2,7 @@
 import type { Cell } from "./Cell";
 import type { Member } from "./Member";
 import type { TablixRow } from "./TablixRow";
+import type { Top } from "./Top";
 import type { Um } from "./Um";
 
 /**
@@ -10,7 +11,11 @@ import type { Um } from "./Um";
  * `column_groups` map to body columns in order. A plain table has only static column
  * members.
  */
-export type Tablix = { dataset: string, filter: string | null, columns: Array<Um>, rows: Array<TablixRow>, row_groups: Array<Member>, 
+export type Tablix = { dataset: string, filter: string | null, 
+/**
+ * Only the largest or smallest of the rows that `filter` leaves.
+ */
+top: Top | null, columns: Array<Um>, rows: Array<TablixRow>, row_groups: Array<Member>, 
 /**
  * Empty means one static member per column.
  */

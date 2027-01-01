@@ -13,7 +13,7 @@ import {
   setForm,
   setOrder,
 } from "./chart";
-import { Color, ExpressionButton, ExpressionText, Prop } from "./controls";
+import { Color, ExpressionButton, ExpressionText, Prop, TopControl } from "./controls";
 import { datasetAt, findItem } from "./model";
 import { edit, useDesigner } from "./store";
 
@@ -154,6 +154,14 @@ export function ChartProperties({ item }: { item: Item & ChartKind }) {
           />
         )}
       </Prop>
+      {bare("Only those where", item.category_filter ?? "", (c, v) => (c.category_filter = v || null), "All")}
+      <TopControl
+        label="Keep"
+        value={item.top}
+        first={item.values[0]?.value ?? "count()"}
+        dataset={item.dataset}
+        change={(to) => change((c) => (c.top = to(c.top)))}
+      />
 
       <h3>Values</h3>
       {item.values.map((v, i) => (

@@ -53,6 +53,7 @@ export type { ServerSettings } from "./generated/ServerSettings";
 export type { Problem } from "./generated/Problem";
 export type { Prompt } from "./generated/Prompt";
 export type { Prop } from "./generated/Prop";
+export type { Top } from "./generated/Top";
 export type { Report } from "./generated/Report";
 export type { Role } from "./generated/Role";
 export type { Run } from "./generated/Run";

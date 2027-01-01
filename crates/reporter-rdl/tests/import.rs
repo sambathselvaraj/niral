@@ -1,7 +1,7 @@
 //! Whole files, from RDL to what is printed.
 
 use reporter_engine::display::Prim;
-use reporter_engine::model::{ItemKind, Options, Report, Source};
+use reporter_engine::model::{ItemKind, Options, Prop, Report, Source};
 use reporter_engine::text::Fonts;
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Input, ParamValue};
@@ -200,15 +200,20 @@ fn what_would_show_wrong_data_blocks_the_report() {
 
     let hidden = "<Visibility><Hidden>=Code.Secret()</Hidden></Visibility>";
     for (items, more) in [
-        (table(&cell, &filter("TopN"), ""), DATA.to_owned()),
-        (table(&cell, "", &filter("Equal")), DATA.to_owned()),
+        (table(&cell, &filter("Near"), ""), DATA.to_owned()),
+        (table(&cell, "", &filter("Near")), DATA.to_owned()),
+        // What is left depends on the order.
+        (
+            table(&cell, "", &filter("TopN").replace("</Filters>", &filter("Equal")[9..])),
+            DATA.to_owned(),
+        ),
         (table(&text_box("B", "x", hidden), "", ""), DATA.to_owned()),
         (text_box("B", "x", hidden), DATA.to_owned()),
         (
             table(&cell, "", "").replace("=Fields!A.Value</Group", "=Code.Of(1)</Group"),
             DATA.to_owned(),
         ),
-        (table(&cell, "", ""), DATA.replace("</Query>", &format!("</Query>{}", filter("Like")))),
+        (table(&cell, "", ""), DATA.replace("</Query>", &format!("</Query>{}", filter("TopN")))),
     ] {
         let imported = small(&items, &more);
         let found = problems(&imported.report);
@@ -569,4 +574,69 @@ fn filters_that_empty_values_can_pass() {
     };
     assert!(filter("Equal", "0") && filter("GreaterThanOrEqual", "=0"));
     assert!(!filter("Equal", "1") && !filter("GreaterThan", "0"));
+}
+
+#[test]
+fn filters_of_groups_and_the_largest() {
+    let filter = |expression: &str, operator: &str, kind: &str, value: &str| {
+        format!(
+            "<Filter><FilterExpression>{expression}</FilterExpression><Operator>{operator}</Operator>\
+             <FilterValues><FilterValue{kind}>{value}</FilterValue></FilterValues></Filter>"
+        )
+    };
+    let parameter = "<ReportParameters><ReportParameter Name=\"N\"><DataType>Integer</DataType>\
+        <Prompt>N</Prompt></ReportParameter></ReportParameters>";
+    let convert = |in_table: &str, in_group: &str| {
+        let cell = text_box("B", "=Fields!A.Value", "");
+        let [in_table, in_group] = [in_table, in_group]
+            .map(|f| format!("<Filters>{f}</Filters>").replace("<Filters></Filters>", ""));
+        let imported = small(&table(&cell, &in_table, &in_group), &format!("{DATA}{parameter}"));
+        assert_eq!(problems(&imported.report), "");
+        let ItemKind::Tablix(t) = imported.report.body.items[0].kind.clone() else { panic!() };
+        (t, imported.notes)
+    };
+    let sum = "=Sum(Fields!A.Value)";
+    let integer = " DataType=\"Integer\"";
+
+    let both =
+        filter(sum, "GreaterThan", integer, "3") + filter(sum, "TopN", integer, "10").as_str();
+    let group = convert("", &both).0.row_groups[0].group.clone().unwrap();
+    assert_eq!(group.filter.as_deref(), Some("(sum(fields[\"a\"]) ?? 0) > 3"));
+    let top = group.top.unwrap();
+    assert_eq!((top.by.as_str(), top.count), ("sum(fields[\"a\"])", Prop::Literal(10.0)));
+    assert!(!top.percent && !top.smallest);
+
+    let lowest = filter("=Fields!A.Value", "BottomPercent", "", "=Parameters!N.Value");
+    let (t, _) = convert(&lowest, "");
+    let top = t.top.unwrap();
+    assert_eq!(top.by, "fields[\"a\"]");
+    assert_eq!(top.count, Prop::Expr("=(params[\"N\"] ?? 0)".into()));
+    assert!(t.filter.is_none() && top.percent && top.smallest);
+
+    let (t, notes) = convert(&filter("=Fields!A.Value", "Like", "", "1*"), "");
+    assert_eq!(t.filter.as_deref(), Some("like(text((fields[\"a\"] ?? \"\")), \"1*\")"));
+    assert!(has(&notes, false, "capital letters"));
+
+    // The groups of a chart have filters too.
+    let chart = |path: &str| {
+        let group = format!("{path}\"><GroupExpressions>");
+        let rdl = fixture("rdl/matrix.rdl").replace(
+            &group,
+            &format!(
+                "{path}\"><Filters>{}{}</Filters><GroupExpressions>",
+                filter("=Count(Fields!qty.Value)", "GreaterThan", integer, "0"),
+                filter("=Sum(Fields!qty.Value)", "TopPercent", integer, "50")
+            ),
+        );
+        import(rdl.as_bytes(), "Chart").unwrap()
+    };
+    let imported = chart("Chart1_Category");
+    let found = imported.report.body.items.iter().find_map(|i| match &i.kind {
+        ItemKind::Chart(c) => Some(c),
+        _ => None,
+    });
+    let found = found.unwrap();
+    assert!(found.category_filter.as_ref().unwrap().starts_with("count("), "{found:?}");
+    assert!(found.top.as_ref().unwrap().percent);
+    assert!(has(&chart("Chart1_Series").notes, true, "series have a filter"));
 }

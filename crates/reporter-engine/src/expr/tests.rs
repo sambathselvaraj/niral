@@ -338,3 +338,45 @@ fn functions_inside_expressions() {
     let shared = f.scripts.compile("f1999()", false).unwrap();
     assert_eq!(f.scripts.eval(&shared, &f.context).unwrap(), Value::Int(1999));
 }
+
+#[test]
+fn patterns() {
+    let mut fixture = Fixture::new("", Control::default());
+    for (t, pattern, expected) in [
+        ("", "", true),
+        ("", "*", true),
+        ("", "?", false),
+        ("northeast", "*east", true),
+        ("eastern", "*east", false),
+        ("eastern", "east*", true),
+        ("aXbXc", "a*X*c", true),
+        ("aaab", "*ab", true),
+        ("abab", "*ab", true),
+        ("cat", "c?t", true),
+        ("caat", "c?t", false),
+        ("A7", "[A-C]#", true),
+        ("D7", "[A-C]#", false),
+        ("D7", "[!A-C]#", true),
+        ("a-c", "a[-]c", true),
+        ("a*c", "a[*]c", true),
+        ("abc", "a[*]c", false),
+        ("a!c", "a[!]c", true),
+        ("ac", "a[]c", true),
+        ("Abc", "abc", false),
+        ("50%", "50%", true),
+        ("Zürich", "Z?rich", true),
+    ] {
+        let found = fixture.eval(&format!("like(\"{t}\", \"{pattern}\")")).unwrap();
+        assert_eq!(found, Value::Bool(expected), "{t} like {pattern}");
+    }
+    check(&[("like((), \"*\")", Value::Bool(false))]);
+    assert!(error("like(\"a\", \"[a\")").contains("] is missing"));
+
+    // The worst case takes a moment, not a minute.
+    let long = "let t = \"a\"; t.pad(100000, \"a\"); like(t, \"*aaaaaaaaaaaaaaaaaaaaaaaab\")";
+    let start = Instant::now();
+    assert_eq!(fixture.eval(long).unwrap(), Value::Bool(false));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let longer = long.replace("100000", "1000000");
+    assert!(error(&longer).contains("too long"));
+}

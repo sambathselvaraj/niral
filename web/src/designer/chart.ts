@@ -73,6 +73,8 @@ export function newChart(c: ChartChoices): ChartKind {
     form: c.form,
     category,
     category_format: format,
+    category_filter: null,
+    top: null,
     sort: [],
     series: c.split && canSplit(c.form) ? fieldRef(c.split) : null,
     values: [{ value, label: counts ? "Count" : heading(c.value?.name ?? "") }],
@@ -114,8 +116,11 @@ export function setOrder(chart: Chart, order: Order) {
 /** Changes a chart without losing the order that was chosen for it. */
 export function keepOrder(chart: Chart, change: (chart: Chart) => void) {
   const order = orderOf(chart);
+  const ranked = chart.top?.by === chart.values[0]?.value;
   change(chart);
   setOrder(chart, order);
+  const value = chart.values[0]?.value;
+  if (chart.top && ranked && value) chart.top.by = value;
 }
 
 export function setForm(chart: Chart, form: ChartForm) {

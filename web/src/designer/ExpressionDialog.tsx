@@ -28,6 +28,7 @@ const FUNCTIONS: [string, string][] = [
   ["add_months(date, 1)", "Later or earlier date"],
   ["start_of_month(date)", "First day of the same month"],
   ["days_between(from, to)", "Days from one date to another"],
+  ['like(fields.name, "A*")', "Whether a text fits a pattern"],
   ["today().year", "Any date also has .month, .day, .quarter and .weekday"],
   ["if condition { a } else { b }", "One value or another"],
 ];

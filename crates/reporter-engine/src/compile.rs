@@ -7,6 +7,8 @@ use crate::layout::MAX_SERIES;
 use crate::model::{self, *};
 use crate::text::{Fonts, MONO, SANS, SERIF};
 use crate::units::Um;
+use rust_decimal::Decimal;
+use rust_decimal::prelude::FromPrimitive;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -101,6 +103,7 @@ pub(crate) struct CChart {
 pub(crate) struct CTablix {
     pub dataset: String,
     pub filter: Option<Expr>,
+    pub top: Option<CTop>,
     pub columns: Vec<Um>,
     pub rows: Vec<CRow>,
     pub row_members: Vec<CMember>,
@@ -145,6 +148,15 @@ pub(crate) struct CGroup {
     pub name: String,
     pub by: Vec<Expr>,
     pub sort: Vec<(Expr, bool)>,
+    pub filter: Option<Expr>,
+    pub top: Option<CTop>,
+}
+
+pub(crate) struct CTop {
+    pub by: Expr,
+    pub count: CProp<Decimal>,
+    pub percent: bool,
+    pub smallest: bool,
 }
 
 pub(crate) fn compile(
@@ -423,6 +435,26 @@ impl Compiler<'_> {
         self.expr(name, "filter", bare(filter))
     }
 
+    fn top(&mut self, name: &str, top: &Option<Top>) -> Option<CTop> {
+        let top = top.as_ref()?;
+        let count = match &top.count {
+            Prop::Literal(n) => {
+                let count = Decimal::from_f64(*n).filter(|n| !n.is_sign_negative());
+                if count.is_none() {
+                    self.problem(name, "how many to keep cannot be negative");
+                }
+                Prop::Literal(count.unwrap_or_default())
+            }
+            Prop::Expr(source) => Prop::Expr(source.clone()),
+        };
+        Some(CTop {
+            by: self.expr(name, "the largest by", bare(&top.by))?,
+            count: self.prop(name, "how many to keep", &count, Decimal::ZERO),
+            percent: top.percent,
+            smallest: top.smallest,
+        })
+    }
+
     fn chart(&mut self, name: &str, c: &Chart) -> CChart {
         self.dataset(name, &c.dataset);
         if c.values.is_empty() {
@@ -454,13 +486,17 @@ impl Compiler<'_> {
                 .iter()
                 .filter_map(|s| Some((self.expr(name, "sort by", bare(&s.by))?, s.descending)))
                 .collect(),
+            filter: None,
+            top: None,
         };
-        let category = group("category", &c.category, &c.sort);
+        let mut category = group("category", &c.category, &c.sort);
         let series = c.series.as_ref().map(|s| {
             // Sorted, so that a colour stays with its series when the data changes order.
             let sort = Sort { by: s.clone(), descending: false };
             group("series", s, std::slice::from_ref(&sort))
         });
+        category.filter = self.filter(name, &c.category_filter);
+        category.top = self.top(name, &c.top);
         CChart {
             dataset: c.dataset.clone(),
             filter: self.filter(name, &c.filter),
@@ -558,6 +594,7 @@ impl Compiler<'_> {
         CTablix {
             dataset: t.dataset.clone(),
             filter: self.filter(name, &t.filter),
+            top: self.top(name, &t.top),
             columns: t.columns.clone(),
             rows,
             row_members,
@@ -655,6 +692,8 @@ impl Compiler<'_> {
                 .iter()
                 .filter_map(|s| Some((self.expr(label, "sort by", bare(&s.by))?, s.descending)))
                 .collect(),
+            filter: self.filter(label, &g.filter),
+            top: self.top(label, &g.top),
         }
     }
 }

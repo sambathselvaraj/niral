@@ -220,10 +220,16 @@ column and the groups around it on the right.
 | Group rows | *Group rows by…*. The new group goes around the existing ones |
 | Sort | *Add sorting* in the group, or in *Every record* for single rows |
 | Repeat the heading on every page | *Repeat on every page*, for the heading row |
+| Leave out some groups | *Only where* in the group, such as `sum(fields.amount) > 1000` |
+| Show only the largest ten | *Keep*: *The largest*, in the group or in *Every record*. *Compared by* says largest in what |
 | Start each group on a new page | *Page break*: *Between groups* |
 | Keep a group in one piece | *Keep together on a page* |
 | Leave rows out | *Only rows where*, for the whole table |
 | Say something when there are no rows | *If empty, show* |
+
+**What a group leaves out still counts in the totals around it.** With only the ten largest customers, the last row is still the total of
+all. To leave rows out everywhere, use *Only rows where* and *Keep rows* of the table. If the tenth and the eleventh are equal, both are
+shown.
 
 **Totals depend on where they stand.** `=sum(fields.amount)` adds up the rows of the group around the cell. In a customer's row
 it is the total of that customer, and in the last row of the table the total of everything. To reach further, name the group or dataset:
@@ -246,6 +252,7 @@ A table cannot stand inside another table. If you need that, use a [design scrip
 
 - **Columns** compare a few categories, **bars** suit long names, **lines** show a course over time, and a **pie** shows shares of a whole.
 - *One color for each* splits the values into series, such as one line per region.
+- *Keep*: *The largest* draws only the ten largest categories, for example. Without it, a pie combines the rest into *Other*.
 - Inside a table, a chart covers the rows of its group. This gives each customer a small chart.
 - Up to seven series or six slices get a color of their own. The smallest of the rest are combined into *Other*.
 
@@ -276,6 +283,7 @@ editor with the fields, parameters and functions, and tells you about mistakes.
 | `today()`, `add_days(d, 30)`, `add_months(d, 1)`, `start_of_month(d)`, `days_between(a, b)` | dates |
 | `d.year`, `d.quarter`, `d.month`, `d.day`, `d.weekday` | parts of a date |
 | `join(params.regions, ", ")` | a list as text |
+| `like(fields.code, "A##*")` | whether a text fits a pattern: `*` stands for any text, `?` for one character, `#` for a digit, `[a-f]` for one in the list and `[!a-f]` for one that is not |
 
 - **Outside a table there is no current row.** Use a summary, and name the dataset: `=first(fields.name, "Company")`.
 - **An empty value stays empty.** Anything calculated with it is empty too, and summaries skip it.
@@ -405,8 +413,8 @@ directly in the body.
 | `"rectangle"` | `background`, `border`, `items` (a list of components, placed from its corner) |
 | `"image"` | `source`, `fit`: `"contain"` or `"stretch"` |
 | `"barcode"` | `value`, `symbology`: `"code128"`, `"code39"`, `"ean13"` or `"qr"` |
-| `"chart"` | `dataset`, `form`: `"column"`, `"bar"`, `"line"` or `"pie"`, `category`, `values`, `series`, `filter`, `sort`, `title`, `format`, `category_format`, `legend`: `"bottom"`, `"right"` or `"none"`, `stacked`, `show_values`, `colors`, `text_size`, `no_rows_text` |
-| `"tablix"` | a table or matrix: `dataset`, `columns`, `rows`, `row_groups`, `filter`, `no_rows_text`, and for a matrix `column_groups`, `row_header_widths`, `column_header_heights`, `corner` |
+| `"chart"` | `dataset`, `form`: `"column"`, `"bar"`, `"line"` or `"pie"`, `category`, `values`, `series`, `filter`, `sort`, `category_filter`, `top`, `title`, `format`, `category_format`, `legend`: `"bottom"`, `"right"` or `"none"`, `stacked`, `show_values`, `colors`, `text_size`, `no_rows_text` |
+| `"tablix"` | a table or matrix: `dataset`, `columns`, `rows`, `row_groups`, `filter`, `top`, `no_rows_text`, and for a matrix `column_groups`, `row_header_widths`, `column_header_heights`, `corner` |
 
 A `style` can have these:
 
@@ -421,7 +429,7 @@ A `style` can have these:
 | `padding` | a length |
 | `border` | `#{ bottom: #{ width: mm(0.3), color: "#000000" } }`, and the same for `top`, `left` and `right` |
 
-`category`, `series`, `filter`, `values`, and the `by` of groups and sorting always have to be `expr(…)`. A name that does not exist, such as `colour`, is
+`category`, `series`, `filter`, `category_filter`, `values`, and the `by` of groups, sorting and `top` always have to be `expr(…)`. A name that does not exist, such as `colour`, is
 reported with its line.
 
 ### How a table is written
@@ -430,6 +438,8 @@ reported with its line.
 - `rows` lists every kind of row once, with its `height` and one cell for each column. A cell is `#{ content: #{ type: "text", … } }`.
 - `row_groups` says how those rows repeat, in the same order. `#{}` is a row that appears once. With `group`, the rows in it repeat.
   A group without `by` repeats for every record. `children` lists what is inside a group.
+- A group can have a `filter`, and a `top` such as `#{ by: expr("sum(fields.amount)"), count: 10 }`. With `percent: true`, `count` is a
+  share of all, and `smallest: true` keeps the smallest. Tables and charts have a `top` too.
 
 This is the table of [your first report](#your-first-report) as a script, with a chart, page numbers and a heading that repeats:
 

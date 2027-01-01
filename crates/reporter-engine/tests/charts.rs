@@ -282,3 +282,24 @@ fn mistakes_are_found_before_rendering() {
     let Err(RenderError::Invalid(problems)) = try_layout(&header, &rows(&[])) else { panic!() };
     assert!(problems[0].message.contains("header"));
 }
+
+#[test]
+fn only_the_largest_categories() {
+    let data = [("a", 40), ("b", 10), ("a", 40), ("c", 20), ("d", 10)];
+    let top = |count: i64, smallest: bool| json!({"by": "sum(fields.n)", "count": count, "smallest": smallest});
+    let shown = |changes: Json| {
+        let out = draw(changes, &data);
+        assert_eq!(out.warnings, []);
+        // A pie writes a name and its number together.
+        let named = |name: &str| has(&out, name) || has(&out, &format!("{name}: 10"));
+        ["a", "b", "c", "d", "Other"].into_iter().filter(|n| named(n)).collect::<String>()
+    };
+    assert_eq!(shown(json!({"top": top(2, false)})), "ac");
+    assert_eq!(shown(json!({"category_filter": "sum(fields.n) < 30"})), "bcd");
+    assert_eq!(shown(json!({"category_filter": "count() > 9", "no_rows_text": "b"})), "b");
+    // The slices left out are not "Other" either.
+    for form in ["pie", "bar", "line"] {
+        assert_eq!(shown(json!({"form": form, "legend": "right", "top": top(1, true)})), "bd");
+    }
+    assert_eq!(shown(json!({"series": "fields.k", "top": top(1, false)})), "a");
+}

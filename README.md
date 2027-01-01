@@ -405,7 +405,7 @@ These have no counterpart in Niral. You get a marked box, or a note:
 
 - subreports, tables inside other tables, gauges, maps, and images from a database or an address
 - the report's own Visual Basic code, which is kept as a remark in the report script
-- filters of a group, `Like` and `Top N` filters
+- `Top N` filters of a dataset, and filters that come after a `Top N`
 - shared datasets, because they are not in the file
 - several looks within one text, starting page numbers again, and what only works on a screen, such as links
   and showing details with a click
@@ -417,7 +417,7 @@ A query for PostgreSQL that takes several values needs
 `= ANY(:ids)` in place of `IN (:ids)`.
 
 SQL Server usually ignores capital letters when it groups and filters, and SSRS follows it. Niral does not:
-`North` and `north` are two groups.
+`North` and `north` are two groups, and a `Like` filter tells them apart as well.
 
 Compare an imported report with the original before others rely on it.
 

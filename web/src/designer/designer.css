@@ -65,6 +65,8 @@
 .prop-value { display: flex; align-items: center; gap: 4px; min-inline-size: 0; }
 .prop-value input:not([type="checkbox"], [type="color"]), .prop-value select { min-block-size: 28px; padding: 2px 6px; }
 .prop-value .short { inline-size: 84px; flex: none; }
+.prop-value .count { flex: 1 1 0; }
+.prop-value .count + select { flex: none; inline-size: 88px; }
 .prop-value input[type="color"] { inline-size: 28px; block-size: 28px; flex: none; padding: 2px; border: 1px solid var(--field-line); border-radius: var(--radius-element); background: var(--field); }
 .prop-value input[type="color"].none { opacity: 0.35; }
 .prop-value .unit { color: var(--muted); }

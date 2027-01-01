@@ -113,8 +113,11 @@ A `tablix` is a grid. `columns` are the widths. `rows` lists every kind of row o
   - `{"group": {"name": "Customer", "by": ["fields.customer"], "sort": [{"by": "fields.customer", "descending": false}]}, "children": […]}` repeats for every
     customer. `children` has the rows inside, such as a heading, the records and a subtotal.
   - `visible`, `keep_together` and `page_break` ("none", "before", "between", "after") belong next to `group`.
+  - Inside `group`, `filter` leaves out groups: `"filter": "sum(fields.amount) > 1000"`. `top` keeps the largest: `"top": {"by": "sum(fields.amount)", "count": 10}`,
+    optionally with `"smallest": true`, or `"percent": true` for a share. Equal ones at the end are all kept. `sort` is separate. Totals outside the group still
+    count what is left out.
 - Group names are different from each other, also between tables.
-- `filter` is an expression that picks rows for this table only. `no_rows_text` is shown if there are none.
+- `filter` is an expression that picks rows for this table only, and `top` keeps only the largest of them. `no_rows_text` is shown if there are none.
 
 **A matrix** also has columns that repeat. Its row and column headings are `header` cells of the groups:
 
@@ -131,7 +134,8 @@ A `tablix` is a grid. `columns` are the widths. `rows` lists every kind of row o
 ## Charts
 
 `dataset`, `form` ("column", "bar", "line", "pie"), `category` and `values` are needed. Several `values` make one series each, named by their `label`.
-Or give one value and split it with `series`, an expression. Optional: `filter`, `sort` (`[{"by": "sum(fields.amount)", "descending": true}]`), `category_format`,
+Or give one value and split it with `series`, an expression. Optional: `filter`, `sort` (`[{"by": "sum(fields.amount)", "descending": true}]`), `top` (the largest categories, as in a group),
+`category_filter` (categories for which it is not true are left out), `category_format`,
 `format`, `title`, `legend` ("bottom", "right", "none"), `stacked`, `show_values`, `other_label`, `colors`, `text_size`, `no_rows_text`. More than seven series or six
 slices are combined into "Other", so a pie suits few categories.
 
@@ -198,6 +202,7 @@ are, and need no `=`. The language is Rhai.
 | `if a > b { "more" } else { "less" }` | a choice. There is no `? :` |
 | `` `${fields.first} ${fields.last}` `` | text with values in it |
 | `join(params.regions, ", ")` | a list as text |
+| `like(fields.code, "A##*")` | whether a text fits a pattern: `*` any text, `?` one character, `#` a digit, `[a-f]` or `[!a-f]` one in the list or not |
 
 - **Outside a table there is no current row.** Use a summary with the name of the dataset: `=first(fields.name, "Company")`.
 - Division by zero is an error. Write `if x == 0 { () } else { a / x }`. `()` is an empty value, and calculating with an empty value gives an empty value.
@@ -245,7 +250,7 @@ fn cell(text, bold) { #{ content: #{ type: "text", text: text, style: #{ bold: b
 - The top level declares parameters, datasets, `report.page` and `report.locale`. It runs when the report is saved, and has no `params` and no `data`.
 - `layout` runs with every run and fills `report.page_header`, `report.body` and `report.page_footer`.
 - **Lengths are written with `mm(…)`**, not in micrometres.
-- **Expressions are written with `expr("…")`**, without `=`. Any other text is printed as it is, also if it starts with `=`. `category`, `series`, `filter`, chart values and every `by`
+- **Expressions are written with `expr("…")`**, without `=`. Any other text is printed as it is, also if it starts with `=`. `category`, `series`, every `filter`, chart values and every `by`
   must be `expr`. Put a value from the script into an expression only with `quoted(value)`.
 - `data.Orders` can be looped over, and has `.len()`, `.is_empty()`, `[0]`, `.distinct("column")` and `.matching("column", value)`. Fields are `row.amount` or `row["Unit Price"]`.
 - `default` is a word of the language and needs quotes as a name: `"default": 5`.

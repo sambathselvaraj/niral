@@ -3,13 +3,15 @@
 
 use super::fragment::{Cursor, Fragment, Pager, shifted};
 use super::{Boxed, LayoutError, MAX_PAGES, Renderer, Result};
-use crate::compile::{CCell, CGroup, CMember, CRow, CTablix};
+use crate::compile::{CCell, CGroup, CMember, CRow, CTablix, CTop};
 use crate::display::Rect;
 use crate::expr::{Context, Expr, RowScope};
 use crate::model::PageBreak;
 use crate::text::{HAlign, SANS, TextStyle};
 use crate::units::Um;
 use crate::value::{DataTable, Value};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -118,7 +120,7 @@ impl<'a> Renderer<'a> {
     ) -> Result<Cursor> {
         let Some(whole) = context.data.get(&t.dataset).cloned() else { return Ok(at) };
         let table = whole.table().clone();
-        let rows = self.filtered(&t.filter, name, context, &whole)?;
+        let rows = self.filtered(&t.filter, &t.top, name, context, &whole)?;
 
         if let (true, Some(text)) = (rows.is_empty(), &t.no_rows_text) {
             let style = TextStyle { family: SANS.into(), size: 900, bold: false, italic: true };
@@ -182,24 +184,114 @@ impl<'a> Renderer<'a> {
     pub(super) fn filtered(
         &mut self,
         filter: &Option<Expr>,
+        top: &Option<CTop>,
         name: &str,
         context: &Context,
         whole: &Arc<RowScope>,
     ) -> Result<Rows> {
-        let Some(filter) = filter.as_ref().filter(|_| !self.outline) else {
+        if self.outline || filter.is_none() && top.is_none() {
             return Ok(whole.rows().clone());
-        };
+        }
         let mut inner = context.within(whole.clone());
         let mut kept = Vec::new();
         for &row in whole.rows().iter() {
             inner.row = Some(row);
-            match self.value(filter, &inner, name)? {
-                Some(Value::Bool(true)) => kept.push(row),
-                Some(Value::Bool(false) | Value::Null) | None => {}
-                Some(_) => self.warn(name, "the filter must give true or false"),
+            if self.passes(filter, &inner, name)? {
+                kept.push(row);
             }
         }
+        if let Some(top) = top {
+            let mut keys = Vec::with_capacity(kept.len());
+            for &row in &kept {
+                inner.row = Some(row);
+                keys.push(self.value(&top.by, &inner, name)?.unwrap_or(Value::Null));
+            }
+            let mut best = self.best(top, &keys, context, name)?.into_iter();
+            kept.retain(|_| best.next().unwrap_or(false));
+        }
         Ok(kept.into())
+    }
+
+    fn passes(&mut self, filter: &Option<Expr>, context: &Context, name: &str) -> Result<bool> {
+        let Some(filter) = filter else { return Ok(true) };
+        Ok(match self.value(filter, context, name)? {
+            Some(Value::Bool(yes)) => yes,
+            Some(Value::Null) | None => false,
+            Some(_) => {
+                self.warn(name, "the filter must give true or false");
+                false
+            }
+        })
+    }
+
+    /// Which of `keys` are among the largest or smallest. Equal ones stay together.
+    fn best(
+        &mut self,
+        top: &CTop,
+        keys: &[Value],
+        context: &Context,
+        name: &str,
+    ) -> Result<Vec<bool>> {
+        let count = self.prop(&top.count, context, name, Decimal::ZERO)?;
+        let all = Decimal::from(keys.len());
+        let count = match top.percent {
+            false => count,
+            // Like SSRS, so that the top 25% and the bottom 75% are everything together.
+            true => {
+                let share = count.min(Decimal::ONE_HUNDRED) * all / Decimal::ONE_HUNDRED;
+                if top.smallest { share } else { share.ceil() }
+            }
+        };
+        let count = count.clamp(Decimal::ZERO, all).trunc().to_usize().unwrap_or(0);
+        let order = |a: &Value, b: &Value| {
+            let order = a.sort_cmp(b);
+            if top.smallest { order } else { order.reverse() }
+        };
+        let mut sorted: Vec<&Value> = keys.iter().collect();
+        sorted.sort_by(|a, b| order(a, b));
+        let last = count.checked_sub(1).and_then(|i| sorted.get(i));
+        Ok(keys.iter().map(|k| last.is_some_and(|last| order(k, last).is_le())).collect())
+    }
+
+    /// The parts that the filter of a group leaves, and the rows of the others.
+    pub(super) fn chosen(
+        &mut self,
+        group: &CGroup,
+        name: &str,
+        mut parts: Vec<Rows>,
+        context: &Context,
+        table: &Arc<DataTable>,
+    ) -> Result<(Vec<Rows>, Vec<u32>)> {
+        if self.outline || group.filter.is_none() && group.top.is_none() {
+            return Ok((parts, Vec::new()));
+        }
+        let detail = group.by.is_empty();
+        let within = |part: &Rows| {
+            context.within(RowScope::new(Some(&group.name), table.clone(), part.clone(), detail))
+        };
+        let mut dropped = Vec::new();
+        let mut keep = |parts: Vec<Rows>, yes: Vec<bool>| {
+            let (kept, others): (Vec<_>, Vec<_>) =
+                parts.into_iter().zip(yes).partition(|(_, yes)| *yes);
+            dropped.extend(others.iter().flat_map(|(part, _)| part.iter().copied()));
+            kept.into_iter().map(|(part, _)| part).collect::<Vec<_>>()
+        };
+        if group.filter.is_some() {
+            let mut yes = Vec::with_capacity(parts.len());
+            for part in &parts {
+                yes.push(self.passes(&group.filter, &within(part), name)?);
+            }
+            parts = keep(parts, yes);
+        }
+        if let Some(top) = &group.top {
+            let mut keys = Vec::with_capacity(parts.len());
+            for part in &parts {
+                keys.push(self.value(&top.by, &within(part), name)?.unwrap_or(Value::Null));
+            }
+            let yes = self.best(top, &keys, context, name)?;
+            parts = keep(parts, yes);
+        }
+        Ok((parts, dropped))
     }
 
     /// Expands members over `rows`. Also returns the rows in the order they will be shown.
@@ -223,6 +315,7 @@ impl<'a> Renderer<'a> {
             let detail = group.by.is_empty();
             let table = context.scopes.last().map(|s| s.table().clone()).unwrap_or_default();
             let parts = self.partition(group, &member.name, rows, context, &table)?;
+            let (parts, dropped) = self.chosen(group, &member.name, parts, context, &table)?;
             let mut order: Vec<u32> = Vec::with_capacity(rows.len());
             for (i, part) in parts.into_iter().enumerate() {
                 self.control.check()?;
@@ -237,6 +330,8 @@ impl<'a> Renderer<'a> {
                 let scope = RowScope::new(Some(&group.name), table.clone(), ordered, detail);
                 out.push(Instance { member, first: i == 0, scope: Some(scope), children });
             }
+            // Last, so that they count in totals but not in the running ones of the others.
+            order.extend(dropped);
             shown.get_or_insert(order.into());
         }
         Ok((out, shown.unwrap_or_else(|| rows.clone())))

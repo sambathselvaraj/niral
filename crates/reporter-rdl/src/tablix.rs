@@ -87,7 +87,7 @@ impl<'a> Importer<'a> {
         };
         let place = Place { table: Some(table), groups: Vec::new() };
 
-        let filter = self.region_filter(node, item, &place, &dataset);
+        let (filter, top) = self.region_filter(node, item, &place, &dataset, true);
         let sorts = self.sorts(node, item, &place);
         if !sorts.is_empty() && (matrix || self.has_unsorted_group(row_root)) {
             self.must_fix(
@@ -144,6 +144,7 @@ impl<'a> Importer<'a> {
         ItemKind::Tablix(Box::new(Tablix {
             dataset,
             filter,
+            top,
             columns,
             rows,
             row_groups,
@@ -218,7 +219,7 @@ impl<'a> Importer<'a> {
                 let (width, height) = if is_row { (along, Um::ZERO) } else { (Um(25_400), along) };
                 self.cell(h, &place, width, height)
             });
-            let mut visible = find(m, "Visibility").map(|_| self.visible(m, item, &place));
+            let visible = find(m, "Visibility").map(|_| self.visible(m, item, &place));
             let mut group = None;
             let mut page_break = PageBreak::None;
             if let Some(g) = find(m, "Group") {
@@ -241,17 +242,7 @@ impl<'a> Importer<'a> {
                 if by.is_empty() {
                     sort.extend_from_slice(detail_sorts);
                 }
-                if find(g, "Filters").is_some() {
-                    let message = format!(
-                        "The group {group_name} has a filter of its own, which Niral does not \
-                         have. The report does not run until you replace it, for example with a \
-                         filter on the table."
-                    );
-                    let shown = list(g, "Filters", "Filter");
-                    let shown = shown.first().and_then(|f| text(*f, "FilterExpression"));
-                    self.must_fix(item, &message, shown);
-                    visible = Some(model::Prop::Expr(format!("={}", blocked(shown.unwrap_or("")))));
-                }
+                let (filter, top) = self.group_filter(g, item, &place);
                 if find(g, "Parent").is_some() {
                     self.must_fix(
                         item,
@@ -261,7 +252,7 @@ impl<'a> Importer<'a> {
                     );
                 }
                 page_break = self.page_break(g, item, is_row);
-                group = Some(model::Group { name: group_name, by, sort });
+                group = Some(model::Group { name: group_name, by, sort, filter, top });
             }
             let children = self.members(m, item, &place, is_row, detail_sorts, depth + 1);
             let repeat = is_row && !has_group(m) && is_true(m, "RepeatOnNewPage");
@@ -498,7 +489,14 @@ impl<'a> Importer<'a> {
             return Err("it splits several values into series".into());
         }
 
-        let filter = self.region_filter(node, item, &place, &dataset);
+        let (filter, _) = self.region_filter(node, item, &place, &dataset, false);
+        let (category_filter, top) = match find(*category, "Group") {
+            Some(group) => self.group_filter(group, item, &place),
+            None => (None, None),
+        };
+        if splits.iter().any(|m| find(*m, "Group/Filters").is_some()) {
+            return Err("its series have a filter of their own".into());
+        }
         let title =
             list(node, "ChartTitles", "ChartTitle").into_iter().find_map(|t| text(t, "Caption"));
         let title = match title {
@@ -533,6 +531,8 @@ impl<'a> Importer<'a> {
             filter,
             form,
             category: category_code,
+            category_filter,
+            top,
             category_format: (category_kind == Kind::Date).then(|| "d".into()),
             sort,
             series: split.map(|s| s.0),

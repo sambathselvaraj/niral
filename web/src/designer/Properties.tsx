@@ -6,13 +6,14 @@ import type { Contents, Item, ItemKind, Member, Report, Style, Tablix } from "..
 import { Button, Checkbox, DraftInput, IconButton, Select } from "../ui";
 import { notify } from "../ui/announce";
 import { ChartProperties } from "./ChartProperties";
-import { BorderControl, Color, ExpressionButton, ExpressionText, Flag, Length, Prop } from "./controls";
+import { BorderControl, Color, ExpressionButton, ExpressionText, Flag, Length, Prop, TopControl } from "./controls";
 import { openDialog } from "./dialogs";
 import {
   type Axis,
   type CellRef,
   datasetAt,
   deleteColumn,
+  fieldRef,
   deleteRow,
   findItem,
   findTable,
@@ -22,6 +23,7 @@ import {
   groupsOf,
   insertColumn,
   insertRow,
+  isNumber,
   leafAt,
   memberAt,
   mm,
@@ -593,6 +595,7 @@ function TableProperties({ item }: { item: Item & TableKind }) {
     if (table) fn(table);
   };
   const setFilter = (v: string) => change((t) => (t.filter = v || null));
+  const number = useNumber(item.dataset);
   return (
     <>
       <h3>Table</h3>
@@ -632,6 +635,13 @@ function TableProperties({ item }: { item: Item & TableKind }) {
           </>
         )}
       </Prop>
+      <TopControl
+        label="Keep rows"
+        value={item.top}
+        first={number ? fieldRef(number.name) : "1"}
+        dataset={item.dataset}
+        change={(to) => change((t) => (t.top = to(t.top)))}
+      />
       <Prop label="If empty, show">
         {(id) => (
           <DraftInput
@@ -862,8 +872,13 @@ interface GroupProps {
   setMember: (at: number[], fn: (m: Member) => void) => void;
 }
 
+/** The last number among the fields of a dataset, as far as they are known. */
+const useNumber = (dataset: string) =>
+  useDesigner((s) => s.fields[dataset]?.findLast((f) => isNumber(f.type)));
+
 function GroupProperties({ axis, path, member, table, name, setMember }: GroupProps) {
   const report = useDesigner((s) => s.report);
+  const number = useNumber(table.dataset);
   const group = member.group;
   if (!group) return null;
   const inDraft = (draft: Report, fn: (m: NonNullable<Member["group"]>) => void) => {
@@ -872,6 +887,7 @@ function GroupProperties({ axis, path, member, table, name, setMember }: GroupPr
     if (found) fn(found);
   };
   const each = group.by.length === 0;
+  const setFilter = (v: string) => (draft: Report) => inDraft(draft, (g) => (g.filter = v || null));
   /** An emptied expression is removed from its list. */
   const setBy = (i: number, v: string) => (draft: Report) =>
     inDraft(draft, (g) => {
@@ -939,6 +955,27 @@ function GroupProperties({ axis, path, member, table, name, setMember }: GroupPr
           )}
         </Prop>
       ))}
+      <ExpressionText
+        label="Only where"
+        bare
+        value={group.filter ?? ""}
+        placeholder="All"
+        dataset={table.dataset}
+        apply={(draft, v) => setFilter(v)(draft)}
+        onChange={(v) => edit(setFilter(v.trim().replace(/^=/, "")))}
+      />
+      <TopControl
+        label="Keep"
+        value={group.top}
+        first={number ? (each ? fieldRef(number.name) : `sum(${fieldRef(number.name)})`) : each ? "1" : "count()"}
+        dataset={table.dataset}
+        change={(to) => (draft) => inDraft(draft, (g) => (g.top = to(g.top)))}
+      />
+      {(group.filter || group.top) && (
+        <p className="muted">
+          Totals outside {each ? "these rows" : "this group"} still count what is left out here.
+        </p>
+      )}
       <div className="row wrap">
         {!each && <Button onClick={() => add("Group by", (v) => setBy(group.by.length, v))}>Add field</Button>}
         <Button onClick={() => add("Sort by", (v) => setSort(group.sort.length, v))}>Add sorting</Button>
