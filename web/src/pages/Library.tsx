@@ -76,9 +76,9 @@ export function Library() {
       notify(errorText(e), true);
     }
   };
-  const convert = async (file: File) => {
+  const convert = async (files: File[]) => {
     try {
-      setAsking({ what: "import", imported: await api.convert(file) });
+      setAsking({ what: "import", imported: await api.convert(files) });
     } catch (e) {
       notify(errorText(e), true);
     }
@@ -238,12 +238,13 @@ export function Library() {
         ref={rdl}
         type="file"
         hidden
-        accept=".rdl"
-        aria-label="Report from SSRS"
+        multiple
+        accept=".rdl,.rsd"
+        aria-label="Report from SSRS, with its shared datasets"
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = [...(e.target.files ?? [])];
           e.target.value = "";
-          if (file) void convert(file);
+          if (files.length > 0) void convert(files);
         }}
       />
       {asking?.what === "import" && folder && (

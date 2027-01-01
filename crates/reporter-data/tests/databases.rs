@@ -854,7 +854,7 @@ mod ms {
             names.iter().map(parameter).collect::<String>(),
             names.iter().map(declared).collect::<String>(),
         );
-        let report = reporter_rdl::import(rdl.as_bytes(), "R").unwrap().report;
+        let report = reporter_rdl::import(rdl.as_bytes(), "R", &[]).unwrap().report;
         let Some(reporter_engine::model::Source::Query { sql, .. }) = &report.datasets[0].source
         else {
             panic!("no query")

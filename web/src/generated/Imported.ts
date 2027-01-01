@@ -9,6 +9,10 @@ export type Imported = {
  */
 report: Report, data_sources: Array<DataSource>, 
 /**
+ * The files of shared datasets that the report uses and that were not given.
+ */
+missing: Array<string>, 
+/**
  * The ones to act on come first.
  */
 notes: Array<Note>, };

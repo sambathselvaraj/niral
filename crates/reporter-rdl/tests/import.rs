@@ -5,7 +5,7 @@ use reporter_engine::model::{ItemKind, Options, Prop, Report, Source};
 use reporter_engine::text::Fonts;
 use reporter_engine::value::{DataTable, Value};
 use reporter_engine::{Input, ParamValue};
-use reporter_rdl::{ImportError, Imported, Note, import};
+use reporter_rdl::{ImportError, Imported, Note, SharedDataset, import};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -75,7 +75,7 @@ fn small(items: &str, more: &str) -> Imported {
            <ReportSections><ReportSection><Body><ReportItems>{items}</ReportItems>
            <Height>5in</Height></Body><Width>6in</Width><Page /></ReportSection></ReportSections>{more}</Report>"#
     );
-    import(rdl.as_bytes(), "Small").unwrap()
+    import(rdl.as_bytes(), "Small", &[]).unwrap()
 }
 
 const DATA: &str = r#"<DataSets><DataSet Name="D"><Fields>
@@ -115,7 +115,7 @@ fn has(notes: &[Note], must_fix: bool, text: &str) -> bool {
 
 #[test]
 fn grouped_table() {
-    let imported = import(fixture("rdl/sales.rdl").as_bytes(), "Sales").unwrap();
+    let imported = import(fixture("rdl/sales.rdl").as_bytes(), "Sales", &[]).unwrap();
     let report = &imported.report;
     assert_eq!(problems(report), "");
     same_as_script(report);
@@ -156,7 +156,7 @@ fn grouped_table() {
 
 #[test]
 fn matrix_and_chart_of_2008() {
-    let imported = import(fixture("rdl/matrix.rdl").as_bytes(), "Matrix").unwrap();
+    let imported = import(fixture("rdl/matrix.rdl").as_bytes(), "Matrix", &[]).unwrap();
     assert_eq!(problems(&imported.report), "");
     same_as_script(&imported.report);
     assert!(has(&imported.notes, true, "A subreport was not imported"));
@@ -176,7 +176,7 @@ fn matrix_and_chart_of_2008() {
 #[test]
 fn passwords_stay_in_the_file() {
     for name in ["rdl/sales.rdl", "rdl/matrix.rdl"] {
-        let imported = import(fixture(name).as_bytes(), "R").unwrap();
+        let imported = import(fixture(name).as_bytes(), "R", &[]).unwrap();
         let out = serde_json::to_string(&imported).unwrap();
         assert!(!out.contains("do-not-show") && !out.contains("Initial Catalog"), "{name}");
     }
@@ -362,7 +362,7 @@ fn parameters_that_depend_on_others() {
 
 #[test]
 fn other_files_are_refused() {
-    let error = |text: &str| import(text.as_bytes(), "X").unwrap_err();
+    let error = |text: &str| import(text.as_bytes(), "X", &[]).unwrap_err();
     assert!(matches!(error("not xml"), ImportError::Xml(_)));
     assert!(matches!(error("<html />"), ImportError::NotAReport));
     let old = r#"<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2005/01/reportdefinition" />"#;
@@ -410,7 +410,7 @@ fn strange_files() {
              <Body><ReportItems>{items}</ReportItems></Body>{DATA}</Report>"
         );
         assert!(matches!(
-            import(rdl.replace("rd:", "").as_bytes(), "Deep"),
+            import(rdl.replace("rd:", "").as_bytes(), "Deep", &[]),
             Err(ImportError::TooDeep)
         ));
     }
@@ -420,7 +420,7 @@ fn strange_files() {
             .replace("=Fields!region.Value", value)
             .replace("0.25in", value)
             .replace("<Width>2in</Width>", &format!("<Width>{value}</Width>"));
-        let imported = import(broken.as_bytes(), "Broken").unwrap();
+        let imported = import(broken.as_bytes(), "Broken", &[]).unwrap();
         reporter_engine::check(&imported.report, &Fonts::bundled());
     }
 }
@@ -428,14 +428,14 @@ fn strange_files() {
 #[test]
 fn other_encodings() {
     let text = fixture("rdl/sales.rdl");
-    let plain = import(text.as_bytes(), "Sales").unwrap().report;
+    let plain = import(text.as_bytes(), "Sales", &[]).unwrap().report;
     let wide = |bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
         std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(bytes).collect()
     };
     for file in [wide(u16::to_le_bytes), wide(u16::to_be_bytes), format!("\u{feff}{text}").into()] {
-        assert_eq!(import(&file, "Sales").unwrap().report, plain);
+        assert_eq!(import(&file, "Sales", &[]).unwrap().report, plain);
     }
-    assert!(matches!(import(b"<Report>\xe9</Report>", "X"), Err(ImportError::Xml(_))));
+    assert!(matches!(import(b"<Report>\xe9</Report>", "X", &[]), Err(ImportError::Xml(_))));
 }
 
 /// The time grows with the size of the file, not with its square.
@@ -628,7 +628,7 @@ fn filters_of_groups_and_the_largest() {
                 filter("=Sum(Fields!qty.Value)", "TopPercent", integer, "50")
             ),
         );
-        import(rdl.as_bytes(), "Chart").unwrap()
+        import(rdl.as_bytes(), "Chart", &[]).unwrap()
     };
     let imported = chart("Chart1_Category");
     let found = imported.report.body.items.iter().find_map(|i| match &i.kind {
@@ -639,4 +639,85 @@ fn filters_of_groups_and_the_largest() {
     assert!(found.category_filter.as_ref().unwrap().starts_with("count("), "{found:?}");
     assert!(found.top.as_ref().unwrap().percent);
     assert!(has(&chart("Chart1_Series").notes, true, "series have a filter"));
+}
+
+/// A dataset file as Report Builder writes it, with `more` after the query.
+fn shared(name: &str, more: &str) -> SharedDataset {
+    let file = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+        <SharedDataSet xmlns:rd="http://schemas.microsoft.com/SQLServer/reporting/reportdesigner"
+          xmlns="http://schemas.microsoft.com/sqlserver/reporting/2010/01/shareddatasetdefinition">
+        <DataSet Name=""><Query><DataSourceReference>/Sources/Shop</DataSourceReference>
+        <DataSetParameters><DataSetParameter Name="@Country"><ReadOnly>false</ReadOnly>
+        <Nullable>false</Nullable><OmitFromQuery>false</OmitFromQuery></DataSetParameter></DataSetParameters>
+        <CommandText>SELECT city_name, size FROM cities WHERE country = @Country</CommandText></Query>
+        <Fields><Field Name="City"><DataField>city_name</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="Size"><DataField>size</DataField><rd:TypeName>System.Int32</rd:TypeName></Field>
+        <Field Name="Twice"><Value>=Fields!Size.Value * 2</Value></Field></Fields>{more}</DataSet></SharedDataSet>"#
+    );
+    SharedDataset { name: name.into(), file: file.into() }
+}
+
+#[test]
+fn shared_datasets_come_along() {
+    let report = |parameters: &str, value: &str| {
+        let body = text_box("B", value, "");
+        format!(
+            r#"<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2010/01/reportdefinition"
+            ><ReportSections><ReportSection><Body><ReportItems>{body}</ReportItems><Height>5in</Height></Body>
+            <Width>6in</Width><Page /></ReportSection></ReportSections>
+            <DataSources><DataSource Name="Ours"><DataSourceReference>Shop</DataSourceReference></DataSource></DataSources>
+            <DataSets><DataSet Name="D"><SharedDataSet>
+            <SharedDataSetReference>/Datasets/Big Cities</SharedDataSetReference>{parameters}</SharedDataSet>
+            <Fields><Field Name="Town"><DataField>City</DataField></Field>
+            <Field Name="Size"><DataField>Size</DataField></Field>
+            <Field Name="Twice"><DataField>Twice</DataField></Field></Fields></DataSet></DataSets>
+            <ReportParameters><ReportParameter Name="Land"><DataType>String</DataType><Prompt>Land</Prompt>
+            </ReportParameter></ReportParameters></Report>"#
+        )
+    };
+    let given = "<QueryParameters><QueryParameter Name=\"@Country\"><Value>=Parameters!Land.Value</Value>\
+        </QueryParameter></QueryParameters>";
+    let filter = "<Filters><Filter><FilterExpression>=Fields!City.Value</FilterExpression>\
+        <Operator>NotEqual</Operator><FilterValues><FilterValue>X</FilterValue></FilterValues></Filter></Filters>";
+    let convert = |rdl: &str, files: &[SharedDataset]| import(rdl.as_bytes(), "R", files).unwrap();
+
+    let rdl = report(given, "=First(Fields!Town.Value) &amp; Sum(Fields!Size.Value)");
+    let files = [shared("Other", "<Nonsense>1</Nonsense>"), shared("big cities", filter)];
+    let imported = convert(&rdl, &files);
+    assert_eq!(problems(&imported.report), "");
+    let d = &imported.report.datasets[0];
+    let Some(Source::Query { sql, .. }) = &d.source else { panic!("{d:?}") };
+    assert_eq!(sql, "SELECT city_name, size FROM cities WHERE country = :Land");
+    // The report calls it Town, the shared dataset City, and the database city_name.
+    assert!(d.transform.as_ref().unwrap().contains("fields[\"city_name\"]"), "{d:?}");
+    let ItemKind::Text(t) = &imported.report.body.items[0].kind else { panic!() };
+    assert!(t.text.contains("first(fields[\"city_name\"]"), "{}", t.text);
+    assert!(t.text.contains("sum(fields[\"size\"]"), "{}", t.text);
+    assert_eq!((imported.data_sources[0].name.as_str(), imported.data_sources.len()), ("Ours", 1));
+    assert!(imported.notes.iter().all(|n| !n.must_fix), "{:?}", imported.notes);
+    // Nothing is said about a file that the report does not use.
+    assert!(!has(&imported.notes, false, "Nonsense"));
+
+    // What cannot be taken over as it is.
+    let imported = convert(&report("", "=First(Fields!Twice.Value)"), &[shared("Big Cities", "")]);
+    assert!(has(&imported.notes, true, "does not fill in"));
+    assert!(imported.notes.iter().any(|n| n.message.contains("expression of its own")));
+    let Some(Source::Query { sql, .. }) = &imported.report.datasets[0].source else { panic!() };
+    assert!(sql.ends_with(":not_converted_Country"), "{sql}");
+    let its_own = filter.replace("<FilterValue>X", "<FilterValue>=Parameters!Land.Value");
+    let imported = convert(&rdl, &[shared("Big Cities", &its_own)]);
+    assert!(problems(&imported.report).contains("not_converted"));
+
+    let imported = convert(&rdl, &[shared("Small cities", "")]);
+    assert!(has(&imported.notes, true, "together with the .rsd file"));
+    assert!(imported.report.datasets[0].source.is_none());
+    assert_eq!(imported.missing, ["Big Cities.rsd"]);
+
+    let error = |file: &[u8]| {
+        let wrong = SharedDataset { name: "A".into(), file: file.into() };
+        import(rdl.as_bytes(), "R", &[wrong]).unwrap_err().to_string()
+    };
+    assert!(error(rdl.as_bytes()).starts_with("A.rsd is not a shared dataset"));
+    assert!(error(b"<a>").starts_with("A.rsd: the file could not be read"));
 }

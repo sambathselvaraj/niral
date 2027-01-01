@@ -23,6 +23,8 @@ pub struct Imported {
     /// Its queries have no connection yet: see `data_sources`.
     pub report: Report,
     pub data_sources: Vec<DataSource>,
+    /// The files of shared datasets that the report uses and that were not given.
+    pub missing: Vec<String>,
     /// The ones to act on come first.
     pub notes: Vec<Note>,
 }
@@ -62,6 +64,10 @@ pub enum ImportError {
     TooDeep,
     #[error("this is not a report from SQL Server Reporting Services")]
     NotAReport,
+    #[error("{0}.rsd is not a shared dataset from SQL Server Reporting Services")]
+    NotADataset(String),
+    #[error("{0}.rsd: {1}")]
+    InDataset(String, Box<ImportError>),
     #[error(
         "this report is in the format of SQL Server 2005 or earlier; open it in Report Builder, \
          save it, and import the saved file"
@@ -83,12 +89,49 @@ fn decode(file: &[u8]) -> Result<Cow<'_, str>, ImportError> {
     .ok_or_else(|| ImportError::Xml("its text is neither UTF-8 nor UTF-16".into()))
 }
 
-/// `name` is what to call the report, as the file does not say.
-pub fn import(file: &[u8], name: &str) -> Result<Imported, ImportError> {
+/// A shared dataset (`.rsd`), which reports refer to by the name of its file.
+pub struct SharedDataset {
+    /// Without `.rsd`.
+    pub name: String,
+    pub file: Vec<u8>,
+}
+
+/// `name` is what to call the report, as the file does not say. The shared datasets that it uses
+/// become its own.
+pub fn import(file: &[u8], name: &str, shared: &[SharedDataset]) -> Result<Imported, ImportError> {
     let rdl = decode(file)?;
-    let rdl = rdl.trim_start_matches('\u{feff}');
+    let document = parse(&rdl)?;
+    let root = document.root_element();
+    let namespace = root.tag_name().namespace().unwrap_or_default().to_ascii_lowercase();
+    if root.tag_name().name() != "Report" || !namespace.contains("/reporting/") {
+        return Err(ImportError::NotAReport);
+    }
+    let year = namespace.split('/').find_map(|part| part.parse::<u32>().ok());
+    if year.is_some_and(|y| y < 2008) {
+        return Err(ImportError::TooOld);
+    }
+
+    let wrong = |s: &SharedDataset, e| ImportError::InDataset(s.name.clone(), Box::new(e));
+    let mut texts = Vec::with_capacity(shared.len());
+    for s in shared {
+        texts.push(decode(&s.file).map_err(|e| wrong(s, e))?);
+    }
+    let mut documents = Vec::with_capacity(shared.len());
+    for (s, text) in shared.iter().zip(&texts) {
+        let document = parse(text).map_err(|e| wrong(s, e))?;
+        if document.root_element().tag_name().name() != "SharedDataSet" {
+            return Err(ImportError::NotADataset(s.name.clone()));
+        }
+        documents.push((s.name.as_str(), document));
+    }
+    let shared = documents.iter().map(|(name, d)| (*name, d.root_element())).collect();
+    Ok(report::import(root, name, shared))
+}
+
+fn parse(text: &str) -> Result<roxmltree::Document<'_>, ImportError> {
+    let text = text.trim_start_matches('\u{feff}');
     // Document types, and with them entities, are refused by default.
-    let document = roxmltree::Document::parse(rdl).map_err(|e| ImportError::Xml(e.to_string()))?;
+    let document = roxmltree::Document::parse(text).map_err(|e| ImportError::Xml(e.to_string()))?;
     let root = document.root_element();
     // The rest follows nested elements by recursion.
     let mut next = Some(root);
@@ -109,13 +152,5 @@ pub fn import(file: &[u8], name: &str) -> Result<Imported, ImportError> {
             }
         }
     }
-    let namespace = root.tag_name().namespace().unwrap_or_default().to_ascii_lowercase();
-    if root.tag_name().name() != "Report" || !namespace.contains("/reporting/") {
-        return Err(ImportError::NotAReport);
-    }
-    let year = namespace.split('/').find_map(|part| part.parse::<u32>().ok());
-    if year.is_some_and(|y| y < 2008) {
-        return Err(ImportError::TooOld);
-    }
-    Ok(report::import(root, name))
+    Ok(document)
 }

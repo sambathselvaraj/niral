@@ -932,7 +932,8 @@ All other parameters keep their defaults. The answer lists them as `defaults`, s
 
 ## Bring reports from SSRS
 
-*Import from SSRS* opens an `.rdl` file as a new report. Work through its *To do* and *To check* lists below the page, then compare the
+*Import from SSRS* opens an `.rdl` file as a new report. If it uses shared datasets, choose their `.rsd` files at the same time, with Ctrl or
+Shift. They become datasets of the report. Work through its *To do* and *To check* lists below the page, then compare the
 result with the original. You can go on by drag and drop or as a script.
 
 ## Before you publish

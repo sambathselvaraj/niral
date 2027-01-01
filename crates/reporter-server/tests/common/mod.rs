@@ -166,12 +166,20 @@ impl Client {
     }
 
     pub async fn import(&self, name: &str, content: &[u8]) -> Reply {
-        let mut body = format!(
-            "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
-        )
-        .into_bytes();
-        body.extend_from_slice(content);
-        body.extend_from_slice(b"\r\n--XX--\r\n");
+        self.import_all(&[(name, content)]).await
+    }
+
+    pub async fn import_all(&self, files: &[(&str, &[u8])]) -> Reply {
+        let mut body = Vec::new();
+        for (name, content) in files {
+            let head = format!(
+                "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+            );
+            body.extend_from_slice(head.as_bytes());
+            body.extend_from_slice(content);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--XX--\r\n");
         self.send(Method::POST, "/draft/import", "multipart/form-data; boundary=XX", body).await
     }
 

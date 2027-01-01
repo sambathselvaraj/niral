@@ -81,10 +81,10 @@ export const api = {
     const response = await send("/files", { method: "POST", body: form });
     return (await response.json()) as string;
   },
-  /** Converts a report from SSRS. Nothing is kept on the server. */
-  async convert(file: File) {
+  /** Converts a report from SSRS, with its shared datasets. Nothing is kept on the server. */
+  async convert(files: File[]) {
     const form = new FormData();
-    form.append("file", file);
+    for (const file of files) form.append("file", file);
     const response = await send("/draft/import", { method: "POST", body: form });
     return (await response.json()) as Imported;
   },

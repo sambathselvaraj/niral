@@ -13,6 +13,7 @@ What each version of Niral brings. Before you update, make a
 - **`like(text, "A*")`** compares a text with a pattern.
 - **More of a report from SSRS is taken over:** hidden parameters, choices that depend on others, start values from a dataset, `Like`,
   `Top N` and `Bottom N`, and the filters of groups.
+- **Shared datasets from SSRS:** choose the `.rsd` files together with the report.
 - Fixed: a filter on the categories or series of a chart from SSRS was left out without a note, so that the chart showed too much.
 
 ## 0.2.0

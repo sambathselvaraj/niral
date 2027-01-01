@@ -1512,6 +1512,16 @@ async fn importing_from_ssrs() {
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(refused.bytes.starts_with(b"{\"error\":\"this is not a report"));
 
+    // A shared dataset comes along with a report, and there is one report at a time.
+    let rsd: &[u8] = b"<SharedDataSet><DataSet Name=\"\" /></SharedDataSet>";
+    for files in [vec![("a.rsd", rsd)], vec![("a.rdl", rdl.as_slice()), ("b.rdl", rdl)]] {
+        let refused = coder.import_all(&files).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(String::from_utf8_lossy(&refused.bytes).contains("(.rsd)"));
+    }
+    let both = coder.import_all(&[("Other.RSD", rsd), ("Sales.rdl", rdl)]).await.ok();
+    assert_eq!(both["report"]["name"], "Sales");
+
     let made = coder.import("Sales by region.rdl", rdl).await.ok();
     assert_eq!(made["report"]["name"], "Sales by region");
     assert_eq!(

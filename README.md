@@ -396,6 +396,8 @@ a new report. It needs the permission to write code. Nothing is saved until you 
 
 - **Connections:** you choose a Niral connection for each data source. Passwords and server names in the file
   are not read.
+- **Shared datasets:** choose their `.rsd` files together with the report. They become datasets of that
+  report. To use one in several reports, make a shared dataset in Niral with the same query.
 - **What is converted:** text, lines, rectangles, embedded PNG and JPEG images, tables, matrices, simple charts,
   parameters, queries, filters, sorting, page breaks, and most expressions.
 - **What is not:** the designer lists it under **To do** and **To check**, with the original next to it. Where the
@@ -406,7 +408,6 @@ These have no counterpart in Niral. You get a marked box, or a note:
 - subreports, tables inside other tables, gauges, maps, and images from a database or an address
 - the report's own Visual Basic code, which is kept as a remark in the report script
 - `Top N` filters of a dataset, and filters that come after a `Top N`
-- shared datasets, because they are not in the file
 - several looks within one text, starting page numbers again, and what only works on a screen, such as links
   and showing details with a click
 
@@ -541,7 +542,7 @@ To release a version:
 | `crates/reporter-data` | reading databases, files and typed-in rows |
 | `crates/reporter-rdl` | turning SSRS reports into Niral reports. No input or output |
 | `crates/reporter-server` | API, accounts, permissions, versions and runs |
-| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv`. Also `import report.rdl report.json` |
+| `crates/reporter-cli` | renders a report from files: `cargo run -p reporter-cli -- fixtures/invoice.json fixtures/invoice.data.json out.pdf`, or `.xlsx` or `.csv`. Also `import report.rdl report.json shared.rsd` |
 | `web` | designer, viewer and admin screens |
 
 The web app uses [Astryx](https://github.com/meta/astryx) components. Its colors, fonts and corners are set in

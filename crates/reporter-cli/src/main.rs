@@ -4,16 +4,18 @@ use reporter_engine::model::Report;
 use reporter_engine::text::Fonts;
 use reporter_engine::value::DataTable;
 use reporter_engine::{Input, ParamValue, RenderError};
+use reporter_rdl::SharedDataset;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: reporter-cli import <report.rdl> <report.json>
+const USAGE: &str = "usage: reporter-cli import <report.rdl> <report.json> [<shared.rsd>…]
        reporter-cli <report.json> <data.json> <out.pdf|out.xlsx|out.csv> \
 [--param name=json]... [--run-at 2026-01-31T09:00:00Z]
 
-import turns a report of SQL Server Reporting Services into one for Niral.
+import turns a report of SQL Server Reporting Services into one for Niral, with the shared
+datasets it uses.
 
 data.json maps each dataset name to {\"columns\": [{\"name\", \"type\"}], \"rows\": [[...]]}.
 Images are looked up by file name next to the report.";
@@ -46,10 +48,18 @@ fn param(text: &str) -> Result<(String, ParamValue), String> {
 }
 
 /// Writes the converted report and prints what is different from the original.
-fn import(from: &Path, to: &Path) -> Result<(), String> {
-    let file = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
-    let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("Report");
-    let imported = reporter_rdl::import(&file, name).map_err(|e| e.to_string())?;
+fn import(from: &Path, to: &Path, shared: &[String]) -> Result<(), String> {
+    let read = |path: &Path| {
+        let file = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Report");
+        Ok::<_, String>((name.to_owned(), file))
+    };
+    let (name, file) = read(from)?;
+    let shared: Vec<_> = shared
+        .iter()
+        .map(|path| read(Path::new(path)).map(|(name, file)| SharedDataset { name, file }))
+        .collect::<Result<_, _>>()?;
+    let imported = reporter_rdl::import(&file, &name, &shared).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(&imported.report).map_err(|e| e.to_string())?;
     std::fs::write(to, json).map_err(|e| format!("{}: {e}", to.display()))?;
     for note in &imported.notes {
@@ -69,10 +79,10 @@ fn import(from: &Path, to: &Path) -> Result<(), String> {
 
 fn run() -> Result<(), String> {
     let given: Vec<String> = std::env::args().skip(1).collect();
-    if let [command, from, to] = &given[..]
+    if let [command, from, to, shared @ ..] = &given[..]
         && command == "import"
     {
-        return import(Path::new(from), Path::new(to));
+        return import(Path::new(from), Path::new(to), shared);
     }
     let mut paths = Vec::new();
     let mut params = BTreeMap::new();

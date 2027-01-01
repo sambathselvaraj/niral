@@ -19,6 +19,9 @@ const BLOCK: &str = "not_converted";
 
 pub(crate) struct Importer<'a> {
     pub names: Names,
+    /// The files of shared datasets, by name.
+    shared: Vec<(&'a str, Xml<'a>)>,
+    missing: Vec<String>,
     images: HashMap<&'a str, Result<String, String>>,
     notes: Vec<Note>,
     guessed: Vec<String>,
@@ -29,9 +32,15 @@ pub(crate) struct Importer<'a> {
     known_notes: HashMap<(String, Option<String>), usize>,
 }
 
-pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
+pub(crate) fn import<'a>(
+    root: Xml<'a>,
+    report_name: &str,
+    shared: Vec<(&'a str, Xml<'a>)>,
+) -> Imported {
     let mut i = Importer {
         names: Names::default(),
+        shared,
+        missing: Vec::new(),
         images: HashMap::new(),
         notes: Vec::new(),
         guessed: Vec::new(),
@@ -62,6 +71,13 @@ pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
     };
 
     i.sweep(root);
+    let used: Vec<_> =
+        list(root, "DataSets", "DataSet").into_iter().filter_map(|d| i.shared_by(d)).collect();
+    for shared in i.shared.clone() {
+        if used.iter().any(|d| d.parent() == Some(shared.1)) {
+            i.sweep(shared.1);
+        }
+    }
 
     let mut locale = model::LocaleSettings::default();
     match text(root, "Language").map(language) {
@@ -113,7 +129,7 @@ pub(crate) fn import(root: Xml, report_name: &str) -> Imported {
     };
     // What has to be done comes first.
     i.notes.sort_by_key(|n| !n.must_fix);
-    Imported { report, data_sources: sources, notes: i.notes }
+    Imported { report, data_sources: sources, missing: i.missing, notes: i.notes }
 }
 
 fn length(node: Xml, path: &str) -> Option<Um> {
@@ -211,6 +227,35 @@ pub(crate) fn value(source: &str, data_type: Option<&str>) -> Result<Ast, String
     }
 }
 
+/// The name at the end of a path on the report server, such as `/Datasets/Cities`.
+fn last_part(path: &str) -> &str {
+    let name = path.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+    let ending = name.len().checked_sub(4).and_then(|at| name.split_at_checked(at));
+    match ending {
+        Some((stem, end)) if [".rsd", ".rds"].iter().any(|e| end.eq_ignore_ascii_case(e)) => stem,
+        _ => name,
+    }
+}
+
+/// The fields of a dataset.
+fn fields(d: Xml) -> Vec<Field> {
+    let field = |f: Xml| {
+        // Written by the design tools, in a namespace of their own.
+        let type_name = f.children().find(|n| n.tag_name().name() == "TypeName");
+        let kind = type_name.and_then(|n| n.text()).map_or(Kind::Unknown, kind_of);
+        let from = match (text(f, "DataField"), text(f, "Value")) {
+            (Some(column), _) => FieldSource::Column(column.into()),
+            (None, Some(v)) => match value(v, None) {
+                Ok(ast) => FieldSource::Calculated(ast),
+                Err(e) => FieldSource::Broken(e),
+            },
+            (None, None) => FieldSource::Broken("it has no value".into()),
+        };
+        Field { name: name(f).into(), from, kind }
+    };
+    list(d, "Fields", "Field").into_iter().map(field).collect()
+}
+
 pub(crate) fn blocked(source: &str) -> String {
     format!("{BLOCK}({})", quote(source.trim()))
 }
@@ -245,23 +290,25 @@ impl<'a> Importer<'a> {
 
     fn read_names(&mut self, root: Xml) {
         for d in list(root, "DataSets", "DataSet") {
-            let fields = list(d, "Fields", "Field")
-                .into_iter()
-                .map(|f| {
-                    // Written by the design tools, in a namespace of their own.
-                    let type_name = f.children().find(|n| n.tag_name().name() == "TypeName");
-                    let kind = type_name.and_then(|n| n.text()).map_or(Kind::Unknown, kind_of);
-                    let from = match (text(f, "DataField"), text(f, "Value")) {
-                        (Some(column), _) => FieldSource::Column(column.into()),
-                        (None, Some(v)) => match value(v, None) {
-                            Ok(ast) => FieldSource::Calculated(ast),
-                            Err(e) => FieldSource::Broken(e),
-                        },
-                        (None, None) => FieldSource::Broken("it has no value".into()),
-                    };
-                    Field { name: name(f).into(), from, kind }
-                })
-                .collect();
+            let mut fields = fields(d);
+            // These name the fields of the shared dataset, and that one names the columns.
+            let shared = self.shared_by(d).map(self::fields).unwrap_or_default();
+            for field in &mut fields {
+                let FieldSource::Column(column) = &field.from else { continue };
+                let Some(there) = shared.iter().find(|s| s.name.eq_ignore_ascii_case(column))
+                else {
+                    continue;
+                };
+                field.from = match &there.from {
+                    FieldSource::Column(column) => FieldSource::Column(column.clone()),
+                    _ => FieldSource::Broken(format!(
+                        "the shared dataset works out {column} with an expression of its own"
+                    )),
+                };
+                if field.kind == Kind::Unknown {
+                    field.kind = there.kind;
+                }
+            }
             self.names.datasets.push(Dataset { name: name(d).into(), fields });
         }
         for p in list(root, "ReportParameters", "ReportParameter") {
@@ -336,6 +383,13 @@ impl<'a> Importer<'a> {
 
     // Data.
 
+    /// The shared dataset that one of the report stands for, if its file was given.
+    fn shared_by(&self, d: Xml) -> Option<Xml<'a>> {
+        let wanted = last_part(text(d, "SharedDataSet/SharedDataSetReference")?);
+        let (_, root) = self.shared.iter().find(|(name, _)| name.eq_ignore_ascii_case(wanted))?;
+        find(*root, "DataSet")
+    }
+
     fn datasets(&mut self, root: Xml) -> (Vec<model::Dataset>, Vec<DataSource>) {
         let mut sources: Vec<DataSource> = list(root, "DataSources", "DataSource")
             .into_iter()
@@ -349,16 +403,35 @@ impl<'a> Importer<'a> {
         let mut out = Vec::new();
         for d in list(root, "DataSets", "DataSet") {
             let dataset = name(d).to_owned();
-            let source = if find(d, "SharedDataSet").is_some() {
+            let shared = self.shared_by(d);
+            let source = if find(d, "SharedDataSet").is_some() && shared.is_none() {
                 self.must_fix(
                     &dataset,
-                    "This is a shared dataset, which is not part of the file. Open the dataset \
-                     and choose where its data comes from.",
+                    "This is a shared dataset, which is not part of the file. Import the report \
+                     again together with the .rsd file of this name, or open the dataset and \
+                     choose where its data comes from.",
                     text(d, "SharedDataSet/SharedDataSetReference"),
                 );
+                let reference = text(d, "SharedDataSet/SharedDataSetReference");
+                let file = format!("{}.rsd", last_part(reference.unwrap_or(&dataset)));
+                if !self.missing.contains(&file) {
+                    self.missing.push(file);
+                }
                 None
             } else {
-                let from = text(d, "Query/DataSourceName").unwrap_or_default();
+                let from = match shared {
+                    None => text(d, "Query/DataSourceName").unwrap_or_default(),
+                    Some(shared) => {
+                        let wanted = text(shared, "Query/DataSourceReference").unwrap_or_default();
+                        // The report may know the same data source by another name.
+                        let same = |s: &Xml| {
+                            text(*s, "DataSourceReference")
+                                .is_some_and(|r| last_part(r) == last_part(wanted))
+                        };
+                        let known = list(root, "DataSources", "DataSource").into_iter().find(same);
+                        known.map_or(last_part(wanted), name)
+                    }
+                };
                 match sources.iter_mut().find(|s| s.name == from) {
                     Some(s) => s.datasets.push(dataset.clone()),
                     None => sources.push(DataSource {
@@ -367,16 +440,27 @@ impl<'a> Importer<'a> {
                         datasets: vec![dataset.clone()],
                     }),
                 }
-                Some(Source::Query { connection: String::new(), sql: self.query(d, &dataset) })
+                Some(Source::Query {
+                    connection: String::new(),
+                    sql: self.query(d, shared, &dataset),
+                })
             };
-            let transform = self.dataset_filter(d, &dataset);
+            let transform = self.dataset_filter(d, shared, &dataset);
             out.push(model::Dataset { name: dataset, source, column_types: Vec::new(), transform });
         }
         sources.retain(|s| !s.datasets.is_empty());
         (out, sources)
     }
 
-    fn query(&mut self, d: Xml, dataset: &str) -> String {
+    /// The query of a dataset, or of the shared one it stands for.
+    fn query(&mut self, d: Xml, shared: Option<Xml>, dataset: &str) -> String {
+        let given = if shared.is_some() {
+            "SharedDataSet/QueryParameters"
+        } else {
+            "Query/QueryParameters"
+        };
+        let given = list(d, given, "QueryParameter");
+        let d = shared.unwrap_or(d);
         let command = text(d, "Query/CommandText").unwrap_or_default();
         if command.trim_start().starts_with('=') {
             self.must_fix(
@@ -390,7 +474,20 @@ impl<'a> Importer<'a> {
         }
         let is_procedure = text(d, "Query/CommandType") == Some("StoredProcedure");
         let mut names = Vec::new();
-        for p in list(d, "Query/QueryParameters", "QueryParameter") {
+        for p in list(d, "Query/DataSetParameters", "DataSetParameter") {
+            if given.iter().any(|g| name(*g).eq_ignore_ascii_case(name(p))) {
+                continue;
+            }
+            self.must_fix(
+                dataset,
+                "The shared dataset has a parameter that the report does not fill in. Write its \
+                 value into the query.",
+                Some(&format!("{} {}", name(p), text(p, "DefaultValue").unwrap_or_default())),
+            );
+            let blocked = format!("{BLOCK}_{}", name(p).trim_start_matches(['@', ':']));
+            names.push((name(p).to_owned(), blocked));
+        }
+        for p in given {
             let (from, source) = (name(p), text(p, "Value").unwrap_or_default());
             let plain = match value(source, None) {
                 Ok(Ast::Member(item, value)) if value.eq_ignore_ascii_case("value") => {
@@ -452,8 +549,22 @@ impl<'a> Importer<'a> {
     }
 
     /// Niral filters in a table or in the query, so a dataset's own filter becomes a script.
-    fn dataset_filter(&mut self, d: Xml, dataset: &str) -> Option<String> {
-        let condition = self.region_filter(d, dataset, &Place::default(), dataset, false).0?;
+    fn dataset_filter(&mut self, d: Xml, shared: Option<Xml>, dataset: &str) -> Option<String> {
+        let place = Place::default();
+        // The filter of a shared dataset knows only its own fields and parameters.
+        let first = shared.and_then(|shared| {
+            let own = Dataset { name: dataset.into(), fields: fields(shared) };
+            let own = Names { datasets: vec![own], parameters: Vec::new() };
+            let names = std::mem::replace(&mut self.names, own);
+            let (condition, _) = self.region_filter(shared, dataset, &place, dataset, false);
+            self.names = names;
+            condition
+        });
+        let (second, _) = self.region_filter(d, dataset, &place, dataset, false);
+        let condition = match (first, second) {
+            (Some(a), Some(b)) => format!("({a}) && ({b})"),
+            (a, b) => a.or(b)?,
+        };
         Some(format!(
             "// The filter from SSRS.\nlet kept = [];\nfor fields in rows {{\n    if {condition} \
              {{ kept.push(fields); }}\n}}\nkept"

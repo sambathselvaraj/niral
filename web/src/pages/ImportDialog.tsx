@@ -21,7 +21,7 @@ const sameName = (connections: ConnectionEntry[], source: DataSource) =>
 
 /** Asks what is not in a report from SSRS, then opens it in the designer. */
 export function ImportDialog({
-  imported: { report, data_sources, notes },
+  imported: { report, data_sources, missing, notes },
   folderId,
   onClose,
 }: {
@@ -74,6 +74,13 @@ export function ImportDialog({
         {notes.length > 0 && "The designer shows the list. "}
         Nothing is saved yet.
       </p>
+      {missing.length > 0 && (
+        <p>
+          The report uses {missing.length === 1 ? "a shared dataset" : "shared datasets"} from {missing.join(", ")}. If you have{" "}
+          {missing.length === 1 ? "that file" : "those files"}, cancel, and choose {missing.length === 1 ? "it" : "them"}{" "}
+          together with the report.
+        </p>
+      )}
       {data_sources.map((s) => (
         <Field
           key={s.name}

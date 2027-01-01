@@ -19,8 +19,11 @@ const KNOWN: &[&str] = &[
     "DataSchema",
     "DataSet",
     "DataSetName",
+    "DataSetParameter",
+    "DataSetParameters",
     "DataSets",
     "DataSourceName",
+    "DataSourceReference",
     "DataTransform",
     "DeferVariableEvaluation",
     "Description",
@@ -211,7 +214,8 @@ fn message(element: &str) -> String {
 fn owner(node: Xml) -> String {
     let is = |n: &Xml, names: &[&str]| names.contains(&n.tag_name().name());
     let has_name = |n: &Xml| {
-        !name(*n).is_empty() && !is(n, &["Group", "Field", "QueryParameter", "ChartSeries"])
+        !name(*n).is_empty()
+            && !is(n, &["Group", "Field", "QueryParameter", "DataSetParameter", "ChartSeries"])
     };
     let Some(owner) = node.ancestors().find(has_name) else { return String::new() };
     let in_cell = owner.parent().is_some_and(|p| is(&p, &["CellContents"]));

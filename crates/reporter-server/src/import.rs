@@ -5,10 +5,10 @@ use crate::auth::{Role, User};
 use crate::error::{ApiError, ApiResult};
 use axum::Json;
 use axum::extract::{Multipart, State};
-use reporter_rdl::Imported;
+use reporter_rdl::{Imported, SharedDataset};
 use std::sync::Arc;
 
-/// Converts a file and keeps nothing. The result is saved from the designer, like any other
+/// Converts a report, with the shared datasets that came along, and keeps nothing. The result is saved from the designer, like any other
 /// report.
 pub async fn import(
     State(app): State<Arc<App>>,
@@ -24,21 +24,37 @@ pub async fn import(
             "you may not add SQL, which reports from SSRS contain; ask someone who may".into(),
         ));
     }
+    let mut report = None;
+    let mut shared = Vec::new();
     let bad = |e: axum::extract::multipart::MultipartError| ApiError::Invalid(e.body_text());
     while let Some(field) = form.next_field().await.map_err(bad)? {
         if field.name() != Some("file") {
             continue;
         }
         let file_name = field.file_name().unwrap_or_default().to_owned();
-        let name = file_name.rsplit_once('.').map_or(&*file_name, |(stem, _)| stem).trim();
+        let (name, ending) = file_name.rsplit_once('.').unwrap_or((&file_name, ""));
+        let (name, is_dataset) = (name.trim(), ending.eq_ignore_ascii_case("rsd"));
         let name = if name.is_empty() { "Imported report" } else { name }.to_owned();
-        let bytes = field.bytes().await.map_err(bad)?;
-        let _place = app.workers.acquire().await;
-        return tokio::task::spawn_blocking(move || reporter_rdl::import(&bytes, &name))
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?
-            .map(Json)
-            .map_err(|e| ApiError::Invalid(e.to_string()));
+        let file = field.bytes().await.map_err(bad)?;
+        if is_dataset {
+            shared.push(SharedDataset { name, file: file.into() });
+        } else if report.replace((name, file)).is_some() {
+            return Err(ApiError::Invalid(
+                "choose one report at a time, and the shared datasets (.rsd) that it uses".into(),
+            ));
+        }
     }
-    Err(ApiError::Invalid("no file was sent".into()))
+    let Some((name, file)) = report else {
+        return Err(ApiError::Invalid(
+            "choose a report (.rdl). Shared datasets (.rsd) are imported together with the report \
+             that uses them"
+                .into(),
+        ));
+    };
+    let _place = app.workers.acquire().await;
+    tokio::task::spawn_blocking(move || reporter_rdl::import(&file, &name, &shared))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map(Json)
+        .map_err(|e| ApiError::Invalid(e.to_string()))
 }
