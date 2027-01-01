@@ -3,10 +3,18 @@
 What each version of Niral brings. Before you update, make a
 [backup](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#backups).
 
-## Next
+## 0.2.0
 
 - **Show a report on your website,** to visitors without an account. Your server chooses what each of them sees, with an API key.
   The [user guide](https://github.com/sambathselvaraj/niral/blob/main/docs/user-guide.md#show-a-report-on-your-website) has the steps.
+
+**To update from 0.1.0,** follow [Update Niral](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#update-niral).
+Make a backup first: 0.1.0 does not start with the database of 0.2.0.
+
+**Good to know**
+
+- A proxy in front of Niral must not set `X-Frame-Options` or a `Content-Security-Policy`, or reports do not show on other websites.
+- Every dataset of a report that you show must filter by the value your server fixes, such as the customer. Niral cannot check this.
 
 ## 0.1.0
 

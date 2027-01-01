@@ -531,8 +531,8 @@ are in `.github/workflows/checks.yml`.
 To release a version:
 
 1. Set it in `Cargo.toml`, `web/package.json` and `docker-compose.yml`, run `cargo check` and `npm install` to update the lock files,
-   and describe it in `CHANGELOG.md`. `scripts/release-notes.sh 0.1.0` says what is missing.
-2. When the checks of that commit on `main` have passed, tag it: `git tag -a v0.1.0 -m "Release v0.1.0"`, and push the tag.
+   and describe it in `CHANGELOG.md`. `scripts/release-notes.sh 0.2.0` says what is missing.
+2. When the checks of that commit on `main` have passed, tag it: `git tag -a v0.2.0 -m "Release v0.2.0"`, and push the tag.
 3. GitHub builds the image for both kinds of processors, starts each, publishes them, and drafts the release. Read the draft, and
    publish it.
 

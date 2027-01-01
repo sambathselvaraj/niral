@@ -3,7 +3,7 @@
 # `docker compose up -d db` starts only the database, for development and tests.
 services:
   app:
-    image: ghcr.io/sambathselvaraj/niral:0.1.0
+    image: ghcr.io/sambathselvaraj/niral:0.2.0
     build: .
     depends_on:
       db:
