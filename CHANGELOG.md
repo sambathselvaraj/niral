@@ -14,6 +14,8 @@ What each version of Niral brings. Before you update, make a
 - **More of a report from SSRS is taken over:** hidden parameters, choices that depend on others, start values from a dataset, `Like`,
   `Top N` and `Bottom N`, and the filters of groups.
 - **Tables inside tables,** such as each order with its own list of items. Tables from SSRS keep theirs.
+- **Reports inside reports:** *Subreport* shows a published report inside another one, with values from it. Subreports from SSRS are taken
+  over, if the other report was imported and published before. A report that is used in another one can no longer be deleted.
 - **Several looks in one text,** such as one bold word. Texts from SSRS keep theirs.
 - **Shared datasets from SSRS:** choose the `.rsd` files together with the report.
 - Fixed: a filter on the categories or series of a chart from SSRS was left out without a note, so that the chart showed too much.

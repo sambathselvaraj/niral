@@ -3,6 +3,7 @@
 
 use crate::units::Um;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -48,16 +49,40 @@ pub struct Report {
     pub body: Section,
     #[serde(default)]
     pub page_footer: Section,
+    /// The reports in this one whose hidden parameters it may set, by id. The server writes this
+    /// when it saves, and nothing else may.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "types", ts(skip))]
+    pub trusted: Vec<String>,
 }
 
 impl Report {
     /// The source of every image, fixed or an expression.
     pub fn image_sources(&self) -> Vec<&str> {
         let mut found = Vec::new();
-        for section in [&self.page_header, &self.body, &self.page_footer] {
-            section.items.iter().for_each(|i| i.kind.image_sources(&mut found));
-        }
+        self.each_kind(&mut |kind| {
+            if let ItemKind::Image(image) = kind {
+                found.push(image.source.as_str());
+            }
+        });
         found
+    }
+
+    /// Every place where another report is shown.
+    pub fn subreports(&self) -> Vec<&Subreport> {
+        let mut found = Vec::new();
+        self.each_kind(&mut |kind| {
+            if let ItemKind::Subreport(s) = kind {
+                found.push(s);
+            }
+        });
+        found
+    }
+
+    fn each_kind<'a>(&'a self, visit: &mut dyn FnMut(&'a ItemKind)) {
+        for section in [&self.page_header, &self.body, &self.page_footer] {
+            section.items.iter().for_each(|i| i.kind.each(visit));
+        }
     }
 }
 
@@ -79,6 +104,13 @@ fn prop<T>(prop: &mut Prop<T>, visit: &mut Visit) {
 }
 
 impl Item {
+    /// Whether another report is somewhere in it.
+    pub fn shows_reports(&self) -> bool {
+        let mut found = false;
+        self.kind.each(&mut |kind| found |= matches!(kind, ItemKind::Subreport(_)));
+        found
+    }
+
     /// Every string in it that can hold an expression.
     pub(crate) fn expressions(&mut self, visit: &mut Visit) {
         prop(&mut self.visible, visit);
@@ -157,6 +189,9 @@ impl ItemKind {
             }
             ItemKind::Image(i) => visit(Slot::Marked, &mut i.source),
             ItemKind::Barcode(b) => visit(Slot::Marked, &mut b.value),
+            ItemKind::Subreport(s) => {
+                s.parameters.values_mut().for_each(|v| visit(Slot::Marked, v));
+            }
             ItemKind::Chart(c) => {
                 visit(Slot::Marked, &mut c.title);
                 visit(Slot::Always, &mut c.category);
@@ -177,23 +212,24 @@ impl ItemKind {
         }
     }
 
-    fn image_sources<'a>(&'a self, found: &mut Vec<&'a str>) {
-        fn member<'a>(m: &'a Member, found: &mut Vec<&'a str>) {
-            m.header.iter().for_each(|c| cell(c, found));
-            m.children.iter().for_each(|c| member(c, found));
+    /// This and everything in it.
+    fn each<'a>(&'a self, visit: &mut dyn FnMut(&'a ItemKind)) {
+        fn member<'a>(m: &'a Member, visit: &mut dyn FnMut(&'a ItemKind)) {
+            m.header.iter().for_each(|c| cell(c, visit));
+            m.children.iter().for_each(|c| member(c, visit));
         }
-        fn cell<'a>(c: &'a Cell, found: &mut Vec<&'a str>) {
-            c.content.iter().for_each(|k| k.image_sources(found));
+        fn cell<'a>(c: &'a Cell, visit: &mut dyn FnMut(&'a ItemKind)) {
+            c.content.iter().for_each(|k| k.each(visit));
         }
+        visit(self);
         match self {
-            ItemKind::Image(image) => found.push(&image.source),
-            ItemKind::Rectangle(r) => r.items.iter().for_each(|i| i.kind.image_sources(found)),
+            ItemKind::Rectangle(r) => r.items.iter().for_each(|i| i.kind.each(visit)),
             ItemKind::Tablix(t) => {
-                cell(&t.corner, found);
-                t.rows.iter().flat_map(|r| &r.cells).for_each(|c| cell(c, found));
-                t.row_groups.iter().chain(&t.column_groups).for_each(|m| member(m, found));
+                cell(&t.corner, visit);
+                t.rows.iter().flat_map(|r| &r.cells).for_each(|c| cell(c, visit));
+                t.row_groups.iter().chain(&t.column_groups).for_each(|m| member(m, visit));
             }
-            ItemKind::Text(_) | ItemKind::Line(_) | ItemKind::Barcode(_) | ItemKind::Chart(_) => {}
+            _ => {}
         }
     }
 }
@@ -550,6 +586,18 @@ pub enum ItemKind {
     Barcode(Barcode),
     Chart(Box<Chart>),
     Tablix(Box<Tablix>),
+    Subreport(Subreport),
+}
+
+/// Another report, shown with values from this one.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Subreport {
+    /// The id of the report. Its published version is shown.
+    pub report: String,
+    /// A fixed value or an expression for each of its parameters that gets one.
+    pub parameters: BTreeMap<String, String>,
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]

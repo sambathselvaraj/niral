@@ -321,7 +321,7 @@ sees no values and no rows. Its `today()` is the day of saving. For a parameter 
 
 | Write | To get |
 | --- | --- |
-| `report.body.add(#{ type: "text", … })` | a component: `text`, `tablix` (tables and matrices), `chart`, `image`, `barcode`, `line` or `rectangle` |
+| `report.body.add(#{ type: "text", … })` | a component: `text`, `tablix` (tables and matrices), `chart`, `image`, `barcode`, `line`, `rectangle` or `subreport` |
 | `report.page_header.height = mm(20)` | the height of a section. The body grows by itself |
 | `mm(12.5)` | a length. All lengths and positions need it |
 | `new_page: true` | this component, and everything at or below its top, on a new page. Only in the body |
@@ -398,6 +398,7 @@ a new report. It needs the permission to write code. Nothing is saved until you 
   are not read.
 - **Shared datasets:** choose their `.rsd` files together with the report. They become datasets of that
   report. To use one in several reports, make a shared dataset in Niral with the same query.
+- **Subreports:** import and publish those reports first. Niral finds them by their name.
 - **What is converted:** text, lines, rectangles, embedded PNG and JPEG images, tables, matrices, simple charts,
   parameters, queries, filters, sorting, page breaks, and most expressions.
 - **What is not:** the designer lists it under **To do** and **To check**, with the original next to it. Where the
@@ -405,7 +406,7 @@ a new report. It needs the permission to write code. Nothing is saved until you 
 
 These have no counterpart in Niral. You get a marked box, or a note:
 
-- subreports, gauges, maps, and images from a database or an address
+- gauges, maps, and images from a database or an address
 - the report's own Visual Basic code, which is kept as a remark in the report script
 - `Top N` filters of a dataset, and filters that come after a `Top N`
 - starting page numbers again, and what only works on a screen, such as links and showing details with a click

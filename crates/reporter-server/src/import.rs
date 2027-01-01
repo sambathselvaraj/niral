@@ -6,10 +6,26 @@ use crate::error::{ApiError, ApiResult};
 use axum::Json;
 use axum::extract::{Multipart, State};
 use reporter_rdl::{Imported, SharedDataset};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Converts a report, with the shared datasets that came along, and keeps nothing. The result is saved from the designer, like any other
-/// report.
+/// The ids of the reports with these names, in lower case. Left out are those that this person
+/// cannot see, and names that several reports have.
+async fn named(app: &App, user: &User, names: Vec<String>) -> ApiResult<HashMap<String, String>> {
+    if names.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let names: Vec<_> = names.iter().map(|n| n.to_lowercase()).collect();
+    let sql = "SELECT lower(name), min(id::text) FROM reports
+        WHERE lower(name) = ANY($1) AND folder_access($2, folder_id) IS NOT NULL
+        GROUP BY lower(name) HAVING count(*) = 1";
+    let found: Vec<(String, String)> =
+        sqlx::query_as(sql).bind(names).bind(user.id).fetch_all(&app.db).await?;
+    Ok(found.into_iter().collect())
+}
+
+/// Converts a report, with the shared datasets that came along, and keeps nothing. The result is
+/// saved from the designer, like any other report.
 pub async fn import(
     State(app): State<Arc<App>>,
     user: User,
@@ -51,8 +67,9 @@ pub async fn import(
                 .into(),
         ));
     };
+    let reports = named(&app, &user, reporter_rdl::inner_reports(&file)).await?;
     let _place = app.workers.acquire().await;
-    tokio::task::spawn_blocking(move || reporter_rdl::import(&file, &name, &shared))
+    tokio::task::spawn_blocking(move || reporter_rdl::import_with(&file, &name, &shared, &reports))
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
         .map(Json)

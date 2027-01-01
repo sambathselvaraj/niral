@@ -134,6 +134,14 @@ pub fn looking() -> Vec<Tool> {
             needed: &["connection_id", "table"],
             effect: Effect::Reads,
         },
+        Tool {
+            name: "get_report_parameters",
+            title: "Get the parameters of a report",
+            description: "Lists the parameters of a published report, for showing it inside another one.",
+            arguments: json!({"report_id": text("The id of the report.")}),
+            needed: &["report_id"],
+            effect: Effect::Reads,
+        },
     ]
 }
 
@@ -289,9 +297,9 @@ pub fn remote() -> Vec<Tool> {
 pub fn drafting() -> Vec<Tool> {
     let mut tools = vec![Tool {
         name: "list_files_and_datasets",
-        title: "List files and shared datasets",
-        description: "Lists the uploaded files and shared datasets in the folder of this report, with \
-            their ids.",
+        title: "List files, shared datasets and reports",
+        description: "Lists the uploaded files, shared datasets and published reports in the folder of \
+            this report, with their ids.",
         arguments: json!({}),
         needed: &[],
         effect: Effect::Reads,
@@ -423,6 +431,11 @@ pub async fn look(
                 let Json(details) =
                     connections::table(State(app), user, Path(connection_id), table).await?;
                 Ok(json!(details).to_string())
+            }
+            "get_report_parameters" => {
+                let Which { report_id } = read(arguments)?;
+                let Json(found) = content::as_subreport(State(app), user, Path(report_id)).await?;
+                Ok(json!(found).to_string())
             }
             _ => return Ok(None),
         }
@@ -902,7 +915,8 @@ mod tests {
         let missing: Vec<&str> = fields
             .map(|name| if name == "data_type" { "type" } else { name })
             // Properties whose parts are written in place of them, and the one that `script` is for.
-            .filter(|name| !matches!(*name, "from" | "of" | "kind" | "design"))
+            // `trusted` is written by the server.
+            .filter(|name| !matches!(*name, "from" | "of" | "kind" | "design" | "trusted"))
             .filter(|name| !REFERENCE.contains(name))
             .collect();
         assert!(missing.is_empty(), "{missing:?}");

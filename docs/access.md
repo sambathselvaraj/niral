@@ -69,6 +69,21 @@ The server fills these in, and the person running the report cannot change them.
   the list decides what is in it. It is made with the owner's rights too, so the report has to use that parameter.
 - **Renaming a group** does not change the conditions that name it.
 
+## Reports inside reports
+
+- **Whoever can run a report sees the reports inside it,** also without access to their folders. So putting a report into another one
+  shares it with more people, as with a shared dataset.
+- To add one, its designer needs *View* on it. That is checked when the report is saved or previewed. One that was there before stays when
+  others change the report.
+- **The inner report runs as the person who runs the outer one.** Its conditions on `globals.username` and `globals.groups` hold.
+- **Its hidden parameters can be set only by somebody with *Edit* on it.** The server records this with the saved report. Others can go on with the
+  layout, but whoever changes what goes to the inner report, such as a dataset, a parameter or the table around it, needs that right too.
+  What becomes hidden later is refused when the report runs.
+- **A hidden parameter that gets its value from an open parameter of the outer report is open too.** Whoever sets it decides that.
+- A script can show only reports whose id is written in it, and none that it puts together while it runs.
+- An empty value is passed on as empty. The default of the inner report does not take its place.
+- All of this holds for [visitors](#visitors-of-other-websites) too. What the program fixed protects an inner report only if it is passed on to it.
+
 ## AI
 
 - **AI tools and the assistant act as the person who uses them**, with the same checks for every step. There is no
@@ -114,6 +129,7 @@ The server fills these in, and the person running the report cannot change them.
 | Level of a person in a folder | the SQL function `folder_access`, used by `need_folder` in `access.rs` |
 | Whether a person may design with a connection | the SQL function `can_use_connection` |
 | SQL, scripts, files and datasets in a report that is saved or previewed | `prepare` in `access.rs` |
+| What a report may pass to those inside it | `trusted` in `access.rs` when it is saved, and `shelf.rs` when it runs |
 | Who an AI tool works for | `owner` in `ai/access.rs`, for every request |
 | Who a program works for, and which reports it can run | `Caller` in `keys.rs`, for every request |
 | What a visitor of another website sees | `Visitor` in `links.rs`, for every request |

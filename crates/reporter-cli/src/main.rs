@@ -116,6 +116,7 @@ fn run() -> Result<(), String> {
         user: Default::default(),
         run_at,
         control: Arc::default(),
+        library: None,
     };
     let kind = out.extension().and_then(|e| e.to_str()).unwrap_or("pdf");
     let result = if matches!(kind, "xlsx" | "csv") {

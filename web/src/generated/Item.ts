@@ -5,6 +5,7 @@ import type { ImageItem } from "./ImageItem";
 import type { LineItem } from "./LineItem";
 import type { Prop } from "./Prop";
 import type { Rectangle } from "./Rectangle";
+import type { Subreport } from "./Subreport";
 import type { Tablix } from "./Tablix";
 import type { TextBox } from "./TextBox";
 import type { Um } from "./Um";
@@ -14,4 +15,4 @@ export type Item = { name: string, x: Um, y: Um, width: Um, height: Um, visible:
  * Starts a new page with this and everything designed at or below its top. Only for
  * components directly in the body.
  */
-new_page?: boolean, } & ({ "type": "text" } & TextBox | { "type": "line" } & LineItem | { "type": "rectangle" } & Rectangle | { "type": "image" } & ImageItem | { "type": "barcode" } & Barcode | { "type": "chart" } & Chart | { "type": "tablix" } & Tablix);
+new_page?: boolean, } & ({ "type": "text" } & TextBox | { "type": "line" } & LineItem | { "type": "rectangle" } & Rectangle | { "type": "image" } & ImageItem | { "type": "barcode" } & Barcode | { "type": "chart" } & Chart | { "type": "tablix" } & Tablix | { "type": "subreport" } & Subreport);

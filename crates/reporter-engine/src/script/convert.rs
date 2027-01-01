@@ -59,6 +59,8 @@ enum Within {
     Item,
     /// The parts of a text.
     Parts,
+    /// The values for the parameters of another report.
+    Values,
 }
 
 pub(super) fn json(value: &Dynamic) -> Fallible<Json> {
@@ -83,6 +85,9 @@ fn convert(value: &Dynamic, within: Within) -> Fallible<Json> {
     if let Some(formula) = value.read_lock::<Formula>() {
         return Ok(marked(&formula.0));
     }
+    if within == Within::Values && !value.is_map() {
+        return given(value);
+    }
     if let Some(items) = value.read_lock::<Array>() {
         return items.iter().map(|i| convert(i, within)).collect();
     }
@@ -104,6 +109,19 @@ fn convert(value: &Dynamic, within: Within) -> Fallible<Json> {
     })
 }
 
+/// A value for a parameter. Everything except a text goes on as an expression, which keeps its kind.
+fn given(value: &Dynamic) -> Fallible<Json> {
+    let one = |v: &Dynamic| to_value(v.clone()).map_err(|e| failure(e.message));
+    if let Some(items) = value.read_lock::<Array>() {
+        let items: Vec<_> = items.iter().map(|i| Ok(quoted(&one(i)?))).collect::<Fallible<_>>()?;
+        return Ok(marked(&format!("[{}]", items.join(", "))));
+    }
+    Ok(match one(value)? {
+        Value::Text(text) => text.trim_start_matches(MARK).into(),
+        other => marked(&quoted(&other)),
+    })
+}
+
 fn object(map: &Map, within: Within) -> Fallible<Json> {
     let kind = map.get("type").and_then(|t| t.clone().into_immutable_string().ok());
     let mut out = serde_json::Map::new();
@@ -122,6 +140,9 @@ fn object(map: &Map, within: Within) -> Fallible<Json> {
                 _ => single.to_plain_text().into(),
             },
             _ if within == Within::Item && key == "parts" => convert(value, Within::Parts)?,
+            _ if kind.as_deref() == Some("subreport") && key == "parameters" => {
+                convert(value, Within::Values)?
+            }
             _ => convert(value, within)?,
         };
         out.insert(key.to_string(), json);

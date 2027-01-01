@@ -19,6 +19,7 @@ pub fn input<'a>(data: &Json, fonts: &'a Fonts) -> Input<'a> {
         user: "tester".into(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Default::default(),
+        library: None,
     }
 }
 

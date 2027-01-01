@@ -94,6 +94,7 @@ expression) and, directly in the body only, `new_page`: true, which starts a new
 | image | `source`: the id of an uploaded picture, a `data:` address, or an expression. `fit`: "contain" or "stretch" |
 | barcode | `value`, `symbology`: "code128", "code39", "ean13" or "qr" |
 | chart | see Charts |
+| subreport | another report: `report` is the id of a published one, and `parameters` has a fixed text or an expression for its parameters: `{"customer": "=fields.id"}`. get_report_parameters lists them. What is left out gets the default of that report. It grows downwards, and its page header and footer are not shown. Not in a page header or footer |
 | tablix | a table or matrix, see Tables |
 
 **style**: `font` ("sans", "serif", "mono"), `size` in points (9), `bold`, `italic`, `color`, `background`, `align` ("auto" puts numbers right; "left",
@@ -106,7 +107,7 @@ A `tablix` is a grid. `columns` are the widths. `rows` lists every kind of row o
 
 - A cell is `{"content": {"type": "text", …}}`, or `{}` if it is empty. The content is a component without name, position and size. With `col_span` 2, the next cell
   is covered, but must still be there as `{}`.
-- A cell can hold text, an image, a barcode or a rectangle. For a chart, line or tablix in a cell, put it into the `items` of a rectangle.
+- A cell can hold text, an image, a barcode, a subreport or a rectangle. For a chart, line or tablix in a cell, put it into the `items` of a rectangle.
 - A tablix in a cell, such as the items of each order, needs rows of its own. With another dataset, its `filter` picks them by comparing with the row
   around it, which is `outer`: `"filter": "fields.order_id == outer.id"`. With the same dataset it gets the rows of the group around it. Give its row the
   height of the inner `rows` together; it grows by itself. `page_break` has no effect in it.

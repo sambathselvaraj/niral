@@ -51,6 +51,12 @@ pub(crate) enum CKind {
     Barcode { value: CProp<Arc<str>>, symbology: Symbology },
     Chart(Box<CChart>),
     Tablix(Box<CTablix>),
+    Subreport(CSubreport),
+}
+
+pub(crate) struct CSubreport {
+    pub report: String,
+    pub parameters: Vec<(String, CProp<Arc<str>>)>,
 }
 
 pub(crate) struct CText {
@@ -442,6 +448,21 @@ impl Compiler<'_> {
                     self.problem(name, "a table cannot be in a page header or footer");
                 }
                 CKind::Tablix(Box::new(self.tablix(name, t)))
+            }
+            ItemKind::Subreport(s) => {
+                if place == Place::Page {
+                    self.problem(name, "a report cannot be in a page header or footer");
+                }
+                if s.report.is_empty() {
+                    self.problem(name, "no report has been chosen");
+                }
+                let value = |(key, value): (&String, &String)| {
+                    (key.clone(), self.text_prop(name, key, value))
+                };
+                CKind::Subreport(CSubreport {
+                    report: s.report.clone(),
+                    parameters: s.parameters.iter().map(value).collect(),
+                })
             }
         }
     }

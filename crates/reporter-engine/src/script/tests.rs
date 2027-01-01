@@ -40,6 +40,7 @@ fn input(fonts: &Fonts, rows: Json) -> Input<'_> {
         user: "someone".into(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Arc::default(),
+        library: None,
     }
 }
 
@@ -389,6 +390,45 @@ fn stand_ins_bring_no_new_functions() {
     placeholder::register(&mut engine, HashSet::new());
     let added: Vec<_> = names(&engine).difference(&before).cloned().collect();
     assert_eq!(added, Vec::<String>::new());
+}
+
+#[test]
+fn values_for_another_report() {
+    let of = |parameters: &str| {
+        let item = format!(
+            "report.body.add(#{{ type: \"subreport\", width: mm(50), height: mm(5), report: \"id\",
+                parameters: {parameters} }});"
+        );
+        let fonts = Fonts::bundled();
+        crate::design(&scripted(&item).unwrap(), input(&fonts, json!([])))
+    };
+    // Each keeps its kind, and a text that looks like code stays a text.
+    let made = of("#{ n: 2, d: date(\"2026-01-31\"), none: (), many: [\"a\", 1.5], t: \"=x\",
+        e: expr(\"fields.n\") }");
+    let made = made.unwrap();
+    let given = &made.subreports()[0].parameters;
+    let given: Vec<_> = given.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    assert_eq!(
+        given,
+        [
+            "d: =date(\"2026-01-31\")",
+            "e: =fields.n",
+            "many: =[\"a\", 1.5]",
+            "n: =2",
+            "none: =()",
+            "t: =\"=x\""
+        ]
+    );
+    assert!(problem(of("#{ n: #{ a: 1 } }")).contains("invalid type"));
+
+    let item = json!({"type": "subreport", "name": "S", "x": 0, "y": 0, "width": 9000,
+        "height": 9000, "report": "id", "parameters": {"From date": "", "x": "=fields.n", "if": "a",
+        "width": "5"}});
+    round_trip(
+        &serde_json::from_value(json!({"schema_version": 1, "name": "R",
+            "datasets": [{"name": "D"}], "body": {"height": 9000, "items": [item]}}))
+        .unwrap(),
+    );
 }
 
 #[test]

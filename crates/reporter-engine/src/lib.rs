@@ -44,6 +44,29 @@ pub struct Input<'a> {
     pub user: Person,
     pub run_at: DateTime<Utc>,
     pub control: Arc<Control>,
+    /// Where to get the reports inside this one. Without it, showing one is an error.
+    pub library: Option<Arc<dyn Library>>,
+}
+
+/// Gives a report the others that are shown inside it. It decides which ones, and which of their
+/// parameters may be set.
+pub trait Library: Send + Sync {
+    /// Called while the pages are made, so it may block.
+    fn open(
+        &self,
+        report: &str,
+        params: BTreeMap<String, ParamValue>,
+    ) -> Result<Opened, RenderError>;
+}
+
+/// A report with everything it needs, as in [`Input`].
+pub struct Opened {
+    pub report: Arc<Report>,
+    pub data: HashMap<String, DataTable>,
+    pub params: BTreeMap<String, ParamValue>,
+    pub assets: HashMap<String, Arc<Vec<u8>>>,
+    /// For the reports inside that one.
+    pub library: Option<Arc<dyn Library>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +77,9 @@ pub enum RenderError {
     Stopped(#[from] Stop),
     #[error("dataset \"{dataset}\": {message}")]
     Data { dataset: String, message: String },
+    /// A report inside this one could not be shown.
+    #[error("{component}: {message}")]
+    Inner { component: String, message: String },
     #[error("the report is longer than {MAX_PAGES} pages")]
     TooLong,
     #[error("{0}")]
@@ -204,55 +230,96 @@ fn evaluate<T>(
         &Context,
     ) -> Result<T, layout::LayoutError>,
 ) -> Result<T, RenderError> {
-    let Input { mut data, mut params, assets, fonts, user, run_at, control } = input;
-    let missing = outline.then(|| fill_in(report, &mut params));
-    let (mut scripts, locale) =
-        start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
-    // A design script needs the data to make its pages. Otherwise problems are found first.
-    let mut compiled = None;
-    if report.design.is_none() {
-        compiled =
-            Some(compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?);
-    }
-
-    let mut tables = Vec::with_capacity(report.datasets.len());
-    for dataset in &report.datasets {
-        if outline {
-            // One row, so that everything which repeats is there once.
-            let row = DataTable::new(Vec::new(), vec![Vec::new()]).map_err(RenderError::Export)?;
-            tables.push((dataset.name.clone(), Arc::new(row)));
-            continue;
-        }
-        let fail = |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
-        let table = data.remove(&dataset.name).ok_or_else(|| fail("no data was loaded".into()))?;
-        let table = shape(dataset, table, &scripts)?;
-        tables.push((dataset.name.clone(), Arc::new(table)));
-    }
-
-    let mut built = None;
-    if let Some(design) = &report.design {
-        let info = scripts.info().clone();
-        built = Some(script::build(report, design, info, &locale, &tables, &control, missing)?);
-    }
-    let report = built.as_ref().unwrap_or(report);
-    let compiled = match compiled {
-        Some(compiled) => compiled,
-        None => compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?,
+    let Input { data, params, assets, fonts, user, run_at, control, library } = input;
+    let ready = Ready::new(report, data, params, user.clone(), run_at, fonts, &control, outline)?;
+    let around = layout::Around {
+        fonts,
+        user: &user,
+        run_at,
+        library: library.as_deref(),
+        depth: 0,
+        control: &control,
     };
-
-    // Components outside a table read the first dataset.
-    let main = report.datasets.first().map(|d| d.name.as_str());
-    let context = Context::new(Arc::new(DataSets::new(tables)), main);
-    let shaper = Shaper::new(fonts);
-    let renderer = layout::Renderer::new(&scripts, &locale, &control, &assets, shaper, outline);
-    work(renderer, report, &compiled, &context).map_err(|e| match e {
+    let mut shaper = Shaper::new(fonts);
+    let Ready { scripts, locale, built, compiled, context } = &ready;
+    let renderer =
+        layout::Renderer::new(scripts, locale, &control, &assets, &mut shaper, around, outline);
+    work(renderer, built.as_ref().unwrap_or(report), compiled, context).map_err(|e| match e {
         layout::LayoutError::Stop(stop) => stop.into(),
         layout::LayoutError::TooLong => RenderError::TooLong,
         layout::LayoutError::TooManyCells => RenderError::Export(format!(
             "the tables have more than {} million cells; filter the data or use fewer columns",
             layout::MAX_CELLS / 1_000_000
         )),
+        layout::LayoutError::Inner(e) => *e,
     })
+}
+
+/// A report whose data is in place and whose expressions are compiled.
+pub(crate) struct Ready {
+    scripts: Scripts,
+    locale: Locale,
+    /// What a design script made of it.
+    built: Option<Report>,
+    compiled: compile::CReport,
+    context: Context,
+}
+
+impl Ready {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        report: &Report,
+        mut data: HashMap<String, DataTable>,
+        mut params: BTreeMap<String, ParamValue>,
+        user: Person,
+        run_at: DateTime<Utc>,
+        fonts: &Fonts,
+        control: &Arc<Control>,
+        outline: bool,
+    ) -> Result<Ready, RenderError> {
+        let missing = outline.then(|| fill_in(report, &mut params));
+        let (mut scripts, locale) =
+            start(report, params, user, run_at, control.clone()).map_err(RenderError::Invalid)?;
+        // A design script needs the data to make its pages. Otherwise problems are found first.
+        let mut compiled = None;
+        if report.design.is_none() {
+            compiled =
+                Some(compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?);
+        }
+
+        let mut tables = Vec::with_capacity(report.datasets.len());
+        for dataset in &report.datasets {
+            if outline {
+                // One row, so that everything which repeats is there once.
+                let row =
+                    DataTable::new(Vec::new(), vec![Vec::new()]).map_err(RenderError::Export)?;
+                tables.push((dataset.name.clone(), Arc::new(row)));
+                continue;
+            }
+            let fail =
+                |message: String| RenderError::Data { dataset: dataset.name.clone(), message };
+            let table =
+                data.remove(&dataset.name).ok_or_else(|| fail("no data was loaded".into()))?;
+            let table = shape(dataset, table, &scripts)?;
+            tables.push((dataset.name.clone(), Arc::new(table)));
+        }
+
+        let mut built = None;
+        if let Some(design) = &report.design {
+            let info = scripts.info().clone();
+            built = Some(script::build(report, design, info, &locale, &tables, control, missing)?);
+        }
+        let report = built.as_ref().unwrap_or(report);
+        let compiled = match compiled {
+            Some(compiled) => compiled,
+            None => compile::compile(report, &mut scripts, fonts).map_err(RenderError::Invalid)?,
+        };
+
+        // Components outside a table read the first dataset.
+        let main = report.datasets.first().map(|d| d.name.as_str());
+        let context = Context::new(Arc::new(DataSets::new(tables)), main);
+        Ok(Ready { scripts, locale, built, compiled, context })
+    }
 }
 
 /// Applies a dataset's column types and transform, as a render would.

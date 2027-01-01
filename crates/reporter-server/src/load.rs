@@ -27,6 +27,7 @@ use tokio::sync::OwnedSemaphorePermit;
 pub type Supplied = BTreeMap<String, serde_json::Value>;
 
 /// One run of a report, from its parameters to its data.
+#[derive(Clone)]
 pub struct Loader {
     pub app: Arc<App>,
     pub report: Arc<Report>,

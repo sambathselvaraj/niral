@@ -4,6 +4,7 @@ import type { Border, Borders, Item, ItemKind, Style } from "../types";
 import { type ContainerId, displayText, isNumber, looksNumeric, type TextKind } from "./model";
 import { CHART_COLORS, type ChartKind } from "./chart";
 import { useDesigner } from "./store";
+import { SubreportView } from "./Subreport";
 
 export const PX_PER_UM = 96 / 25_400;
 const PX_PER_POINT = 96 / 72;
@@ -227,6 +228,8 @@ export function KindView({ kind, scale, container, renderItem }: Props) {
           <span>{displayText(kind.value).text}</span>
         </div>
       );
+    case "subreport":
+      return <SubreportView id={kind.report} />;
     case "chart":
       return <ChartView kind={kind} scale={scale} />;
     case "tablix":

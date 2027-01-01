@@ -7,6 +7,7 @@ use crate::auth::{Role, User};
 use crate::content::{attachment, need_report, stored_report};
 use crate::error::{ApiError, ApiResult};
 use crate::load::{Loader, Prompt, Supplied};
+use crate::shelf::Shelf;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -269,9 +270,11 @@ async fn produce(loader: Loader, params: Supplied, format: OutputFormat) -> ApiR
     let assets = loader.images().await?;
     let (app, report) = (loader.app.clone(), loader.report.clone());
     let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+    let library = Some(Shelf::of(&loader));
     let output = loader
         .blocking(move || {
-            let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+            let input =
+                Input { data, params, assets, fonts: &app.fonts, user, run_at, control, library };
             let as_csv = match format {
                 OutputFormat::Pdf => {
                     return reporter_engine::render(&report, input).map(|r| Output {
@@ -500,9 +503,12 @@ pub async fn without_data<T: Send + 'static>(
     let assets = loader.images().await?;
     let (app, report) = (loader.app.clone(), loader.report.clone());
     let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+    // A box stands in for each.
+    let library = None;
     let work = move || {
         let data = HashMap::new();
-        let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+        let input =
+            Input { data, params, assets, fonts: &app.fonts, user, run_at, control, library };
         work(&report, input)
     };
     Ok(loader.blocking(work).await??)
@@ -525,8 +531,10 @@ pub async fn with_data<T: Send + 'static>(
         let assets = loader.images().await?;
         let (app, report) = (loader.app.clone(), loader.report.clone());
         let (user, run_at, control) = (loader.user.clone(), loader.run_at, loader.control.clone());
+        let library = Some(Shelf::of(&loader));
         let work = move || {
-            let input = Input { data, params, assets, fonts: &app.fonts, user, run_at, control };
+            let input =
+                Input { data, params, assets, fonts: &app.fonts, user, run_at, control, library };
             work(&report, input)
         };
         Ok(loader.blocking(work).await??)

@@ -13,6 +13,7 @@ import {
   lineFor,
   querySnippet,
   sharedSnippet,
+  subreportSnippet,
   snippets,
   takeOver,
   turnBack,
@@ -208,6 +209,13 @@ function Pieces({ onInsert }: { onInsert: Insert }) {
         (contents.data?.files ?? [])
           .filter((f) => f.kind === "image")
           .map((f) => insertable({ label: f.name, insert: imageSnippet(f.id) })),
+        false,
+      )}
+      {group(
+        "Published reports of this folder",
+        (contents.data?.reports ?? [])
+          .filter((r) => r.published_version !== null)
+          .map((r) => insertable({ label: r.name, insert: subreportSnippet(r.id) })),
         false,
       )}
     </aside>

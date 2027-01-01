@@ -89,13 +89,18 @@ impl Renderer<'_> {
         for i in top_down(items) {
             let item = &items[i];
             match &item.kind {
-                CKind::Tablix(_) | CKind::Rectangle(_)
+                CKind::Tablix(_) | CKind::Rectangle(_) | CKind::Subreport(_)
                     if !self.prop(&item.visible, context, &item.name, true)? => {}
                 CKind::Tablix(t) => {
                     out.extend(self.sheet(t, &item.name, context, false)?);
                     out.append(&mut self.inner);
                 }
                 CKind::Rectangle(r) => self.sheets(&r.items, context, out)?,
+                CKind::Subreport(s) => {
+                    self.with_report(s, &item.name, context, |inner, compiled, context| {
+                        inner.sheets(&compiled.body, context, out)
+                    })?;
+                }
                 _ => {}
             }
         }
@@ -153,7 +158,7 @@ impl Renderer<'_> {
         }
 
         let mut contents = t.rows.iter().flat_map(|r| &r.cells).filter_map(|c| c.content.as_ref());
-        let nests = contents.any(holds_tablix);
+        let nests = contents.any(holds_rows);
         let mut grid =
             Grid { t, columns: &columns, levels, sheet: &mut sheet, heading: true, nests };
         self.grid(&mut grid, &row_tree, &context, 0)?;
@@ -272,22 +277,38 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    /// Adds a sheet to those of the tables in others, or its rows to the one for the same table.
+    fn belongs(&mut self, mut sheet: Sheet, place: usize) {
+        self.cells += self.leads.len() * sheet.rows.len();
+        sheet.belong_to(&self.leads);
+        match self.inner.iter_mut().find(|s| s.name == sheet.name) {
+            Some(before) => before.append(sheet),
+            None => self.inner.insert(place, sheet),
+        }
+    }
+
     fn nested_sheets(&mut self, kind: &CKind, name: &Arc<str>, context: &Context) -> Result<()> {
         match kind {
             CKind::Tablix(t) => {
                 let place = self.inner.len();
-                let Some(mut sheet) = self.sheet(t, name, context, true)? else { return Ok(()) };
-                self.cells += self.leads.len() * sheet.rows.len();
-                sheet.belong_to(&self.leads);
-                match self.inner.iter_mut().find(|s| s.name == sheet.name) {
-                    Some(before) => before.append(sheet),
-                    None => self.inner.insert(place, sheet),
+                if let Some(sheet) = self.sheet(t, name, context, true)? {
+                    self.belongs(sheet, place);
+                }
+            }
+            CKind::Subreport(s) => {
+                let mut found = Vec::new();
+                self.with_report(s, name, context, |inner, compiled, context| {
+                    inner.sheets(&compiled.body, context, &mut found)
+                })?;
+                for mut sheet in found {
+                    sheet.name = format!("{name}, {}", sheet.name).into();
+                    self.belongs(sheet, self.inner.len());
                 }
             }
             CKind::Rectangle(r) => {
                 for i in top_down(&r.items) {
                     let item = &r.items[i];
-                    if holds_tablix(&item.kind)
+                    if holds_rows(&item.kind)
                         && self.prop(&item.visible, context, &item.name, true)?
                     {
                         self.nested_sheets(&item.kind, &item.name, context)?;
@@ -350,7 +371,11 @@ impl Renderer<'_> {
                 }
                 cell
             }
-            CKind::Image { .. } | CKind::Line { .. } | CKind::Chart(_) | CKind::Tablix(_) => None,
+            CKind::Image { .. }
+            | CKind::Line { .. }
+            | CKind::Chart(_)
+            | CKind::Tablix(_)
+            | CKind::Subreport(_) => None,
         })
     }
 }
@@ -396,10 +421,11 @@ impl Sheet {
     }
 }
 
-pub(super) fn holds_tablix(kind: &CKind) -> bool {
+/// Whether it has rows of its own, which can go on over pages and have a sheet in an export.
+pub(super) fn holds_rows(kind: &CKind) -> bool {
     match kind {
-        CKind::Tablix(_) => true,
-        CKind::Rectangle(r) => r.items.iter().any(|i| holds_tablix(&i.kind)),
+        CKind::Tablix(_) | CKind::Subreport(_) => true,
+        CKind::Rectangle(r) => r.items.iter().any(|i| holds_rows(&i.kind)),
         _ => false,
     }
 }

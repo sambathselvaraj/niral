@@ -17,6 +17,7 @@ import {
   fitTable,
   getCell,
   mm,
+  needsData,
   newItem,
   newKind,
   putField,
@@ -46,7 +47,9 @@ function placeOf(target: Target): Place {
   return { container: target.container ?? "body", x: snap(target.x), y: snap(target.y) };
 }
 
-export function addComponent(type: SimpleType, place = freePlace()) {
+export function addComponent(type: SimpleType, wanted = freePlace()) {
+  const fits = !needsData(type) || acceptsData(useDesigner.getState().report, wanted.container);
+  const place = fits ? wanted : bodyPlace();
   let name = "";
   edit((draft) => {
     const item = newItem(draft, newKind(type), place.x, place.y);

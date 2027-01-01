@@ -4,7 +4,8 @@ import type { Chart } from "./Chart";
 import type { ImageItem } from "./ImageItem";
 import type { LineItem } from "./LineItem";
 import type { Rectangle } from "./Rectangle";
+import type { Subreport } from "./Subreport";
 import type { Tablix } from "./Tablix";
 import type { TextBox } from "./TextBox";
 
-export type ItemKind = { "type": "text" } & TextBox | { "type": "line" } & LineItem | { "type": "rectangle" } & Rectangle | { "type": "image" } & ImageItem | { "type": "barcode" } & Barcode | { "type": "chart" } & Chart | { "type": "tablix" } & Tablix;
+export type ItemKind = { "type": "text" } & TextBox | { "type": "line" } & LineItem | { "type": "rectangle" } & Rectangle | { "type": "image" } & ImageItem | { "type": "barcode" } & Barcode | { "type": "chart" } & Chart | { "type": "tablix" } & Tablix | { "type": "subreport" } & Subreport;

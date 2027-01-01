@@ -209,8 +209,10 @@ fn value(json: &Json, place: Place, key: &str, depth: usize) -> String {
             let entries: Vec<_> = kept(map, key, place)
                 .into_iter()
                 .map(|k| {
-                    let name =
-                        if RESERVED.contains(&k.as_str()) { quoted_text(k) } else { k.clone() };
+                    // The parameters of another report can have any name.
+                    let free = key == "parameters";
+                    let quoted = free || RESERVED.contains(&k.as_str());
+                    let name = if quoted { quoted_text(k) } else { k.clone() };
                     format!("{name}: {}", value(&map[k], place, k, depth + 1))
                 })
                 .collect();
@@ -221,8 +223,12 @@ fn value(json: &Json, place: Place, key: &str, depth: usize) -> String {
 
 /// The properties worth writing, in the order they are written.
 fn kept<'a>(map: &'a Map<String, Json>, name: &str, place: Place) -> Vec<&'a String> {
-    let mut keys: Vec<&String> =
-        map.iter().filter(|(k, v)| !is_usual(map, k, v, name, place)).map(|e| e.0).collect();
+    let mut keys: Vec<&String> = map
+        .iter()
+        // All of those that another report is given count.
+        .filter(|(k, v)| name == "parameters" || !is_usual(map, k, v, name, place))
+        .map(|e| e.0)
+        .collect();
     keys.sort_by_key(|k| ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len()));
     keys
 }

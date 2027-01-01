@@ -16,6 +16,7 @@ mod xml;
 
 use reporter_engine::model::Report;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -96,9 +97,27 @@ pub struct SharedDataset {
     pub file: Vec<u8>,
 }
 
+/// The names of the reports that one shows inside itself. None if the file cannot be read.
+pub fn inner_reports(file: &[u8]) -> Vec<String> {
+    let Ok(rdl) = decode(file) else { return Vec::new() };
+    let Ok(document) = parse(&rdl) else { return Vec::new() };
+    let all = document.descendants().filter(|n| n.tag_name().name() == "Subreport");
+    all.filter_map(report::inner_name).map(str::to_owned).collect()
+}
+
 /// `name` is what to call the report, as the file does not say. The shared datasets that it uses
 /// become its own.
 pub fn import(file: &[u8], name: &str, shared: &[SharedDataset]) -> Result<Imported, ImportError> {
+    import_with(file, name, shared, &HashMap::new())
+}
+
+/// `reports` has the ids of those that can be shown inside this one, by their names in lower case.
+pub fn import_with(
+    file: &[u8],
+    name: &str,
+    shared: &[SharedDataset],
+    reports: &HashMap<String, String>,
+) -> Result<Imported, ImportError> {
     let rdl = decode(file)?;
     let document = parse(&rdl)?;
     let root = document.root_element();
@@ -125,7 +144,7 @@ pub fn import(file: &[u8], name: &str, shared: &[SharedDataset]) -> Result<Impor
         documents.push((s.name.as_str(), document));
     }
     let shared = documents.iter().map(|(name, d)| (*name, d.root_element())).collect();
-    Ok(report::import(root, name, shared))
+    Ok(report::import(root, name, shared, reports))
 }
 
 fn parse(text: &str) -> Result<roxmltree::Document<'_>, ImportError> {

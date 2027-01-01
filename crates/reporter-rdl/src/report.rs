@@ -9,10 +9,11 @@ use crate::xml::{Xml, find, is_true, list, name, text};
 use crate::{DataSource, Imported, Note, sql};
 use reporter_engine::model::{
     self, Align, Border, Borders, DefaultFrom, Fit, ImageItem, Item, ItemKind, LineItem, Options,
-    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, TextPart, Top, VAlign,
+    PageSetup, Prop, Rectangle, Report, Section, Source, Style, Subreport, TextBox, TextPart, Top,
+    VAlign,
 };
 use reporter_engine::units::Um;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Text put where Niral refuses to run, so that nothing wrong is shown in its place.
 const BLOCK: &str = "not_converted";
@@ -22,6 +23,7 @@ pub(crate) struct Importer<'a> {
     /// The files of shared datasets, by name.
     shared: Vec<(&'a str, Xml<'a>)>,
     missing: Vec<String>,
+    reports: &'a HashMap<String, String>,
     images: HashMap<&'a str, Result<String, String>>,
     notes: Vec<Note>,
     guessed: Vec<String>,
@@ -36,11 +38,13 @@ pub(crate) fn import<'a>(
     root: Xml<'a>,
     report_name: &str,
     shared: Vec<(&'a str, Xml<'a>)>,
+    reports: &'a HashMap<String, String>,
 ) -> Imported {
     let mut i = Importer {
         names: Names::default(),
         shared,
         missing: Vec::new(),
+        reports,
         images: HashMap::new(),
         notes: Vec::new(),
         guessed: Vec::new(),
@@ -126,6 +130,7 @@ pub(crate) fn import<'a>(
         page_header,
         body,
         page_footer,
+        trusted: Vec::new(),
     };
     // What has to be done comes first.
     i.notes.sort_by_key(|n| !n.must_fix);
@@ -227,12 +232,21 @@ pub(crate) fn value(source: &str, data_type: Option<&str>) -> Result<Ast, String
     }
 }
 
+/// What a subreport shows. `None` if an expression decides, or the file does not say.
+pub(crate) fn inner_name<'a>(node: Xml<'a>) -> Option<&'a str> {
+    text(node, "ReportName").map(last_part).filter(|n| !n.is_empty() && !n.starts_with('='))
+}
+
 /// The name at the end of a path on the report server, such as `/Datasets/Cities`.
 fn last_part(path: &str) -> &str {
     let name = path.trim().rsplit(['/', '\\']).next().unwrap_or_default();
     let ending = name.len().checked_sub(4).and_then(|at| name.split_at_checked(at));
     match ending {
-        Some((stem, end)) if [".rsd", ".rds"].iter().any(|e| end.eq_ignore_ascii_case(e)) => stem,
+        Some((stem, end))
+            if [".rsd", ".rds", ".rdl"].iter().any(|e| end.eq_ignore_ascii_case(e)) =>
+        {
+            stem
+        }
         _ => name,
     }
 }
@@ -991,7 +1005,7 @@ impl<'a> Importer<'a> {
             "Image" => self.image(node, item),
             "Tablix" => self.tablix(node, item, place),
             "Chart" => self.chart(node, item),
-            "Subreport" => self.placeholder(item, "A subreport"),
+            "Subreport" => self.subreport(node, item, place),
             "GaugePanel" => self.placeholder(item, "A gauge"),
             "Map" => self.placeholder(item, "A map"),
             "CustomReportItem" => self.placeholder(item, "A custom component"),
@@ -1055,6 +1069,71 @@ impl<'a> Importer<'a> {
                 format!("={}", blocked(hidden))
             }
         })
+    }
+
+    fn subreport(&mut self, node: Xml<'a>, item: &str, place: &Place) -> ItemKind {
+        let Some(name) = inner_name(node) else {
+            return self.placeholder(item, "A subreport chosen by an expression");
+        };
+        let report = self.reports.get(&name.to_lowercase()).cloned().unwrap_or_default();
+        if report.is_empty() {
+            let message = format!(
+                "It shows the report \"{name}\". Import and publish that one too, and then choose it \
+                 here."
+            );
+            self.must_fix(item, &message, None);
+        } else {
+            let message = format!(
+                "It shows the report \"{name}\", which is found by its name. Check that it is the \
+                 right one and that it is published."
+            );
+            self.check(item, &message, None);
+        }
+        let mut parameters = BTreeMap::new();
+        for p in list(node, "Parameters", "Parameter") {
+            let (key, source) = (self::name(p), text(p, "Value").unwrap_or_default());
+            if text(p, "Omit").is_some_and(|o| !o.trim().eq_ignore_ascii_case("false")) {
+                self.must_fix(
+                    item,
+                    &format!(
+                        "SSRS can leave out the parameter \"{key}\". It was left out for good. Give \
+                         it a value if the other report needs one."
+                    ),
+                    text(p, "Omit"),
+                );
+                continue;
+            }
+            // Without a value it is null there, and not the default of the other report.
+            let given = match source.trim_start().starts_with('=') || source.is_empty() {
+                false => source.to_owned(),
+                true if source.is_empty() => "=()".into(),
+                true => match value(source, None).and_then(|ast| self.convert(&ast, place)) {
+                    Ok(code) => format!("={}", code.text),
+                    Err(reason) => {
+                        let message = format!(
+                            "The value for \"{key}\" was not converted: {reason}. The report does \
+                             not run until you replace it."
+                        );
+                        self.must_fix(item, &message, Some(source));
+                        format!("={}", blocked(source))
+                    }
+                },
+            };
+            parameters.insert(key.to_owned(), given);
+        }
+        if let Some(said) = text(node, "NoRowsMessage") {
+            self.check(
+                item,
+                "The text for when the other report has no data was left out. Write it into the \
+                 tables of that report.",
+                Some(said),
+            );
+        }
+        let borders = find(node, "Style").map(|s| self.borders(s, item, place));
+        if borders.is_some_and(|b| b != Borders::default()) {
+            self.check(item, "The line around the other report was left out.", None);
+        }
+        ItemKind::Subreport(Subreport { report, parameters })
     }
 
     fn image(&mut self, node: Xml<'a>, item: &str) -> ItemKind {

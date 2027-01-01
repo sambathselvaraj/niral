@@ -31,6 +31,7 @@ export type CellRef = { table: string } & (
 
 export type TableKind = Extract<ItemKind, { type: "tablix" }>;
 export type TextKind = Extract<ItemKind, { type: "text" }>;
+export type SubreportKind = Extract<ItemKind, { type: "subreport" }>;
 
 export const mm = (value: number) => Math.round(value * 1000);
 
@@ -93,6 +94,7 @@ const SIZES: Record<Exclude<ItemKind["type"], "tablix">, [number, number]> = {
   image: [40, 20],
   barcode: [50, 15],
   chart: [110, 65],
+  subreport: [120, 30],
 };
 
 const BASE_NAMES: Record<ItemKind["type"], string> = {
@@ -103,6 +105,7 @@ const BASE_NAMES: Record<ItemKind["type"], string> = {
   barcode: "Barcode",
   chart: "Chart",
   tablix: "Table",
+  subreport: "Subreport",
 };
 
 export function newKind(type: SimpleType): ItemKind {
@@ -124,6 +127,8 @@ export function newKind(type: SimpleType): ItemKind {
       return { type, source: "", fit: "contain" };
     case "barcode":
       return { type, value: "12345", symbology: "code128" };
+    case "subreport":
+      return { type, report: "", parameters: {} };
   }
 }
 
@@ -213,7 +218,7 @@ export function containerItems(report: Report, id: ContainerId): Item[] | null {
   return report[id as SectionName].items;
 }
 
-/** Tables and charts fit anywhere except in page headers and footers, which are on every page. */
+/** Tables, charts and other reports fit anywhere except in page headers and footers, which are on every page. */
 export function acceptsData(report: Report, id: ContainerId) {
   if (id === "page_header" || id === "page_footer") return false;
   const list = containerItems(report, id);
@@ -222,10 +227,12 @@ export function acceptsData(report: Report, id: ContainerId) {
   );
 }
 
+export const needsData = (type: ItemKind["type"]) => type === "tablix" || type === "chart" || type === "subreport";
+
 /** Whether a component, with everything in it, may be put in a container. */
 function accepts(report: Report, id: ContainerId, item: Item) {
   const inside = [...itemsIn([item])];
-  return !inside.some((found) => found.item.type === "tablix" || found.item.type === "chart") || acceptsData(report, id);
+  return !inside.some((found) => needsData(found.item.type)) || acceptsData(report, id);
 }
 
 export function uniqueName(report: Report, base: string) {

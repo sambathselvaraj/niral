@@ -3,6 +3,7 @@ import {
   Barcode,
   ChartColumn,
   Database,
+  FileText,
   Grid3x3,
   Image,
   Minus,
@@ -41,6 +42,7 @@ const COMPONENTS = [
   ["barcode", "Barcode", Barcode],
   ["rectangle", "Rectangle", Square],
   ["line", "Line", Minus],
+  ["subreport", "Subreport", FileText],
 ] as const satisfies readonly (readonly [SimpleType | "table" | "matrix" | "chart", string, typeof Type])[];
 
 const askTable = (request: TableRequest) => openDialog({ open: "table", ...request });

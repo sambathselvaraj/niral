@@ -166,6 +166,7 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
         design: None,
         page_header: Default::default(),
         page_footer: Default::default(),
+        trusted: Default::default(),
         body: model::Section {
             height: Default::default(),
             items: vec![model::Item {
@@ -206,6 +207,7 @@ fn run(sources: &[&str], detail: bool) -> Vec<Vec<String>> {
         user: "someone".into(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Arc::default(),
+        library: None,
     };
     let out = reporter_engine::export(&report, input, true).unwrap_or_else(|e| panic!("{e:?}"));
     let text = String::from_utf8(out.bytes).unwrap();

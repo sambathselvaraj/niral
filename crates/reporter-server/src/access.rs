@@ -1,8 +1,9 @@
 //! Who may do what: folders, and the parts of a report definition that need more trust.
 
 use crate::App;
-use crate::auth::User;
+use crate::auth::{Role, User};
 use crate::error::{ApiError, ApiResult};
+use crate::shelf;
 use chrono::Utc;
 use reporter_engine::model::{Dataset, Report, Source, TableQuery};
 use reporter_engine::{Control, RenderError};
@@ -78,6 +79,16 @@ pub async fn scripted_images<'a>(app: &App, ids: Vec<&'a str>) -> ApiResult<Vec<
     Ok(ids.into_iter().filter(|id| id.parse().is_ok_and(|id| images.contains(&id))).collect())
 }
 
+/// The reports among the ids in a design script, like its images.
+async fn scripted_reports(app: &App, ids: &[&str]) -> ApiResult<Vec<Uuid>> {
+    let parsed: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    if parsed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = "SELECT id FROM reports WHERE id = ANY($1)";
+    Ok(sqlx::query_scalar(sql).bind(parsed).fetch_all(&app.db).await?)
+}
+
 /// What a definition contains that ordinary designers may not add.
 #[derive(Default)]
 struct Sensitive<'a> {
@@ -88,6 +99,7 @@ struct Sensitive<'a> {
     files: HashSet<&'a str>,
     shared: HashSet<&'a str>,
     images: HashSet<&'a str>,
+    reports: HashSet<&'a str>,
     /// Every id in the design script, whatever it is for.
     mentioned: HashSet<&'a str>,
 }
@@ -122,6 +134,7 @@ impl<'a> Sensitive<'a> {
             found.dataset(dataset);
         }
         found.images.extend(report.image_sources().into_iter().flat_map(image_ids));
+        found.reports.extend(report.subreports().iter().map(|s| s.report.as_str()));
         found.mentioned.extend(report.design.iter().flat_map(|design| image_ids(design)));
         found
     }
@@ -180,7 +193,82 @@ pub async fn prepare(
         report = declared(app, design, report.name).await?;
     }
     check_report(app, user, &report, before).await?;
+    report.trusted = trusted(app, user, &report, before).await?;
     Ok(report)
+}
+
+/// The reports inside this one whose hidden parameters it may set: those that this person can
+/// change, and those that were approved before, as long as the same values go to them.
+async fn trusted(
+    app: &App,
+    user: &User,
+    report: &Report,
+    before: Option<&Report>,
+) -> ApiResult<Vec<String>> {
+    let shown = shelf::mentioned(report);
+    if shown.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut trusted: HashSet<Uuid> = HashSet::new();
+    if user.role != Role::Viewer {
+        let sql = "SELECT id FROM reports
+            WHERE id = ANY($1) AND folder_access($2, folder_id) IN ('edit', 'manage')";
+        let own: Vec<Uuid> =
+            sqlx::query_scalar(sql).bind(&shown).bind(user.id).fetch_all(&app.db).await?;
+        trusted.extend(own);
+    }
+    if let Some(before) = before.filter(|b| decides(b) == decides(report)) {
+        let kept = before.trusted.iter().filter_map(|id| id.parse().ok());
+        trusted.extend(kept.filter(|id| shown.contains(id)));
+    }
+    for s in report.subreports() {
+        let Ok(id) = s.report.parse::<Uuid>() else { continue };
+        if trusted.contains(&id) {
+            continue;
+        }
+        let sql = "SELECT p->>'name' FROM reports r
+            JOIN report_versions v ON v.report_id = r.id AND v.version = r.published_version,
+            jsonb_array_elements(v.definition->'parameters') p
+            WHERE r.id = $1 AND (p->>'hidden')::boolean";
+        let hidden: Vec<String> = sqlx::query_scalar(sql).bind(id).fetch_all(&app.db).await?;
+        let set = |name: &&String| s.parameters.keys().any(|k| k.eq_ignore_ascii_case(name));
+        if let Some(name) = hidden.iter().find(set) {
+            return Err(ApiError::Forbidden(format!(
+                "\"{name}\" is a hidden parameter of another report. Only somebody who can change \
+                 that report may set it, or change what goes to it"
+            )));
+        }
+    }
+    let mut trusted: Vec<_> = trusted.iter().map(Uuid::to_string).collect();
+    trusted.sort();
+    Ok(trusted)
+}
+
+/// Everything in a report that has a say in the values for the reports inside it.
+fn decides(report: &Report) -> serde_json::Value {
+    let mut shows: Vec<_> = [&report.page_header, &report.body, &report.page_footer]
+        .into_iter()
+        .flat_map(|section| section.items.iter().cloned())
+        .filter(|item| item.shows_reports())
+        .collect();
+    for item in &mut shows {
+        // Moving it changes nothing about them.
+        (item.x, item.y) = Default::default();
+    }
+    shows.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut decides = serde_json::json!({
+        "items": shows,
+        "datasets": report.datasets,
+        "parameters": report.parameters,
+        "locale": report.locale,
+        "script": report.script,
+        "design": report.design,
+    });
+    // Expressions can use the name too, but seldom do. Otherwise anybody may change it.
+    if decides.to_string().contains("report_name") {
+        decides["name"] = report.name.as_str().into();
+    }
+    decides
 }
 
 /// Checks a definition before it is saved or previewed. Anything already in `before`, the
@@ -262,11 +350,18 @@ async fn check(app: &App, user: &User, now: Sensitive<'_>, before: Sensitive<'_>
     for id in connections.into_iter().filter(|id| !id.is_empty()) {
         need_connection(app, user, parse_id(id)?).await?;
     }
-    let mentioned = now.mentioned.difference(&before.mentioned).copied().collect();
-    let scripted = scripted_images(app, mentioned).await?;
+    let mentioned: Vec<&str> = now.mentioned.difference(&before.mentioned).copied().collect();
+    let scripted = scripted_images(app, mentioned.clone()).await?;
     let files = now.files.difference(&before.files).chain(now.images.difference(&before.images));
     for id in files.chain(&scripted) {
         need_item(app, user, "SELECT folder_id FROM files WHERE id = $1", parse_id(id)?).await?;
+    }
+    let mut reports = scripted_reports(app, &mentioned).await?;
+    for id in now.reports.difference(&before.reports).filter(|id| !id.is_empty()) {
+        reports.push(parse_id(id)?);
+    }
+    for id in reports {
+        need_item(app, user, "SELECT folder_id FROM reports WHERE id = $1", id).await?;
     }
     for id in now.shared.difference(&before.shared) {
         let sql = "SELECT folder_id FROM shared_datasets WHERE id = $1";
@@ -286,7 +381,8 @@ pub async fn need_connection(app: &App, user: &User, id: Uuid) -> ApiResult<()> 
 
 async fn need_item(app: &App, user: &User, sql: &'static str, id: Uuid) -> ApiResult<()> {
     let folder: Option<Uuid> = sqlx::query_scalar(sql).bind(id).fetch_optional(&app.db).await?;
-    let missing = || ApiError::Invalid("the report uses a file or dataset you cannot see".into());
+    let missing =
+        || ApiError::Invalid("the report uses a file, dataset or report you cannot see".into());
     let access = folder_access(app, user, folder.ok_or_else(missing)?).await?;
     if access.is_none() { Err(missing()) } else { Ok(()) }
 }

@@ -3,8 +3,10 @@
 mod chart;
 mod export;
 mod fragment;
+mod subreport;
 mod tablix;
 
+use crate::RenderError;
 use crate::barcode;
 use crate::compile::{
     CBorders, CChart, CItem, CKind, CPart, CProp, CReport, CStyle, CTablix, CText,
@@ -20,7 +22,7 @@ use crate::units::Um;
 use crate::value::Value;
 use fragment::{Cursor, Fragment, Pager, shifted};
 use rust_decimal::Decimal;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Something the reader of a report should know about, without stopping it.
@@ -33,7 +35,7 @@ pub struct Warning {
     pub count: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum LayoutError {
     #[error(transparent)]
     Stop(#[from] Stop),
@@ -41,6 +43,9 @@ pub(crate) enum LayoutError {
     TooLong,
     #[error("the tables have too many cells")]
     TooManyCells,
+    /// From a report inside this one.
+    #[error(transparent)]
+    Inner(Box<RenderError>),
 }
 
 type Result<T> = std::result::Result<T, LayoutError>;
@@ -48,6 +53,7 @@ type Result<T> = std::result::Result<T, LayoutError>;
 pub(crate) use chart::MAX_SERIES;
 use chart::{GRID, SOFT_INK};
 pub(crate) use export::{Cell, Look, MAX_CELLS, Sheet};
+pub(crate) use subreport::Around;
 
 pub const MAX_PAGES: usize = 20_000;
 
@@ -56,7 +62,11 @@ pub(crate) struct Renderer<'a> {
     locale: &'a Locale,
     control: &'a Control,
     assets: &'a HashMap<String, Arc<Vec<u8>>>,
-    shaper: Shaper,
+    shaper: &'a mut Shaper,
+    /// Where to get the reports inside this one.
+    around: Around<'a>,
+    /// The last few of them, because the same one can be there many times.
+    opened: VecDeque<(String, Arc<subreport::Inner>)>,
     /// There is no data. Names of fields are printed in its place.
     outline: bool,
     images: HashMap<Arc<str>, Option<Arc<ImageData>>>,
@@ -241,7 +251,8 @@ impl<'a> Renderer<'a> {
         locale: &'a Locale,
         control: &'a Control,
         assets: &'a HashMap<String, Arc<Vec<u8>>>,
-        shaper: Shaper,
+        shaper: &'a mut Shaper,
+        around: Around<'a>,
         outline: bool,
     ) -> Self {
         Renderer {
@@ -250,6 +261,8 @@ impl<'a> Renderer<'a> {
             control,
             assets,
             shaper,
+            around,
+            opened: VecDeque::new(),
             outline,
             images: HashMap::new(),
             warnings: Vec::new(),
@@ -321,17 +334,17 @@ impl<'a> Renderer<'a> {
     }
 
     fn warn(&mut self, component: &str, message: &str) {
+        self.warn_times(component, message, 1);
+    }
+
+    fn warn_times(&mut self, component: &str, message: &str, count: usize) {
         let key = (component.to_owned(), message.to_owned());
         if let Some(i) = self.warning_index.get(&key) {
-            self.warnings[*i].count += 1;
+            self.warnings[*i].count += count;
             return;
         }
         self.warning_index.insert(key, self.warnings.len());
-        self.warnings.push(Warning {
-            component: component.into(),
-            message: message.into(),
-            count: 1,
-        });
+        self.warnings.push(Warning { component: component.into(), message: message.into(), count });
     }
 
     fn check_characters(&mut self, shaped: &ShapedText, component: &str) {
@@ -664,6 +677,12 @@ impl<'a> Renderer<'a> {
             CKind::Tablix(t) => {
                 Boxed::plain(Content::Fragment(self.nested(t, width, context, name)?))
             }
+            CKind::Subreport(s) => Boxed::plain(Content::Fragment(match self.outline {
+                true => {
+                    self.report_stand_in(name, Rect::new(Um::ZERO, Um::ZERO, width, Um::mm(10)))
+                }
+                false => self.nested_report(s, width, context, name)?,
+            })),
             // Compilation rejects these as the content of a cell.
             CKind::Line { .. } | CKind::Chart(_) => {
                 Boxed::plain(Content::Fragment(Fragment::default()))
@@ -691,6 +710,9 @@ impl<'a> Renderer<'a> {
             let rect = Rect::new(Um::ZERO, Um::ZERO, item.rect.width, item.rect.height);
             let prims = vec![Prim::Stroke { rect, thickness: *thickness, color }];
             return Ok(Fragment { height: item.rect.height, prims, ..Fragment::default() });
+        }
+        if matches!(item.kind, CKind::Subreport(_)) && self.outline {
+            return Ok(self.report_stand_in(&item.name, item.rect));
         }
         if let CKind::Chart(chart) = &item.kind {
             let prims =
@@ -754,7 +776,7 @@ impl<'a> Renderer<'a> {
             if !self.prop(&item.visible, context, &item.name, true)? {
                 continue;
             }
-            if item.new_page {
+            if item.new_page && !pager.endless {
                 if !empty {
                     origin = Cursor { page: lowest.page + 1, y: Um::ZERO };
                     lowest = origin;
@@ -770,7 +792,10 @@ impl<'a> Renderer<'a> {
             let x = x + item.rect.x;
             let end = match &item.kind {
                 CKind::Tablix(t) => self.tablix(pager, t, &item.name, context, at, x)?,
-                CKind::Rectangle(r) if export::holds_tablix(&item.kind) => {
+                CKind::Subreport(s) if !self.outline => {
+                    self.report(pager, s, &item.name, context, at, x)?
+                }
+                CKind::Rectangle(r) if export::holds_rows(&item.kind) => {
                     let background = self.background(&r.background, context, &item.name)?;
                     let border = self.borders(&r.border, context, &item.name)?;
                     let before = pager.sheet(at.page, 0).len();

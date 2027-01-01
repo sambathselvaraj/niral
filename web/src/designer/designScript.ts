@@ -168,6 +168,9 @@ export const querySnippet = (connection: string) => `report.add_dataset(#{ name:
 export const imageSnippet = (id: string) =>
   `    report.body.add(#{ type: "image", ${place(0, 40, 20)}, source: "${id}" });\n`;
 
+export const subreportSnippet = (id: string) =>
+  `    report.body.add(#{ type: "subreport", ${place(0, 180, 30)}, report: "${id}", parameters: #{} });\n`;
+
 export const sharedSnippet = (name: string, id: string) =>
   `report.add_dataset(#{ name: ${JSON.stringify(name)}, source: #{ type: "shared", id: "${id}" } });\n`;
 

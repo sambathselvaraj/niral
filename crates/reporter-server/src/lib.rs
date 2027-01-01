@@ -20,6 +20,7 @@ pub mod microsoft;
 mod programs;
 pub mod runs;
 pub mod schedules;
+mod shelf;
 pub mod sso;
 mod sso_settings;
 pub mod timing;
@@ -204,6 +205,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/reports/{id}/versions", get(content::report_versions))
         .route("/reports/{id}/published", put(content::publish_report))
         .route("/reports/{id}/prompts", get(runs::report_prompts).post(runs::report_prompts_for))
+        .route("/reports/{id}/as-subreport", get(content::as_subreport))
         .route("/reports/{id}/outline", get(runs::report_outline))
         .route("/reports/{id}/runs", post(runs::run_report))
         .route("/reports/{id}/schedules", post(schedules::create))
@@ -319,6 +321,7 @@ pub fn export_types(dir: &str) -> Result<(), ts_rs::ExportError> {
     groups::UserGroup::export_all(&config)?;
     connections::ConnectionGrants::export_all(&config)?;
     content::Contents::export_all(&config)?;
+    content::AsSubreport::export_all(&config)?;
     content::Opened::export_all(&config)?;
     content::Version::export_all(&config)?;
     load::Prompt::export_all(&config)?;

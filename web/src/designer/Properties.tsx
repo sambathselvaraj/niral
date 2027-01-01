@@ -41,6 +41,7 @@ import {
   type TableKind,
 } from "./model";
 import { edit, editItem, loadFields, select, useDesigner } from "./store";
+import { SubreportProperties } from "./Subreport";
 import { TextParts } from "./TextParts";
 
 export function Properties() {
@@ -416,6 +417,8 @@ function KindProperties({ kind, dataset, change }: KindProps) {
           </Prop>
         </>
       );
+    case "subreport":
+      return <SubreportProperties kind={kind} dataset={dataset} change={change} />;
     case "tablix":
     case "chart":
       // These have a panel of their own.
@@ -708,6 +711,7 @@ const CONTENTS = [
   ["image", "Image"],
   ["barcode", "Barcode"],
   ["rectangle", "Free layout"],
+  ["subreport", "Subreport"],
 ] as const;
 
 function CellProperties({ at }: { at: CellRef }) {

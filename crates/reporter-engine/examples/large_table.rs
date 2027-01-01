@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         user: Default::default(),
         run_at: chrono::DateTime::UNIX_EPOCH,
         control: Default::default(),
+        library: None,
     };
 
     let started = Instant::now();

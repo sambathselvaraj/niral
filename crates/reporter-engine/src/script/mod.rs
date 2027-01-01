@@ -69,6 +69,7 @@ impl Names {
             Some("barcode") => "Barcode",
             Some("chart") => "Chart",
             Some("tablix") => "Table",
+            Some("subreport") => "Subreport",
             _ => "Component",
         };
         let last = self.last.entry(base).or_default();
@@ -179,6 +180,7 @@ fn empty_report(name: &str) -> Report {
         page_header: Section::default(),
         body: Section::default(),
         page_footer: Section::default(),
+        trusted: Vec::new(),
     }
 }
 

@@ -6,6 +6,7 @@ use crate::auth::{Role, User};
 use crate::connections::Settings;
 use crate::error::{ApiError, ApiResult};
 use crate::load::file_path;
+use crate::runs::{published, sees_hidden};
 use axum::Json;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderName, StatusCode, header};
@@ -14,21 +15,22 @@ use chrono::{DateTime, Utc};
 use reporter_data::Dialect;
 use reporter_data::files::FileKind;
 use reporter_engine::image::{ImageData, ImageFormat};
-use reporter_engine::model::{Dataset, Report, SCHEMA_VERSION, Source};
+use reporter_engine::model::{DataType, Dataset, Report, SCHEMA_VERSION, Source};
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
 use std::sync::Arc;
 
-/// Refuses to delete something that a current report or a shared dataset still names.
+/// Refuses to delete something that a current report, other than itself, or a shared dataset still
+/// names.
 pub async fn need_unused(app: &App, id: Uuid) -> ApiResult<()> {
     let sql = "SELECT r.name FROM reports r JOIN report_versions v ON v.report_id = r.id
             AND v.version IN (r.latest_version, r.published_version)
-            WHERE v.definition::text LIKE $1
+            WHERE v.definition::text LIKE $1 AND r.id <> $2
         UNION SELECT name FROM shared_datasets WHERE definition::text LIKE $1
         UNION SELECT name FROM connections WHERE settings::text LIKE $1
         LIMIT 1";
     let user: Option<String> =
-        sqlx::query_scalar(sql).bind(format!("%{id}%")).fetch_optional(&app.db).await?;
+        sqlx::query_scalar(sql).bind(format!("%{id}%")).bind(id).fetch_optional(&app.db).await?;
     match user {
         Some(user) => Err(ApiError::Conflict(format!("it is still used by \"{user}\""))),
         None => Ok(()),
@@ -214,7 +216,11 @@ pub struct Contents {
 impl Contents {
     /// What a report can be made of.
     pub fn material(&self) -> serde_json::Value {
-        serde_json::json!({"files": self.files, "shared_datasets": self.datasets})
+        let reports: Vec<_> =
+            self.reports.iter().filter(|r| r.published_version.is_some()).collect();
+        serde_json::json!({
+            "files": self.files, "shared_datasets": self.datasets, "published_reports": reports
+        })
     }
 }
 
@@ -371,7 +377,9 @@ pub async fn open_report(
     let (folder_id, latest_version, published_version): (Uuid, i32, Option<i32>) =
         sqlx::query_as(sql).bind(id).fetch_one(&app.db).await?;
     let version = which.version.unwrap_or(latest_version);
-    let definition = stored_report(&app, id, version).await?;
+    let mut definition = stored_report(&app, id, version).await?;
+    // Only the server has a use for it.
+    definition.trusted.clear();
     Ok(Json(Opened { id, folder_id, version, latest_version, published_version, definition }))
 }
 
@@ -460,12 +468,58 @@ pub async fn publish_report(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// A parameter that a report around this one can give a value.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct Takes {
+    name: String,
+    label: String,
+    #[serde(rename = "type")]
+    data_type: DataType,
+    multi: bool,
+    /// Without a value the report cannot run.
+    needed: bool,
+    hidden: bool,
+}
+
+/// The published version, for showing it inside another report.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct AsSubreport {
+    name: String,
+    folder_id: Uuid,
+    /// Hidden ones are listed only for people who can set them.
+    parameters: Vec<Takes>,
+}
+
+pub async fn as_subreport(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AsSubreport>> {
+    let report = published(&app, &user, id).await?;
+    let all = sees_hidden(&app, &user, id).await?;
+    let shown = report.parameters.into_iter().filter(|p| all || !p.hidden);
+    let takes = shown.map(|p| Takes {
+        label: if p.label.is_empty() { p.name.clone() } else { p.label },
+        name: p.name,
+        data_type: p.data_type,
+        multi: p.multi,
+        needed: p.required && p.default.is_none() && p.default_from.is_none(),
+        hidden: p.hidden,
+    });
+    let sql = "SELECT name, folder_id FROM reports WHERE id = $1";
+    let (name, folder_id) = sqlx::query_as(sql).bind(id).fetch_one(&app.db).await?;
+    Ok(Json(AsSubreport { name, folder_id, parameters: takes.collect() }))
+}
+
 pub async fn delete_report(
     State(app): State<Arc<App>>,
     user: User,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     need_report(&app, &user, id, Access::Manage).await?;
+    need_unused(&app, id).await?;
     sqlx::query("DELETE FROM reports WHERE id = $1").bind(id).execute(&app.db).await?;
     Ok(StatusCode::NO_CONTENT)
 }

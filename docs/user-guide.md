@@ -199,6 +199,7 @@ Parameters are the questions somebody answers before the report runs. Choose the
 | Barcode | Code 128, Code 39, EAN-13 or a QR code |
 | Rectangle | a colored or framed area that other components can stand in |
 | Line | horizontal, vertical or slanted |
+| Subreport | another report. See [A report inside a report](#a-report-inside-a-report) |
 
 **Mix several looks in one text,** such as one bold word, with *Mix several looks*. Each part has its own text or expression, color, size,
 and bold or italic type. What a part does not set comes from the text style.
@@ -263,6 +264,28 @@ page. In Excel and CSV files, the inner tables come after the outer one, all of 
 
 If a page for each customer should have several tables below each other, a
 [design script](#a-page-with-several-tables-for-each-customer) can do it too.
+
+## A report inside a report
+
+*Subreport* shows a published report inside this one, such as the same address block in every letter, or the details of each customer.
+
+1. Publish the report that goes inside.
+2. Put a *Subreport* on the page, into an empty cell of a table, or into a cell with *Free layout*. Choose its *Folder* and the *Report*.
+3. Fill in *Values for its parameters*. In the row of a table, `=fields.id` gives each row its own. What you leave empty gets the default of the
+   other report.
+
+- **It grows like a table,** goes on over pages, and moves down what is below it. Its page header, footer and margins are not used.
+- **It has data, functions, language and currency of its own.** Give it everything else through its parameters.
+- **The published version is shown.** When somebody publishes a new one, every report around it changes too.
+- **An expression without a value is passed on as empty.** It does not turn into the default, which could show more than you meant. If the other
+  report needs a value, this one stops with a message.
+- **For many rows, a [table inside a table](#a-table-inside-a-table) is faster.** A subreport reads its data again for each different value.
+- In Excel and CSV files, its tables come after those around them.
+- Reports can be inside each other up to five deep.
+
+**Everybody who can run the outer report sees the inner one in it,** also without access to its folder. It still runs as the person who runs the
+report, so what shows [people only their own data](#show-people-only-their-own-data) works as before. To put a report into another one you have to be
+able to run it. To set its hidden parameters, you have to be able to design in its folder.
 
 ## Charts
 
@@ -432,6 +455,7 @@ directly in the body.
 | `"rectangle"` | `background`, `border`, `items` (a list of components, placed from its corner) |
 | `"image"` | `source`, `fit`: `"contain"` or `"stretch"` |
 | `"barcode"` | `value`, `symbology`: `"code128"`, `"code39"`, `"ean13"` or `"qr"` |
+| `"subreport"` | `report`: the id of a published report, `parameters`: `#{ "customer": expr("fields.id") }` |
 | `"chart"` | `dataset`, `form`: `"column"`, `"bar"`, `"line"` or `"pie"`, `category`, `values`, `series`, `filter`, `sort`, `category_filter`, `top`, `title`, `format`, `category_format`, `legend`: `"bottom"`, `"right"` or `"none"`, `stacked`, `show_values`, `colors`, `text_size`, `no_rows_text` |
 | `"tablix"` | a table or matrix: `dataset`, `columns`, `rows`, `row_groups`, `filter`, `top`, `no_rows_text`, and for a matrix `column_groups`, `row_header_widths`, `column_header_heights`, `corner` |
 
@@ -954,7 +978,7 @@ All other parameters keep their defaults. The answer lists them as `defaults`, s
 ## Bring reports from SSRS
 
 *Import from SSRS* opens an `.rdl` file as a new report. If it uses shared datasets, choose their `.rsd` files at the same time, with Ctrl or
-Shift. They become datasets of the report. Work through its *To do* and *To check* lists below the page, then compare the
+Shift. They become datasets of the report. Import and publish the reports that it shows inside itself first. Niral finds them by their name. Work through its *To do* and *To check* lists below the page, then compare the
 result with the original. You can go on by drag and drop or as a script.
 
 ## Before you publish
@@ -983,6 +1007,7 @@ result with the original. You can go on by drag and drop or as a script.
 | There is no *Publish* | you can design in this folder, but not publish. Ask somebody who [manages it](#who-can-use-a-report) |
 | There is no *Assistant* or no *AI tools* | an administrator has not turned it on, or your account cannot design reports |
 | The assistant cannot find a table | ask an administrator to open the connection to you |
+| *The report … is not published*, with the name of a *Subreport* | publish that report too |
 | Somebody cannot find a report | publish it, and invite them to its folder |
 | Somebody sees no rows, but you do | the report may show [each person their own data](#show-people-only-their-own-data). Compare the data with their username and groups |
 | *You may not use one of the connections* | ask an administrator to open the connection to you |
@@ -993,4 +1018,4 @@ result with the original. You can go on by drag and drop or as a script.
 - A script can add 10,000 components. A script can be turned back into drag and drop with up to 2,000.
 - Five of your reports can run or wait at the same time.
 - A schedule can send one file to 20 people, or 500 copies to the people on a list.
-- Scripts cannot reach files, the network or other reports.
+- Scripts cannot reach files or the network. Of other reports, they can show only those whose id is written in them.

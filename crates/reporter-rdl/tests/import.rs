@@ -35,7 +35,39 @@ fn input(fonts: &Fonts) -> Input<'_> {
         user: Default::default(),
         run_at: "2026-03-05T09:30:00Z".parse().unwrap(),
         control: Arc::default(),
+        library: None,
     }
+}
+
+#[test]
+fn reports_inside_the_report() {
+    let inner = |extra: &str| {
+        format!(
+            "<Subreport Name=\"Sub\"><ReportName>/Shop/One order.rdl</ReportName>{extra}</Subreport>"
+        )
+    };
+    let given = inner(
+        "<Parameters><Parameter Name=\"Id\"><Value>=Fields!A.Value + 1</Value></Parameter>\
+         <Parameter Name=\"Kind\"><Value>all</Value></Parameter>\
+         <Parameter Name=\"None\" />\
+         <Parameter Name=\"Maybe\"><Value>1</Value><Omit>=True</Omit></Parameter>\
+         <Parameter Name=\"Bad\"><Value>=Nonsense(1)</Value></Parameter></Parameters>\
+         <NoRowsMessage>nothing</NoRowsMessage>",
+    );
+    let imported = small(&given, DATA);
+    let [sub] = imported.report.subreports()[..] else { panic!() };
+    assert_eq!(sub.report, "");
+    let values: Vec<_> = sub.parameters.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let [bad, id, kind, none] = values[..] else { panic!("{values:?}") };
+    assert!(bad.0 == "Bad" && bad.1.contains("not_converted"), "{bad:?}");
+    assert!(id.0 == "Id" && id.1 == "=(fields[\"a\"] ?? 0) + 1", "{id:?}");
+    assert_eq!((kind, none), (("Kind", "all"), ("None", "=()")));
+    for message in ["the report \"One order\". Import", "can leave out", "was not converted"] {
+        assert!(has(&imported.notes, true, message), "{message}");
+    }
+    assert!(has(&imported.notes, false, "has no data"));
+    let chosen = given.replace("/Shop/One order.rdl", "=Fields!A.Value");
+    assert!(has(&small(&chosen, DATA).notes, true, "chosen by an expression"));
 }
 
 /// Written as a script and made again, the report must be exactly the same.
@@ -156,10 +188,15 @@ fn grouped_table() {
 
 #[test]
 fn matrix_and_chart_of_2008() {
-    let imported = import(fixture("rdl/matrix.rdl").as_bytes(), "Matrix", &[]).unwrap();
+    let file = fixture("rdl/matrix.rdl");
+    assert_eq!(reporter_rdl::inner_reports(file.as_bytes()), ["Other"]);
+    let known = HashMap::from([("other".to_owned(), "an id".to_owned())]);
+    let mut imported = reporter_rdl::import_with(file.as_bytes(), "Matrix", &[], &known).unwrap();
     assert_eq!(problems(&imported.report), "");
     same_as_script(&imported.report);
-    assert!(has(&imported.notes, true, "A subreport was not imported"));
+    assert!(has(&imported.notes, false, "the report \"Other\", which is found by its name"));
+    assert_eq!(imported.report.subreports()[0].report, "an id");
+    imported.report.body.items.retain(|i| !i.shows_reports());
     assert!(has(&imported.notes, false, "stored procedure"));
     assert_eq!(imported.data_sources[0].name, "Shared1");
     let Some(Source::Query { sql, .. }) = &imported.report.datasets[0].source else { panic!() };
