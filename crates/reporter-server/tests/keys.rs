@@ -614,6 +614,93 @@ async fn a_link_shows_no_more_than_it_was_made_for() {
 }
 
 #[tokio::test]
+async fn visitors_choose_among_their_own() {
+    let server = Server::new("links_choices").await;
+    let admin = server.user("admin", Role::Admin, true).await;
+    let robot = server.user("robot", Role::Viewer, false).await;
+    let sales = folder(&admin, "Sales", &[(&robot, "view")]).await;
+    let connection = connection(&admin, &[]).await;
+    let query = |name: &str, sql: &str| {
+        json!({"name": name,
+        "source": {"type": "query", "connection": connection, "sql": sql}})
+    };
+    let mut definition = of_customer(&connection);
+    let own = "SELECT n AS id FROM generate_series(1, 9) n WHERE n % 3 = :customer";
+    definition["datasets"].as_array_mut().unwrap().push(query("own", own));
+    definition["parameters"] = json!([
+        {"name": "customer", "type": "integer", "required": true, "hidden": true},
+        {"name": "least", "type": "integer", "required": true,
+         "default_from": {"dataset": "own", "value": "id"},
+         "options": {"from": "dataset", "dataset": "own", "value": "id", "label": "id"}},
+        {"name": "note", "type": "text", "default": "x",
+         "options": {"from": "dataset", "dataset": "missing", "value": "id", "label": "id"}},
+    ]);
+    let id = published(&admin, &sales, definition.clone()).await;
+    let path = format!("/reports/{id}/links");
+    let form =
+        |customer: i32| json!({"site": SITE, "params": {"customer": customer}, "ask": ["least"]});
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+
+    // Only somebody who can change the report decides about what is hidden.
+    let of_robot = key(&robot, Value::Null).await;
+    let reply = post(&server, &of_robot, &path, form(1)).await;
+    assert_eq!(
+        (reply.status, &reply.json()["problems"][0]["component"]),
+        (invalid, &json!("customer"))
+    );
+    let file = format!("/reports/{id}/file");
+    let reply = post(&server, &of_robot, &file, json!({"params": {"customer": 1}})).await;
+    assert_eq!(reply.status, invalid);
+    let of_admin = key(&admin, Value::Null).await;
+    let ask = json!({"site": SITE, "params": {}, "ask": ["customer"]});
+    post(&server, &of_admin, &path, ask).await.refused(invalid, "nobody can be asked");
+
+    let made = post(&server, &of_admin, &path, form(1)).await.ok();
+    let visitor = Visitor::new(&server, &made);
+    let shown = visitor.get("").await.ok();
+    let values = |prompts: &Value| -> Vec<i64> {
+        let options = prompts[0]["options"].as_array().unwrap();
+        options.iter().map(|o| o["value"].as_i64().unwrap()).collect()
+    };
+    assert_eq!(values(&shown["prompts"]), [1, 4, 7]);
+    assert_eq!(
+        (&shown["prompts"][0]["default"], &shown["prompts"][0]["needs"]),
+        (&json!(1), &json!([]))
+    );
+    assert!(!shown.to_string().contains("customer"), "{shown}");
+    let again = visitor.call("POST", "/prompts", json!({"params": {"least": 4}})).await.ok();
+    assert_eq!(values(&again), [1, 4, 7]);
+    let reply = visitor.call("POST", "/prompts", json!({"params": {"customer": 2}})).await;
+    reply.refused(invalid, "\"customer\" cannot be chosen here");
+
+    // With nothing wrong in the report, they get their rows and no others.
+    definition["parameters"][2]["options"] = Value::Null;
+    let form = json!({"definition": definition, "base_version": 1});
+    admin.put(&format!("/reports/{id}"), form).await.ok();
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 2})).await.ok();
+    assert_eq!(visitor.csv(json!({"least": 4})).await, "4 7 ");
+    assert_eq!(visitor.csv(json!({})).await, "1 4 7 ");
+    let failed = visitor.run(json!({"least": 2}), "csv").await;
+    assert_eq!(failed["status"], "failed");
+
+    // What becomes hidden later is not for visitors with an older link.
+    definition["parameters"][1]["hidden"] = json!(true);
+    let form = json!({"definition": definition, "base_version": 2});
+    admin.put(&format!("/reports/{id}"), form).await.ok();
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 3})).await.ok();
+    assert_eq!(visitor.get("").await.ok()["prompts"], json!([]));
+    let reply = visitor.call("POST", "/runs", json!({"params": {"least": 4}})).await;
+    reply.refused(invalid, "cannot be chosen here");
+
+    // Programs can ask what goes with a value too.
+    let path = format!("/reports/{id}/parameters");
+    let of_two = post(&server, &of_admin, &path, json!({"params": {"customer": 2}})).await.ok();
+    assert_eq!(of_two[1]["default"], 2);
+    let wrong = post(&server, &of_admin, &path, json!({"parms": {}})).await;
+    wrong.refused(invalid, "unknown field `parms`");
+}
+
+#[tokio::test]
 async fn visitors_wait_their_turn() {
     let server = Server::new("links_busy").await;
     let admin = server.user("admin", Role::Admin, true).await;

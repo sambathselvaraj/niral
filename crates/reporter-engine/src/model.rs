@@ -244,8 +244,26 @@ pub struct Parameter {
     /// A value, a list if `multi`, or an `=expression` such as `=today()`.
     #[serde(default)]
     pub default: Option<serde_json::Value>,
+    /// Where the value to start with is read from, in place of `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "types", ts(optional))]
+    pub default_from: Option<DefaultFrom>,
     #[serde(default)]
     pub options: Option<Options>,
+    /// Not asked. Only people who can change the report can give it another value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "types", ts(optional, as = "Option<bool>"))]
+    pub hidden: bool,
+}
+
+/// The first value in a column of a dataset, or all of them if the parameter takes several. Like
+/// one for choices, the dataset can use the parameters before this one.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultFrom {
+    pub dataset: String,
+    pub value: String,
 }
 
 /// The pick list of a parameter. Only listed values are accepted.
@@ -256,7 +274,7 @@ pub enum Options {
     List {
         items: Vec<OptionItem>,
     },
-    /// Read from a dataset that does not itself use parameters.
+    /// Read from a dataset, which can use the parameters before this one.
     Dataset {
         dataset: String,
         value: String,

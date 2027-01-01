@@ -27,7 +27,7 @@ const RUN: HeaderName = HeaderName::from_static("niral-run");
 
 pub fn router() -> Router<Arc<App>> {
     Router::new()
-        .route("/reports/{id}/parameters", get(parameters))
+        .route("/reports/{id}/parameters", get(parameters).post(parameters))
         .route("/reports/{id}/file", post(make_file))
         .route("/reports/{id}/runs", post(start))
         .route("/reports/{id}/links", post(make_link))
@@ -46,6 +46,13 @@ struct Form {
     format: OutputFormat,
 }
 
+/// What a program knows already, for choices that depend on it.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Entered {
+    params: Supplied,
+}
+
 fn read<T: DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
     serde_json::from_slice(body)
         .map_err(|e| ApiError::Invalid(format!("the request cannot be read: {e}")))
@@ -57,6 +64,7 @@ async fn order(app: &App, caller: &Caller, id: &str, body: &[u8]) -> ApiResult<(
     let form = if body.is_empty() { Form::default() } else { read(body)? };
     let report = runs::published(app, &caller.user, id).await?;
     let Form { params, format } = form;
+    runs::check_hidden(app, &caller.user, id, &report, &params).await?;
     Ok((id, Order { report, params, format, key: Some(caller.key), link: None }))
 }
 
@@ -64,11 +72,12 @@ async fn parameters(
     State(app): State<Arc<App>>,
     caller: Caller,
     Path(id): Path<String>,
+    body: Bytes,
 ) -> ApiResult<Json<Vec<Prompt>>> {
     let id = parse_id(&id)?;
     caller.need_report(&app, id).await?;
-    let report = runs::published(&app, &caller.user, id).await?;
-    runs::loader(app, &caller.user, report).await?.prompts().await.map(Json)
+    let Entered { params } = if body.is_empty() { Entered::default() } else { read(&body)? };
+    runs::prompts(app, &caller.user, id, params).await
 }
 
 /// Stops a run when the program that waits for it hangs up.

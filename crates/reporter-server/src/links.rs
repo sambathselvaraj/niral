@@ -3,10 +3,11 @@
 //! one report, with the values that the website chose, for a short time.
 
 use crate::auth::SESSION_HOURS;
+use crate::copies::without_starts;
 use crate::error::{ApiError, ApiResult};
 use crate::keys::{Caller, bearer};
 use crate::load::{Prompt, Supplied};
-use crate::runs::{self, ForLink, Order, Run, RunForm};
+use crate::runs::{self, Entered, ForLink, Order, Run, RunForm};
 use crate::{App, CONTENT_POLICY, crypto};
 use axum::Json;
 use axum::extract::{FromRequestParts, Path, State};
@@ -14,6 +15,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use reporter_engine::model::Parameter;
 use reporter_engine::resolve_params;
 use serde::{Deserialize, Serialize};
 use sqlx::types::{Json as Db, Uuid};
@@ -110,6 +112,11 @@ pub async fn create(
             return Err(ApiError::Invalid(message));
         }
         match report.parameters.iter_mut().find(|p| p.name == *name) {
+            Some(p) if p.hidden => {
+                return Err(ApiError::Invalid(format!(
+                    "\"{name}\" is hidden, so nobody can be asked"
+                )));
+            }
             // The visitor is not there yet.
             Some(p) => p.required = false,
             None => {
@@ -118,11 +125,14 @@ pub async fn create(
             }
         }
     }
-    let defaults = report.parameters.iter().map(|p| &p.name);
+    runs::check_hidden(&app, &caller.user, report_id, &report, &form.params).await?;
+    let all = runs::sees_hidden(&app, &caller.user, report_id).await?;
+    let defaults = report.parameters.iter().filter(|p| all || !p.hidden).map(|p| &p.name);
     let defaults =
         defaults.filter(|n| !form.params.contains_key(*n) && !form.ask.contains(n)).cloned();
     let defaults = defaults.collect();
     // Whoever writes the website should hear about a wrong value, and not the visitor.
+    let report = without_starts(&report);
     let (person, params) = (caller.user.person(&app).await?, form.params.clone());
     runs::examine(&app, move || resolve_params(&report, &params, &person, Utc::now()))
         .await?
@@ -250,6 +260,33 @@ fn hide(error: ApiError) -> ApiError {
 }
 
 impl Visitor {
+    fn may_choose(&self, params: &Supplied) -> ApiResult<()> {
+        match params.keys().find(|name| !self.link.ask.contains(name)) {
+            Some(name) => Err(ApiError::Invalid(format!("\"{name}\" cannot be chosen here"))),
+            None => Ok(()),
+        }
+    }
+
+    /// What to ask. Choices can depend on what the website decided, but only what the visitor may
+    /// fill in gets out.
+    async fn questions(&self, app: Arc<App>, entered: Supplied) -> ApiResult<Embedded> {
+        let Visitor { link, caller } = self;
+        let mut report = runs::published(&app, &caller.user, link.report_id).await?;
+        let name = report.name.clone();
+        let asked = |p: &Parameter| !p.hidden && link.ask.contains(&p.name);
+        let Some(last) = report.parameters.iter().rposition(asked) else {
+            return Ok(Embedded { name, prompts: Vec::new() });
+        };
+        report.parameters.truncate(last + 1);
+        // Nobody chooses from these.
+        report.parameters.iter_mut().filter(|p| !asked(p)).for_each(|p| p.options = None);
+        let mut given = entered;
+        given.extend(link.params.0.clone());
+        let prompts = runs::loader(app, &caller.user, report).await?.prompts(given).await?;
+        let prompts = Prompt::only(prompts, |p| !p.is_hidden() && p.is_one_of(&link.ask));
+        Ok(Embedded { name, prompts })
+    }
+
     async fn own(&self, app: &App, run: Uuid) -> ApiResult<Run> {
         let sql = "SELECT * FROM runs WHERE id = $1 AND link_id = $2 AND expires_at > now()";
         let run: Run = sqlx::query_as(sql).bind(run).bind(self.link.id).fetch_one(&app.db).await?;
@@ -266,19 +303,17 @@ pub struct Embedded {
 }
 
 pub async fn show(State(app): State<Arc<App>>, visitor: Visitor) -> ApiResult<Json<Embedded>> {
-    let ask = &visitor.link.ask;
-    let user = &visitor.caller.user;
-    let read = async {
-        let mut report = runs::published(&app, user, visitor.link.report_id).await?;
-        let name = report.name.clone();
-        report.parameters.retain(|p| ask.contains(&p.name));
-        let prompts = match report.parameters.is_empty() {
-            true => Vec::new(),
-            false => runs::loader(app.clone(), user, report).await?.prompts().await?,
-        };
-        Ok(Json(Embedded { name, prompts }))
-    };
-    read.await.map_err(hide)
+    visitor.questions(app, Supplied::new()).await.map(Json).map_err(hide)
+}
+
+/// The questions again after something was entered that choices depend on.
+pub async fn prompts(
+    State(app): State<Arc<App>>,
+    visitor: Visitor,
+    Json(form): Json<Entered>,
+) -> ApiResult<Json<Vec<Prompt>>> {
+    visitor.may_choose(&form.params)?;
+    visitor.questions(app, form.params).await.map(|e| Json(e.prompts)).map_err(hide)
 }
 
 pub async fn run(
@@ -286,11 +321,16 @@ pub async fn run(
     visitor: Visitor,
     Json(form): Json<RunForm>,
 ) -> ApiResult<Json<Uuid>> {
+    visitor.may_choose(&form.params)?;
     let Visitor { link, caller } = visitor;
-    if let Some(name) = form.params.keys().find(|name| !link.ask.contains(name)) {
-        return Err(ApiError::Invalid(format!("\"{name}\" cannot be chosen here")));
-    }
     let report = runs::published(&app, &caller.user, link.report_id).await.map_err(hide)?;
+    // It can have become hidden since the link was made.
+    if let Some(p) = report.parameters.iter().find(|p| p.hidden && link.ask.contains(&p.name)) {
+        return Err(ApiError::Invalid(format!("\"{}\" cannot be chosen here", p.name)));
+    }
+    // The owner of the key may no longer be allowed to set hidden ones.
+    let fixed = &link.params.0;
+    runs::check_hidden(&app, &caller.user, link.report_id, &report, fixed).await.map_err(hide)?;
     let mut params = form.params;
     params.extend(link.params.0);
     let sql = "UPDATE links SET runs_left = runs_left - 1 WHERE id = $1 AND runs_left > 0";

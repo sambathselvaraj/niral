@@ -57,7 +57,10 @@ The server fills these in, and the person running the report cannot change them.
 - **To protect rows, use the script of the dataset.** It applies to everything in the report. A filter covers only its own
   table or chart, and totals elsewhere still count all rows. Dataset scripts need *write code*. A script that fails stops
   the run, while a component whose *Visible* condition fails is shown.
-- **A parameter is not protection.** The person running the report chooses its value, also when it has a default.
+- **A parameter is protection only when it is hidden.** The person running the report chooses the value of any other, also when
+  it has a default. A hidden one that starts with `=globals.username` can filter in the database, so other rows are not even
+  read. The server refuses a value for it from people without *Edit* and from viewers, also through their
+  API keys and links.
 - **People with *Edit* can see all the data**, because they can use the dataset or the file in a report of their own.
   Without *write code* they cannot remove or change the script of a dataset, which would change published reports at once.
 - **The condition runs after the data is read.** All rows still come from the database and count towards the row limit.
@@ -95,8 +98,9 @@ The server fills these in, and the person running the report cannot change them.
 - **A link shows one report to somebody without an account.** A program makes it with an API key. It works for a time that the
   program chooses, up to a day, and can do no more than the key: when the key ends or its owner loses access, so does the link.
 - **The program fixes the values of parameters.** This is the only thing that keeps the data of visitors apart, so here a parameter is
-  protection. Visitors can only choose those that the program names. An empty value is refused, and so is a parameter that the
-  report does not have, because in both cases a default could show everything.
+  protection. Visitors can only choose those that the program names, and never a hidden one. An empty value is refused, and so is a
+  parameter that the report does not have, because in both cases a default could show everything.
+- Choices can depend on what the program fixed, so that visitors choose only among their own. They do not see the value it fixed.
 - The owner of the key is who runs the report. A program cannot say who the visitor is in `globals.username`, because the owner of
   a key could then see the data of others.
 - Visitors see only the runs of their link, and no messages that name tables or servers.
@@ -113,6 +117,7 @@ The server fills these in, and the person running the report cannot change them.
 | Who an AI tool works for | `owner` in `ai/access.rs`, for every request |
 | Who a program works for, and which reports it can run | `Caller` in `keys.rs`, for every request |
 | What a visitor of another website sees | `Visitor` in `links.rs`, for every request |
+| Who may set a hidden parameter | `check_hidden` in `runs.rs`, whenever a published report runs or asks |
 | What an AI can do | `ai/tools.rs`, which uses the same checks as the app |
 | What a report knows about the person | `User::person` in `auth.rs`, read at the start of every run |
 

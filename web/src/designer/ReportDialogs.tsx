@@ -135,9 +135,44 @@ function DatasetDialog({ name }: { name: string | null }) {
   );
 }
 
+function DatasetSelect({ value, onChange }: { value: string; onChange: (dataset: string) => void }) {
+  const datasets = useDesigner((s) => s.report.datasets);
+  return (
+    <Field label="Dataset">
+      {(ids) => (
+        <Select {...ids} value={value} options={datasets.map((d) => [d.name, d.name] as const)} onChange={onChange} />
+      )}
+    </Field>
+  );
+}
+
+interface ColumnProps {
+  label: string;
+  dataset: string;
+  value: string;
+  onChange: (column: string) => void;
+}
+
+function ColumnSelect({ label, dataset, value, onChange }: ColumnProps) {
+  const columns = useDesigner((s) => s.fields[dataset]) ?? [];
+  return (
+    <Field label={label}>
+      {(ids) => (
+        <select {...ids} required value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Choose…</option>
+          {/* A dataset that needs other parameters may not have shown its columns yet. */}
+          {value && !columns.some((c) => c.name === value) && <option>{value}</option>}
+          {columns.map((c) => (
+            <option key={c.name}>{c.name}</option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
+
 function ParameterDialog({ name }: { name: string | null }) {
   const report = useDesigner((s) => s.report);
-  const fields = useDesigner((s) => s.fields);
   const [start] = useState(() => report.parameters.find((p) => p.name === name) ?? newParameter(""));
   const [p, setP] = useState(start);
   const set = (changes: Partial<Parameter>) => setP({ ...p, ...changes });
@@ -149,7 +184,7 @@ function ParameterDialog({ name }: { name: string | null }) {
   const valid = /^[A-Za-z_]\w*$/.test(p.name);
   const taken = p.name !== name && report.parameters.some((o) => o.name === p.name);
   const { options } = p;
-  const columns = options?.from === "dataset" ? (fields[options.dataset] ?? []) : [];
+  const from = p.default_from;
   const defaultText = Array.isArray(p.default) ? p.default.join(", ") : p.default === null ? "" : String(p.default);
 
   const keep = () => {
@@ -161,7 +196,8 @@ function ParameterDialog({ name }: { name: string | null }) {
         const [value = "", ...label] = line.split("=").map((s) => s.trim());
         return { value, label: label.join("=") || value };
       });
-    const next: Parameter = options?.from === "list" ? { ...p, options: { from: "list", items } } : p;
+    const next: Parameter = options?.from === "list" ? { ...p, options: { from: "list", items } } : { ...p };
+    if (!next.hidden) delete next.hidden;
     edit((draft) => {
       const at = draft.parameters.findIndex((o) => o.name === name);
       if (at < 0) draft.parameters.push(next);
@@ -209,6 +245,45 @@ function ParameterDialog({ name }: { name: string | null }) {
         <Field label="Type">
           {(ids) => <Select {...ids} value={p.type} options={TYPE_OPTIONS} onChange={(type) => set({ type })} />}
         </Field>
+        <Field label="Start with">
+          {(ids) => (
+            <Select
+              {...ids}
+              value={from ? "dataset" : ""}
+              options={[
+                ["", "A value or an expression"],
+                ["dataset", p.multi ? "All values of a dataset" : "The first value of a dataset"],
+              ]}
+              onChange={(kind) => {
+                // Most often it is the dataset with the choices.
+                const like = options?.from === "dataset" ? options : null;
+                const dataset = like?.dataset ?? report.datasets[0]?.name ?? "";
+                setP(
+                  produce(p, (draft) => {
+                    draft.default = null;
+                    if (kind === "dataset") draft.default_from = { dataset, value: like?.value ?? "" };
+                    else delete draft.default_from;
+                  }),
+                );
+              }}
+            />
+          )}
+        </Field>
+      </div>
+      {from ? (
+        <div className="columns">
+          <DatasetSelect
+            value={from.dataset}
+            onChange={(dataset) => set({ default_from: { dataset, value: "" } })}
+          />
+          <ColumnSelect
+            label="Field"
+            dataset={from.dataset}
+            value={from.value}
+            onChange={(value) => set({ default_from: { ...from, value } })}
+          />
+        </div>
+      ) : (
         <TextField
           label="Value to start with"
           hint={p.multi ? "Separate several with commas" : "A value, or an expression such as =today()"}
@@ -219,7 +294,7 @@ function ParameterDialog({ name }: { name: string | null }) {
             } else set({ default: text || null });
           }}
         />
-      </div>
+      )}
       <Checkbox label="A value is needed" checked={p.required} onChange={(required) => set({ required })} />
       <Checkbox
         label="Several values can be given"
@@ -256,35 +331,30 @@ function ParameterDialog({ name }: { name: string | null }) {
       )}
       {options?.from === "dataset" && (
         <div className="columns">
-          <Field label="Dataset">
-            {(ids) => (
-              <Select
-                {...ids}
-                value={options.dataset}
-                options={report.datasets.map((d) => [d.name, d.name] as const)}
-                onChange={(dataset) => set({ options: { ...options, dataset, value: "", label: "" } })}
-              />
-            )}
-          </Field>
+          <DatasetSelect
+            value={options.dataset}
+            onChange={(dataset) => set({ options: { ...options, dataset, value: "", label: "" } })}
+          />
           {(["value", "label"] as const).map((key) => (
-            <Field key={key} label={key === "value" ? "Value field" : "Field to show"}>
-              {(ids) => (
-                <select
-                  {...ids}
-                  required
-                  value={options[key]}
-                  onChange={(e) => set({ options: { ...options, [key]: e.target.value } })}
-                >
-                  <option value="">Choose…</option>
-                  {columns.map((c) => (
-                    <option key={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              )}
-            </Field>
+            <ColumnSelect
+              key={key}
+              label={key === "value" ? "Value field" : "Field to show"}
+              dataset={options.dataset}
+              value={options[key]}
+              onChange={(column) => set({ options: { ...options, [key]: column } })}
+            />
           ))}
         </div>
       )}
+      {(options?.from === "dataset" || p.default_from) && (
+        <p className="hint">The dataset can use the parameters above this one in the list, such as a country for its cities.</p>
+      )}
+      <Checkbox
+        label="Hide it from people who run the report"
+        detail="It keeps the value to start with. Only people who can change the report can set another one, for example in a schedule."
+        checked={p.hidden ?? false}
+        onChange={(hidden) => set({ hidden })}
+      />
     </Dialog>
   );
 }

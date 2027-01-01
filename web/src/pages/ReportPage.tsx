@@ -32,7 +32,7 @@ export function ReportPage() {
         key={id}
         name={title}
         promptsKey={["report", id]}
-        loadPrompts={() => api.get<Prompt[]>(`/reports/${id}/prompts`)}
+        loadPrompts={(params) => api.post<Prompt[]>(`/reports/${id}/prompts`, { params })}
         begin={(params, format) => api.post<string>(`/reports/${id}/runs`, { params, format })}
         outline={{ path: `/reports/${id}/outline` }}
       />

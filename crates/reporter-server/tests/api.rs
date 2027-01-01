@@ -755,6 +755,146 @@ async fn a_report_shows_its_pages_before_it_is_run() {
     }
 }
 
+/// A report whose cities depend on the country, and whose rows depend on who runs it.
+fn of_cities(connection: &str) -> Value {
+    let query = |name: &str, sql: &str| {
+        json!({"name": name,
+        "source": {"type": "query", "connection": connection, "sql": sql}})
+    };
+    let cities = "SELECT * FROM (VALUES ('FR', 'Lyon', 1), ('FR', 'Paris', 2), ('IT', 'Rome', 3))
+        t(country, city, id) WHERE country = :country ORDER BY id";
+    let mut definition = report(
+        "Cities",
+        json!([
+            query(
+                "countries",
+                "SELECT * FROM (VALUES ('FR', 'France'), ('IT', 'Italy')) t(code, name)"
+            ),
+            query("cities", cities),
+            query("rows", "SELECT :who::text AS who, c AS city FROM unnest(:cities::bigint[]) c"),
+        ]),
+    );
+    definition["parameters"] = json!([
+        {"name": "who", "type": "text", "required": true, "hidden": true, "default": "=globals.username"},
+        {"name": "country", "type": "text", "required": true,
+         "options": {"from": "dataset", "dataset": "countries", "value": "code", "label": "name"}},
+        {"name": "cities", "type": "integer", "required": true, "multi": true,
+         "default_from": {"dataset": "cities", "value": "id"},
+         "options": {"from": "dataset", "dataset": "cities", "value": "id", "label": "city"}},
+    ]);
+    definition["body"]["items"] = json!([{"type": "tablix", "name": "T", "x": 0, "y": 0,
+        "width": 20000, "height": 6000, "dataset": "rows", "columns": [20000, 20000],
+        "row_groups": [{"group": {"name": "Row"}}],
+        "rows": [{"height": 6000, "cells": [{"content": {"type": "text", "text": "=fields.who"}},
+            {"content": {"type": "text", "text": "=fields.city"}}]}]}]);
+    definition
+}
+
+#[tokio::test]
+async fn choices_depend_on_other_parameters() {
+    let server = Server::new("dependent").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let folder = folder(&admin, "Sales", &[(&viewer, "view")]).await;
+    let connection = connection(&admin, &[]).await;
+    let form = json!({"folder_id": folder, "definition": of_cities(&connection)});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+    let path = format!("/reports/{id}/prompts");
+    let ask = async |params: Value| {
+        let prompts = viewer.post(&path, json!({"params": params})).await.ok();
+        let [_, cities] = &prompts.as_array().unwrap()[..] else { panic!("{prompts}") };
+        assert_eq!(cities["needs"], json!(["country"]));
+        let labels = cities["options"].as_array().unwrap().iter().map(|o| text(&o["label"]));
+        (labels.collect::<Vec<_>>().join(" "), cities["default"].clone())
+    };
+
+    // Nothing to choose from yet, and the query is not even tried.
+    assert_eq!(ask(json!({})).await, (String::new(), json!([])));
+    assert_eq!(ask(json!({"country": "FR"})).await, ("Lyon Paris".into(), json!([1, 2])));
+    // What was chosen before does not matter once the country is another one.
+    let changed = json!({"country": "IT", "cities": [1]});
+    assert_eq!(ask(changed).await, ("Rome".into(), json!([3])));
+    // Somebody is still typing.
+    assert_eq!(ask(json!({"country": "XX"})).await, (String::new(), json!([])));
+    assert_eq!(ask(json!({"country": ["FR", "IT"]})).await.0, "");
+
+    let run = async |params: Value| {
+        let form = json!({"params": params, "format": "csv"});
+        let run = viewer.post(&format!("/reports/{id}/runs"), form).await.ok();
+        let run = viewer.wait(run).await;
+        if run["status"] != "done" {
+            return run["problems"].to_string();
+        }
+        let file = viewer.get(&format!("/runs/{}/file", text(&run["id"]))).await;
+        String::from_utf8(file.bytes).unwrap().trim_start_matches('\u{feff}').replace("\r\n", " ")
+    };
+    // Without a choice it starts with all of them, as the form shows.
+    assert_eq!(run(json!({"country": "FR"})).await, "viewer,1 viewer,2 ");
+    assert_eq!(run(json!({"country": "FR", "cities": [2]})).await, "viewer,2 ");
+    let wrong = run(json!({"country": "IT", "cities": [2]})).await;
+    assert!(wrong.contains("not one of the choices"), "{wrong}");
+    assert!(run(json!({})).await.contains("a value is needed"));
+
+    // A dataset for choices cannot use what is asked later.
+    let mut definition = of_cities(&connection);
+    definition["parameters"].as_array_mut().unwrap().swap(1, 2);
+    let reply = admin.post("/draft/prompts", json!({"definition": definition})).await;
+    reply.refused(StatusCode::UNPROCESSABLE_ENTITY, "country");
+}
+
+#[tokio::test]
+async fn hidden_parameters_are_not_for_everybody() {
+    let server = Server::new("hidden").await;
+    let admin = server.user("admin", Role::Admin, false).await;
+    let designer = server.user("designer", Role::Designer, false).await;
+    let reader = server.user("reader", Role::Designer, false).await;
+    // An invitation to change things does nothing more for a viewer.
+    let viewer = server.user("viewer", Role::Viewer, false).await;
+    let people = [(&designer, "edit"), (&reader, "view"), (&viewer, "edit")];
+    let folder = folder(&admin, "Sales", &people).await;
+    let connection = connection(&admin, &[]).await;
+    let form = json!({"folder_id": folder, "definition": of_cities(&connection)});
+    let id = text(&admin.post("/reports", form).await.ok());
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 1})).await.ok();
+    let (prompts, runs) = (format!("/reports/{id}/prompts"), format!("/reports/{id}/runs"));
+
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let form = json!({"params": {"who": "boss", "country": "IT"}, "format": "csv"});
+    for client in [&reader, &viewer] {
+        assert!(!client.get(&prompts).await.ok().to_string().contains("who"));
+        for path in [&prompts, &runs] {
+            let reply = client.post(path, form.clone()).await;
+            assert_eq!(
+                (reply.status, &reply.json()["problems"][0]["component"]),
+                (invalid, &json!("who"))
+            );
+        }
+        // No value at all gives the one of the report.
+        let empty = json!({"params": {"who": "", "country": "IT"}});
+        let run = client.post(&runs, empty).await.ok();
+        assert_eq!(client.wait(run).await["status"], "done");
+    }
+    let listed = designer.get(&prompts).await.ok();
+    assert_eq!((&listed[0]["name"], &listed[0]["hidden"]), (&json!("who"), &json!(true)));
+    let run = designer.post(&runs, form).await.ok();
+    let run = designer.wait(run).await;
+    let file = designer.get(&format!("/runs/{}/file", text(&run["id"]))).await;
+    assert_eq!(String::from_utf8(file.bytes).unwrap(), "\u{feff}boss,3\r\n");
+
+    // Without a value it shows nothing, and says whom to ask.
+    let mut definition = of_cities(&connection);
+    definition["parameters"][0]["default"] = Value::Null;
+    admin
+        .put(&format!("/reports/{id}"), json!({"base_version": 1, "definition": definition}))
+        .await
+        .ok();
+    admin.put(&format!("/reports/{id}/published"), json!({"version": 2})).await.ok();
+    let run = viewer.post(&runs, json!({"params": {"country": "IT"}})).await.ok();
+    let failed = viewer.wait(run).await;
+    assert!(failed["problems"].to_string().contains("only people who can change the report"));
+}
+
 #[tokio::test]
 async fn running_reports() {
     let server = Server::new("running").await;

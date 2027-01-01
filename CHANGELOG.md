@@ -3,6 +3,13 @@
 What each version of Niral brings. Before you update, make a
 [backup](https://github.com/sambathselvaraj/niral/blob/main/docs/admin-guide.md#backups).
 
+## Next
+
+- **Choices that depend on another parameter,** such as the cities of a country. Parameters can also start with values from a dataset.
+- **Hidden parameters.** Nobody is asked for them, and only people who can change the report can set them. One that starts with the
+  username shows people only their own rows.
+- **More of a report from SSRS is taken over:** hidden parameters, choices that depend on others, and start values from a dataset.
+
 ## 0.2.0
 
 - **Show a report on your website,** to visitors without an account. Your server chooses what each of them sees, with an API key.

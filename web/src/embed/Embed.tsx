@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, setSignedOutHandler } from "../api";
 import { Runner } from "../run/Runner";
-import type { Embedded } from "../types";
+import type { Embedded, Prompt } from "../types";
 import { Empty, ErrorNote, LoadingPage } from "../ui";
 
 /** One report for a visitor of another website. */
@@ -46,7 +46,9 @@ export function Embed() {
       <Runner
         name={report.data.name}
         promptsKey={["embedded"]}
-        loadPrompts={() => Promise.resolve(prompts)}
+        loadPrompts={(params) =>
+          Object.keys(params).length > 0 ? api.post<Prompt[]>("/prompts", { params }) : Promise.resolve(prompts)
+        }
         begin={(params, format) => api.post<string>("/runs", { params, format })}
       />
     </main>

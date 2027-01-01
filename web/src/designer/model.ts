@@ -879,7 +879,10 @@ export function renameDataset(report: Report, from: string, to: string) {
   const follow = (options: Options | null) => {
     if (options?.from === "dataset" && options.dataset === from) options.dataset = to;
   };
-  for (const p of report.parameters) follow(p.options);
+  for (const p of report.parameters) {
+    follow(p.options);
+    if (p.default_from?.dataset === from) p.default_from.dataset = to;
+  }
 }
 
 /** The table around a component or cell, if any. */

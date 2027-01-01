@@ -1,4 +1,5 @@
 import {
+  ArrowUp,
   Barcode,
   ChartColumn,
   Database,
@@ -108,9 +109,25 @@ export function SidePanel() {
         </header>
         {parameters.length === 0 && <p className="muted">Questions to answer before the report runs.</p>}
         <ul className="entries">
-          {parameters.map((p) => (
+          {parameters.map((p, at) => (
             <li key={p.name}>
-              <span className="grow">{p.name}</span>
+              <span className="grow">
+                {p.name}
+                {p.hidden && <span className="muted"> (hidden)</span>}
+              </span>
+              {parameters.length > 1 && (
+                <IconButton
+                  label={`Ask for ${p.name} earlier`}
+                  disabled={at === 0}
+                  onClick={() =>
+                    edit((draft) => {
+                      draft.parameters.splice(at - 1, 0, ...draft.parameters.splice(at, 1));
+                    })
+                  }
+                >
+                  <ArrowUp size={14} aria-hidden />
+                </IconButton>
+              )}
               <IconButton
                 label={`Edit parameter ${p.name}`}
                 onClick={() => openDialog({ open: "parameter", name: p.name })}

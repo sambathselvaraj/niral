@@ -35,7 +35,7 @@ let schedules: Schedule[];
 let problems: string[];
 
 function answer(path: string, body: { copies?: { address: string } } | null) {
-  const prompt = { type: "text", multi: false, required: false, default: null, options: null };
+  const prompt = { type: "text", multi: false, required: false, default: null, options: null, needs: [] };
   switch (path) {
     case "/api/mail":
       return { available: true, domains: ["example.com"] };

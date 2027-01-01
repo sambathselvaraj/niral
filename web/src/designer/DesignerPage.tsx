@@ -542,7 +542,7 @@ function Preview() {
       <Runner
         name={report.name}
         promptsKey={["draft", body]}
-        loadPrompts={() => api.post<Prompt[]>("/draft/prompts", body)}
+        loadPrompts={(params) => api.post<Prompt[]>("/draft/prompts", { ...body, params })}
         begin={(params, format) => api.post<string>("/draft/runs", { ...body, params, format })}
         outline={{ path: "/draft/outline", body }}
         initial={values}

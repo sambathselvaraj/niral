@@ -257,6 +257,7 @@ it("knows which text will be a number", () => {
 it("renames datasets with everything that names them", () => {
   const { report, table } = withTable();
   report.parameters.push({
+    default_from: { dataset: "Sales", value: "id" },
     name: "p",
     label: "",
     type: "text",
@@ -268,4 +269,5 @@ it("renames datasets with everything that names them", () => {
   m.renameDataset(report, "Sales", "Orders");
   expect(table.dataset).toBe("Orders");
   expect(report.parameters[0]?.options).toMatchObject({ dataset: "Orders" });
+  expect(report.parameters[0]?.default_from).toEqual({ dataset: "Orders", value: "id" });
 });

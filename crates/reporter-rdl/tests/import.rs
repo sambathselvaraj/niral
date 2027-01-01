@@ -316,10 +316,43 @@ fn hidden_parameters_and_choices_are_pointed_out() {
           </ValidValues></ReportParameter></ReportParameters>"#;
     let imported = small("", &format!("{DATA}{more}"));
     let [tenant, day, a] = &imported.report.parameters[..] else { panic!() };
-    assert!(has(&imported.notes, true, "can change it"));
+    assert!(tenant.hidden && !day.hidden && !a.hidden);
     assert_eq!((&tenant.default, tenant.required), (&Some(5.into()), true));
     assert_eq!((&day.default, day.required), (&Some("2026-01-31".into()), false));
     assert!(matches!(&a.options, Some(Options::Dataset { value, .. }) if value == "a"));
+}
+
+#[test]
+fn parameters_that_depend_on_others() {
+    let parameter = |name: &str, rest: &str| {
+        format!(
+            r#"<ReportParameter Name="{name}"><DataType>Integer</DataType>{rest}</ReportParameter>"#
+        )
+    };
+    let from = "<DataSetReference><DataSetName>D</DataSetName><ValueField>A</ValueField></DataSetReference>";
+    let both = format!(
+        "<Prompt>P</Prompt><DefaultValue>{from}</DefaultValue><ValidValues>{from}</ValidValues>"
+    );
+    let data = DATA.replace(
+        "</CommandText>",
+        "</CommandText><QueryParameters><QueryParameter Name=\"@c\">
+            <Value>=Parameters!Country.Value</Value></QueryParameter></QueryParameters>",
+    );
+    assert_ne!(data, DATA);
+    let more = format!(
+        "{data}<ReportParameters>{}{}{}</ReportParameters>",
+        parameter("Early", &both),
+        parameter("Country", "<Hidden>true</Hidden>"),
+        parameter("City", &both),
+    );
+    let imported = small("", &more);
+    let [early, country, city] = &imported.report.parameters[..] else { panic!() };
+    assert!(matches!(&city.options, Some(Options::Dataset { value, .. }) if value == "a"));
+    assert_eq!(city.default_from.as_ref().unwrap().dataset, "D");
+    // SSRS does not allow that either.
+    assert_eq!((&early.options, &early.default_from), (&None, &None));
+    assert!(has(&imported.notes, true, "uses Country, which is not asked before"));
+    assert!(country.hidden && has(&imported.notes, true, "no value to start with"));
 }
 
 #[test]

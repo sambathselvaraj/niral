@@ -8,8 +8,8 @@ use crate::vb::{self, Ast, Op};
 use crate::xml::{Xml, find, is_true, list, name, text};
 use crate::{DataSource, Imported, Note, sql};
 use reporter_engine::model::{
-    self, Align, Border, Borders, Fit, ImageItem, Item, ItemKind, LineItem, Options, PageSetup,
-    Prop, Rectangle, Report, Section, Source, Style, TextBox, VAlign,
+    self, Align, Border, Borders, DefaultFrom, Fit, ImageItem, Item, ItemKind, LineItem, Options,
+    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, VAlign,
 };
 use reporter_engine::units::Um;
 use std::collections::{HashMap, HashSet};
@@ -550,11 +550,18 @@ impl<'a> Importer<'a> {
                 );
             }
             let prompt = text(p, "Prompt");
-            if is_true(p, "Hidden") || prompt.is_none() {
+            let hidden = is_true(p, "Hidden") || prompt.is_none();
+            let required = !is_true(p, "Nullable") && !is_true(p, "AllowBlank");
+            let default_from = self.default_from(p, &item);
+            let default = match default_from {
+                Some(_) => None,
+                None => self.default_value(p, &item, data_type, multi),
+            };
+            if hidden && required && default.is_none() && default_from.is_none() {
                 self.must_fix(
                     &item,
-                    "SSRS keeps this parameter from the reader. Niral asks for it, so anyone who \
-                     runs the report can change it.",
+                    "This parameter is hidden and has no value to start with. In SSRS it came from \
+                     a link or a subscription. Give it a value, or show it.",
                     None,
                 );
             }
@@ -562,13 +569,55 @@ impl<'a> Importer<'a> {
                 label: prompt.unwrap_or(&item).trim().into(),
                 data_type,
                 multi,
-                required: !is_true(p, "Nullable") && !is_true(p, "AllowBlank"),
-                default: self.default_value(p, &item, data_type, multi),
+                required,
+                default,
+                default_from,
+                hidden,
                 options: self.options(p, &item, data_type),
                 name: item,
             });
         }
         out
+    }
+
+    /// The value to start with, where it comes from a dataset.
+    fn default_from(&mut self, p: Xml, item: &str) -> Option<DefaultFrom> {
+        let from = find(p, "DefaultValue/DataSetReference")?;
+        let dataset = text(from, "DataSetName").unwrap_or_default();
+        let value = self
+            .known_before(p, dataset)
+            .and_then(|()| self.column(dataset, text(from, "ValueField").unwrap_or_default()));
+        match value {
+            Ok(value) => Some(DefaultFrom { dataset: dataset.into(), value }),
+            Err(reason) => {
+                let message =
+                    format!("The value filled in at the start was not converted: {reason}.");
+                self.check(item, &message, Some(dataset));
+                None
+            }
+        }
+    }
+
+    /// Whether the dataset uses only the parameters before this one, which are known by then.
+    fn known_before(&self, p: Xml, dataset: &str) -> Result<(), String> {
+        let root = p.document().root_element();
+        let all = list(root, "DataSets", "DataSet");
+        let Some(d) = all.into_iter().find(|d| name(*d) == dataset) else { return Ok(()) };
+        let before: Vec<_> = list(root, "ReportParameters", "ReportParameter")
+            .into_iter()
+            .take_while(|other| *other != p)
+            .map(name)
+            .collect();
+        for text in d.descendants().filter_map(|n| n.text()).filter(|t| t.starts_with('=')) {
+            for used in parameters_in(text) {
+                if !before.iter().any(|b| b.eq_ignore_ascii_case(used)) {
+                    return Err(format!(
+                        "the dataset {dataset} uses {used}, which is not asked before this one"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn default_value(
@@ -579,11 +628,6 @@ impl<'a> Importer<'a> {
         multi: bool,
     ) -> Option<serde_json::Value> {
         if find(p, "DefaultValue/DataSetReference").is_some() {
-            self.check(
-                item,
-                "The value filled in at the start came from a dataset. Niral leaves it empty.",
-                text(p, "DefaultValue/DataSetReference/DataSetName"),
-            );
             return None;
         }
         let values: Vec<_> = list(p, "DefaultValue/Values", "Value")
@@ -634,21 +678,9 @@ impl<'a> Importer<'a> {
         let valid = find(p, "ValidValues")?;
         if let Some(from) = find(valid, "DataSetReference") {
             let dataset = text(from, "DataSetName").unwrap_or_default();
-            let root = p.document().root_element();
-            let uses_parameters = list(root, "DataSets", "DataSet")
-                .into_iter()
-                .find(|d| name(*d) == dataset)
-                .is_some_and(|d| !list(d, "Query/QueryParameters", "QueryParameter").is_empty());
-            if uses_parameters {
-                self.must_fix(
-                    item,
-                    "The choices depend on another parameter, which Niral cannot do. Any value can \
-                     be typed in now.",
-                    Some(dataset),
-                );
-                return None;
-            }
-            let value = self.column(dataset, text(from, "ValueField").unwrap_or_default());
+            let value = self
+                .known_before(p, dataset)
+                .and_then(|()| self.column(dataset, text(from, "ValueField").unwrap_or_default()));
             let label = match text(from, "LabelField") {
                 Some(label) => self.column(dataset, label),
                 None => value.clone(),
@@ -1234,6 +1266,18 @@ impl<'a> Importer<'a> {
             left: side("LeftBorder"),
         }
     }
+}
+
+/// The names after `Parameters!` in an expression.
+fn parameters_in(source: &str) -> impl Iterator<Item = &str> {
+    const START: &str = "parameters!";
+    let lower = source.to_ascii_lowercase();
+    let ends: Vec<_> = lower.match_indices(START).map(|(at, _)| at + START.len()).collect();
+    ends.into_iter().map(|at| {
+        let rest = &source[at..];
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
+        &rest[..end]
+    })
 }
 
 fn kind_of(type_name: &str) -> Kind {

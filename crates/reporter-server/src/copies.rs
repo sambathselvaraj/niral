@@ -84,11 +84,12 @@ async fn read(
         p.required = false;
         if copies.params.contains_key(&p.name) {
             p.default = None;
+            p.default_from = None;
         }
     }
     loader.report = Arc::new(before);
     let table = tokio::time::timeout(loader.app.config.run_timeout, async {
-        let params = loader.unchecked(fixed.clone()).await?;
+        let params = loader.unchecked(loader.started(fixed.clone()).await?).await?;
         loader.prepared(&copies.dataset, &params).await
     })
     .await
@@ -114,6 +115,7 @@ async fn read(
     } else {
         let (user, run_at) = (loader.user.clone(), loader.run_at);
         let check = found.clone();
+        let report = without_starts(&report);
         let wrong = loader.blocking(move || {
             let mut wrong = Vec::new();
             for (row, copy) in &check {
@@ -182,6 +184,16 @@ fn rows(
         }
     }
     (found, problems)
+}
+
+/// For checking values without reading the ones to start with from a database, which can be missing
+/// then.
+pub fn without_starts(report: &Report) -> Report {
+    let mut report = report.clone();
+    report.parameters.iter_mut().filter(|p| p.default_from.is_some()).for_each(|p| {
+        p.required = false;
+    });
+    report
 }
 
 fn merged(fixed: &Supplied, own: &Supplied) -> Supplied {

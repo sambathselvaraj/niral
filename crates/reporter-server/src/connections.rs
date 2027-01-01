@@ -54,6 +54,17 @@ pub enum Target {
     Sqlite(PathBuf),
 }
 
+impl Target {
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Target::Postgres { .. } => Dialect::Postgres,
+            Target::Mysql { .. } => Dialect::Mysql,
+            Target::Sqlserver { .. } => Dialect::Sqlserver,
+            Target::Sqlite(_) => Dialect::Sqlite,
+        }
+    }
+}
+
 pub async fn target(app: &App, id: Uuid) -> ApiResult<Target> {
     let found: Option<(Db<Settings>, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT settings, secret FROM connections WHERE id = $1")

@@ -109,7 +109,10 @@ fn typed(p: &Parameter, value: ParamValue) -> Result<ParamValue, String> {
         }
         Ok(converted)
     };
-    let missing = Err("a value is needed".to_owned());
+    let missing = Err(match p.hidden {
+        true => "it has no value, and only people who can change the report can give it one".into(),
+        false => "a value is needed".to_owned(),
+    });
     if p.multi {
         let values = match value {
             ParamValue::One(Value::Null) => Vec::new(),

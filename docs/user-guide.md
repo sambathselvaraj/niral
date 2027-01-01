@@ -170,13 +170,18 @@ Parameters are the questions somebody answers before the report runs. Choose the
 | *Name* | used in the report as `params.name`, and in SQL as `:name` |
 | *Question* | what people see, such as *Which year?* |
 | *Type* | text, number, date and so on |
-| *Value to start with* | filled in already. An expression works too: `=today()` |
+| *Start with* | what is filled in already: a value, an expression such as `=today()`, or values from a dataset |
 | *A value is needed* | the report does not run without it |
 | *Several values can be given* | the parameter is a list |
 | *Choices* | any value, a fixed list, or values from a dataset |
+| *Hide it from people who run the report* | nobody is asked, and the value to start with counts |
 
 - Write a fixed list with one choice per line. `N = North` stores `N` and shows *North*.
-- A dataset that gives the choices cannot use parameters itself. *Leave out repeated rows* helps to make one.
+- *Leave out repeated rows* helps to make a dataset for the choices.
+- **Choices can depend on another parameter,** such as the cities of a country. Use the country in the dataset of the cities, for example
+  `WHERE country = :country`. The country has to be above the cities in the list of parameters, and the arrow there moves one up.
+- **A hidden parameter can only be set by people who can change the report,** for example in a schedule or with their API key. Everybody
+  else gets its value to start with.
 - **A schedule follows the value to start with.** Give a monthly report `=start_of_month(today())`, and it is right every month.
 
 ## The page
@@ -728,8 +733,9 @@ visible: expr("\"Finance\" in globals.groups")
 
 - **Use the script of the dataset to protect data.** *Only rows where* in a table leaves the rows out of that table, but
   totals elsewhere still count them. A component whose *Visible* condition fails with an error is shown.
-- **A parameter does not protect anything.** `=globals.username` as its *Value to start with* is handy, but people can
-  change it.
+- **A parameter protects data only when it is hidden.** One that starts with `=globals.username` and is used in the SQL, such as
+  `WHERE sales_rep = :me`, gives each person their own rows, and the database does not even send the others. Without *Hide it from people who
+  run the report*, people can change it.
 - **People who can design in the folder can see all the data,** because they can use the dataset or the file in a report of
   their own. Removing or changing the script of a dataset needs *write code*.
 - **Capital letters count,** in usernames as well as in the names of groups. When an administrator renames a group,
@@ -830,6 +836,7 @@ Each needs the header `Authorization: Bearer YOUR_KEY`. The addresses begin with
 | Request | What it does |
 | --- | --- |
 | `GET /reports/REPORT_ID/parameters` | lists the parameters with their types, defaults and choices |
+| `POST /reports/REPORT_ID/parameters` | the same, with the choices that go with the `params` you send |
 | `POST /reports/REPORT_ID/file` | runs the report and answers with the file |
 | `POST /reports/REPORT_ID/runs` | starts the report |
 | `GET /runs/RUN_ID` | shows how far it is, its warnings, or what went wrong |
@@ -890,7 +897,9 @@ All other parameters keep their defaults. The answer lists them as `defaults`, s
   give it no default. Then a page that forgets it shows nothing.
 - **Reports see the owner of the key, and not the visitor,** in `globals.username` and `globals.groups`. Reports that show [people only
   their own data](#show-people-only-their-own-data) in that way show what the owner may see.
-- **The choices of a parameter in `ask` are the same for everybody.** Do not ask for one whose list has the names of all your customers.
+- **Visitors see all choices of a parameter in `ask`.** Let its dataset use the parameter that you fix, such as
+  `WHERE customer_id = :customer`, and they see only their own. It has to be above the one you ask for.
+- **Hide the parameter that you fix,** if nobody else should choose it. The owner of the key then has to be able to change the report.
 - **Keep the key on your server.** With it, anybody could make links with other values. Use an account that sees only the folder with
   these reports.
 - **Whoever has the link can open the report until the link ends,** as with a file that you send. Make a new one for each visit, and do not

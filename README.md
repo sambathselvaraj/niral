@@ -405,8 +405,7 @@ These have no counterpart in Niral. You get a marked box, or a note:
 
 - subreports, tables inside other tables, gauges, maps, and images from a database or an address
 - the report's own Visual Basic code, which is kept as a remark in the report script
-- filters of a group, `Like` and `Top N` filters, and choices that depend on another parameter
-- hidden parameters: **everybody who runs the report sees them and can change them**
+- filters of a group, `Like` and `Top N` filters
 - shared datasets, because they are not in the file
 - several looks within one text, starting page numbers again, and what only works on a screen, such as links
   and showing details with a click

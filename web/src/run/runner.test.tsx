@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Prompt } from "../types";
+import type { LoadPrompts, Values } from "./ParamForm";
 import { Runner } from "./Runner";
 
 vi.mock("pdfjs-dist", () => ({
@@ -23,6 +24,8 @@ const YEAR: Prompt = {
   required: true,
   default: 2026,
   options: null,
+  needs: [],
+  hidden: false,
 };
 let outlineWorks: boolean;
 let sent: RequestInit[];
@@ -43,14 +46,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function show(prompts: Prompt[], body?: unknown) {
-  const begin = vi.fn(() => Promise.resolve("1"));
+function show(prompts: Prompt[], body?: unknown, load: LoadPrompts = () => Promise.resolve(prompts)) {
+  const begin = vi.fn<(values: Values, format: string) => Promise<string>>(() => Promise.resolve("1"));
   render(
     <QueryClientProvider client={new QueryClient()}>
       <Runner
         name="Sales"
         promptsKey={["r"]}
-        loadPrompts={() => Promise.resolve(prompts)}
+        loadPrompts={load}
         begin={begin}
         outline={{ path: "/outline", body }}
       />
@@ -92,4 +95,57 @@ it("runs straight away without questions", async () => {
   const begin = show([]);
   await screen.findByRole("region", { name: "Pages of Sales" });
   expect(begin).toHaveBeenCalledOnce();
+});
+
+const COUNTRY: Prompt = { ...YEAR, name: "country", label: "Country", type: "text", default: null };
+const cities = (labels: string[]): Prompt[] => [
+  {
+    ...COUNTRY,
+    options: [
+      { value: "FR", label: "France" },
+      { value: "IT", label: "Italy" },
+    ],
+  },
+  {
+    ...COUNTRY,
+    name: "city",
+    label: "City",
+    default: labels[0] ?? null,
+    needs: ["country"],
+    options: labels.map((value) => ({ value, label: value })),
+  },
+];
+
+it("offers the choices that go with what was chosen before", async () => {
+  const known: Record<string, string[]> = { FR: ["Lyon", "Paris"], IT: ["Rome"] };
+  const load = vi.fn((entered: Values) => Promise.resolve(cities(known[String(entered.country)] ?? [])));
+  const begin = show([], undefined, load);
+  const country = await screen.findByLabelText<HTMLSelectElement>("Country");
+  const city = screen.getByLabelText<HTMLSelectElement>("City");
+  const chosen = () => city.options[city.selectedIndex]?.textContent;
+  screen.getByText("The choices depend on Country.");
+
+  fireEvent.change(country, { target: { value: "0" } });
+  await screen.findByRole("option", { name: "Paris" });
+  expect(chosen()).toBe("Lyon");
+  expect(screen.queryByText("The choices depend on Country.")).toBeNull();
+  fireEvent.change(city, { target: { value: "1" } });
+  expect(chosen()).toBe("Paris");
+
+  // Paris is not in Italy, and nobody has to notice that by themselves.
+  fireEvent.change(country, { target: { value: "1" } });
+  await screen.findByRole("option", { name: "Rome" });
+  expect(chosen()).toBe("Rome");
+  // Only the country has others that depend on it.
+  expect(load).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole("button", { name: /run/i }));
+  await screen.findByRole("region", { name: "Pages of Sales" });
+  expect(begin).toHaveBeenCalledWith({ country: "IT", city: "Rome" }, "pdf");
+});
+
+it("does not ask for what is hidden", async () => {
+  const begin = show([{ ...YEAR, hidden: true }]);
+  await screen.findByRole("region", { name: "Pages of Sales" });
+  expect(screen.queryByLabelText("Year")).toBeNull();
+  expect(begin).toHaveBeenCalledWith({}, "pdf");
 });

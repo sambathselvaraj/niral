@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { api } from "../api";
 import { FORMATS } from "../run/Export";
-import { cleaned, ParamInput, type Values } from "../run/ParamForm";
+import { cleaned, ParamInput, stillFitting, useDependent, type Values, waitsFor } from "../run/ParamForm";
 import type { MailInfo, On, OutputFormat, Prompt, Schedule } from "../types";
 import { Button, Checkbox, Dialog, ErrorNote, Field, Select, TextField } from "../ui";
 import { notify } from "../ui/announce";
@@ -26,6 +26,8 @@ export function useMail() {
   return useQuery({ queryKey: ["mail"], queryFn: () => api.get<MailInfo>("/mail") });
 }
 
+const NO_PROMPTS: Prompt[] = [];
+
 const without = (values: Values, name: string): Values =>
   Object.fromEntries(Object.entries(values).filter(([key]) => key !== name));
 
@@ -40,21 +42,28 @@ interface Props {
 export function ScheduleDialog({ report, schedule, onClose }: Props) {
   const queries = useQueryClient();
   const mail = useMail();
-  const prompts = useQuery({
+  const [entered, setChosen] = useState<Values>((schedule?.params as Values | undefined) ?? {});
+  const load = (params: Values) => {
+    const path = `/reports/${report.id}/prompts`;
+    return Object.keys(params).length > 0 ? api.post<Prompt[]>(path, { params }) : api.get<Prompt[]>(path);
+  };
+  const first = useQuery({
     queryKey: ["prompts", "schedule", report.id],
-    queryFn: () => api.get<Prompt[]>(`/reports/${report.id}/prompts`),
+    queryFn: () => load(entered),
     gcTime: 0,
   });
+  const asked = useDependent(first.data ?? NO_PROMPTS, load);
+  const { prompts } = asked;
+  const chosen = stillFitting(prompts, entered);
   const [on, setOn] = useState<On>(schedule?.timing.on ?? { every: "week", days: [1] });
   const [time, setTime] = useState(schedule?.timing.time ?? "07:00");
   const [zone, setZone] = useState(schedule?.timing.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [format, setFormat] = useState<OutputFormat>(schedule?.format ?? "pdf");
   const [who, setWho] = useState<(typeof WHO)[number][0]>(schedule?.copies ? "own" : "same");
-  const people = usePeople(report.id, who === "own", prompts.data, schedule?.copies ?? null);
+  const people = usePeople(report.id, who === "own", prompts, schedule?.copies ?? null);
   const [recipients, setRecipients] = useState(schedule?.recipients.join("\n") ?? "");
   const [subject, setSubject] = useState(schedule?.subject ?? "");
   const [message, setMessage] = useState(schedule?.message ?? "");
-  const [chosen, setChosen] = useState<Values>((schedule?.params as Values | undefined) ?? {});
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -92,7 +101,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
     }
   };
   const domains = mail.data?.domains ?? [];
-  const values = (prompts.data ?? []).filter((p) => !(p.name in listed));
+  const values = prompts.filter((p) => !(p.name in listed));
   return (
     <Dialog
       title={`${schedule ? "Change the schedule of" : "Schedule"} ${report.name}`}
@@ -102,7 +111,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={saving || !prompts.isSuccess || (own && !people.ready)}>
+          <Button type="submit" kind="primary" disabled={saving || !first.isSuccess || (own && !people.ready)}>
             {saving ? "Saving…" : "Save schedule"}
           </Button>
         </>
@@ -110,7 +119,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
     >
       <div className="stack" onChange={change}>
         <div ref={summary} tabIndex={-1}>
-          <ErrorNote error={error ?? prompts.error ?? mail.error} />
+          <ErrorNote error={error ?? first.error ?? asked.error ?? mail.error} />
         </div>
         <fieldset className="stack tight part">
           <legend>When</legend>
@@ -176,7 +185,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
             {(ids) => <Select {...ids} value={who} options={WHO} onChange={setWho} />}
           </Field>
           {own ? (
-            <PeopleFields people={people} prompts={prompts.data ?? []} domains={domains} />
+            <PeopleFields people={people} prompts={prompts} domains={domains} />
           ) : (
             <Field
               label="Send to"
@@ -207,15 +216,19 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
                   <ParamInput
                     // A value of its own is what counts. The report can work out all others.
                     prompt={{ ...p, required: p.required && p.default === null }}
+                    hint={waitsFor(p, prompts)}
                     value={chosen[p.name] ?? p.default}
                     onChange={(value) => {
                       change();
                       const others = without(chosen, p.name);
                       const same = JSON.stringify(value) === JSON.stringify(p.default);
-                      setChosen(same ? others : { ...others, [p.name]: value });
+                      const next = same ? others : { ...others, [p.name]: value };
+                      setChosen(next);
+                      asked.entered(p.name, next);
                     }}
                   />
                   <p className="hint">
+                    {p.hidden && "Hidden from people who run the report. "}
                     {set ? "Always this value. " : "Follows the report, which works it out again for each run."}
                     {set && (
                       <Button
@@ -225,6 +238,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
                           change();
                           const others = without(chosen, p.name);
                           setChosen(others);
+                          asked.entered(p.name, others);
                         }}
                       >
                         Let the report choose
@@ -260,7 +274,7 @@ export function ScheduleDialog({ report, schedule, onClose }: Props) {
             )}
           </Field>
         </fieldset>
-        {own && people.ready && <CheckCopies report={report.id} prompts={prompts.data ?? []} form={form} />}
+        {own && people.ready && <CheckCopies report={report.id} prompts={prompts} form={form} />}
       </div>
     </Dialog>
   );

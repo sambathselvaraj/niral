@@ -6,4 +6,12 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * A parameter as the person running the report sees it.
  */
-export type Prompt = { name: string, label: string, type: DataType, multi: boolean, required: boolean, default: JsonValue, options: Array<PromptOption> | null, };
+export type Prompt = { name: string, label: string, type: DataType, multi: boolean, required: boolean, default: JsonValue, options: Array<PromptOption> | null, 
+/**
+ * The parameters that `options` and `default` depend on. Ask again when one of them changes.
+ */
+needs: Array<string>, 
+/**
+ * Listed only for people who can change the report. Nobody is asked for it.
+ */
+hidden: boolean, };

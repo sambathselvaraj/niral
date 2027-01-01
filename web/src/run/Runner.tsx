@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorText, isVisitor, problemText, sentence } from "../api";
-import type { OutputFormat, Prompt } from "../types";
+import type { OutputFormat } from "../types";
 import { Button, ErrorNote, Loader } from "../ui";
 import { notify } from "../ui/announce";
 import { Export } from "./Export";
-import { ParamForm, type Values } from "./ParamForm";
+import { type LoadPrompts, ParamForm, type Values } from "./ParamForm";
 import { PdfView } from "./PdfView";
 import { saveFile } from "./save";
 import { useRun } from "./useRun";
@@ -15,7 +15,8 @@ interface Props {
   name: string;
   /** Changes when the prompts have to be asked for again. */
   promptsKey: unknown[];
-  loadPrompts: () => Promise<Prompt[]>;
+  /** Gets what has been entered so far, as choices can depend on it. */
+  loadPrompts: LoadPrompts;
   begin: (values: Values, format: OutputFormat) => Promise<string>;
   initial?: Values | undefined;
   onValues?: (values: Values) => void;
@@ -25,7 +26,12 @@ interface Props {
 
 /** Asks for the parameters, runs the report and shows its pages. */
 export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues, outline }: Props) {
-  const prompts = useQuery({ queryKey: ["prompts", ...promptsKey], queryFn: loadPrompts, gcTime: 0 });
+  const load = async (entered: Values) => (await loadPrompts(entered)).filter((p) => !p.hidden);
+  const prompts = useQuery({
+    queryKey: ["prompts", ...promptsKey],
+    queryFn: () => load(initial ?? {}),
+    gcTime: 0,
+  });
   const { run, busy, error, start, cancel } = useRun();
   // An export has to match the pages on screen, whatever has been typed into the form since.
   const [shown, setShown] = useState<Values>({});
@@ -58,7 +64,7 @@ export function Runner({ name, promptsKey, loadPrompts, begin, initial, onValues
     <div className={`runner ${asks ? "" : "plain"}`}>
       {asks && prompts.data && (
         <aside aria-label="Parameters">
-          <ParamForm prompts={prompts.data} initial={initial} busy={busy} onRun={go} />
+          <ParamForm prompts={prompts.data} load={load} initial={initial} busy={busy} onRun={go} />
         </aside>
       )}
       <section aria-label="Result" aria-busy={busy}>

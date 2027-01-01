@@ -138,10 +138,15 @@ slices are combined into "Other", so a pie suits few categories.
 ## Parameters
 
 `name`, `label` (the question people see), `type`, `required`, `multi` (several values), `default` (a value, a list, or an expression such as
-`"=start_of_month(today())"`) and `options`:
+`"=start_of_month(today())"`), `default_from` in place of `default` (`{"dataset": "Cities", "value": "id"}`: the first value in that
+column, or all with `multi`), `hidden` and `options`:
 
 - `{"from": "list", "items": [{"value": "N", "label": "North"}]}`
-- `{"from": "dataset", "dataset": "Regions", "value": "id", "label": "name"}`. That dataset cannot use parameters.
+- `{"from": "dataset", "dataset": "Regions", "value": "id", "label": "name"}`. That dataset can use only parameters declared before this one,
+  for example to list the cities of a country.
+
+With `"hidden": true` nobody is asked, and only people who can change the report can set another value. A hidden parameter with the default
+`"=globals.username"`, used in the SQL, shows people only their own rows.
 
 Types are `text`, `integer`, `decimal`, `boolean`, `date` and `date_time`.
 

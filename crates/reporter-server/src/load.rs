@@ -11,13 +11,16 @@ use reporter_data::files::FileKind;
 use reporter_data::{
     DataError, Dialect, Limits, Params, files, mysql, postgres, sqlite, sqlserver,
 };
-use reporter_engine::model::{Dataset, Options, Report, Source};
+use reporter_engine::model::{Dataset, DefaultFrom, Options, Parameter, Report, Source};
 use reporter_engine::value::{DataTable, Value};
-use reporter_engine::{Control, ParamValue, Person, Problem, RenderError, resolve_params};
+use reporter_engine::{
+    Control, ParamValue, Person, Problem, RenderError, is_blank, resolve_params,
+};
 use serde::Serialize;
 use sqlx::types::{Json, Uuid};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -59,6 +62,29 @@ pub struct Prompt {
     required: bool,
     default: serde_json::Value,
     options: Option<Vec<PromptOption>>,
+    /// The parameters that `options` and `default` depend on. Ask again when one of them changes.
+    needs: Vec<String>,
+    /// Listed only for people who can change the report. Nobody is asked for it.
+    hidden: bool,
+}
+
+impl Prompt {
+    /// Leaves out what the person does not see.
+    pub fn only(prompts: Vec<Prompt>, shown: impl Fn(&Prompt) -> bool) -> Vec<Prompt> {
+        let (mut prompts, rest): (Vec<_>, Vec<_>) = prompts.into_iter().partition(shown);
+        for p in &mut prompts {
+            p.needs.retain(|name| !rest.iter().any(|r| r.name == *name));
+        }
+        prompts
+    }
+
+    pub fn is_one_of(&self, names: &[String]) -> bool {
+        names.contains(&self.name)
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]
@@ -84,9 +110,127 @@ impl Loader {
     }
 
     pub async fn resolve(&self, supplied: Supplied) -> ApiResult<BTreeMap<String, ParamValue>> {
+        let supplied = self.started(supplied).await?;
         let values = self.unchecked(supplied).await?;
         self.check_choices(&values).await?;
         Ok(values)
+    }
+
+    /// Adds the values to start with that come from data, where nothing was entered.
+    pub async fn started(&self, mut supplied: Supplied) -> ApiResult<Supplied> {
+        for (at, p) in self.report.parameters.iter().enumerate() {
+            let Some(from) = &p.default_from else { continue };
+            if supplied.get(&p.name).is_some_and(|v| !is_blank(v)) {
+                continue;
+            }
+            let before = &self.report.parameters[..at];
+            let mut given = supplied.clone();
+            given.retain(|name, _| before.iter().any(|p| p.name == *name));
+            let known = self.relaxed(before, given).await?;
+            if self.waits_for(at, &from.dataset, &known).await?.1 {
+                continue;
+            }
+            if let Some(value) = self.start_of(p, from, &known).await? {
+                supplied.insert(p.name.clone(), value);
+            }
+        }
+        Ok(supplied)
+    }
+
+    /// The value to start with from a dataset. There is none without rows.
+    async fn start_of(
+        &self,
+        p: &Parameter,
+        from: &DefaultFrom,
+        known: &BTreeMap<String, ParamValue>,
+    ) -> ApiResult<Option<serde_json::Value>> {
+        let found = self.column_pair(&from.dataset, &from.value, &from.value, known).await?;
+        let mut values: Vec<serde_json::Value> = Vec::new();
+        for (value, _) in found.into_iter().filter(|(v, _)| !v.is_null()) {
+            let value = value.to_json();
+            if !values.contains(&value) {
+                values.push(value);
+            }
+            if !p.multi {
+                break;
+            }
+        }
+        Ok(match p.multi {
+            true => (!values.is_empty()).then(|| values.into()),
+            false => values.pop(),
+        })
+    }
+
+    /// The parameters before one that a dataset for its choices uses, and whether one of them has
+    /// no value yet but needs one.
+    async fn waits_for(
+        &self,
+        at: usize,
+        dataset: &str,
+        known: &BTreeMap<String, ParamValue>,
+    ) -> ApiResult<(Vec<String>, bool)> {
+        let used = self.used_by(dataset).await?;
+        let before = self.report.parameters[..at].iter();
+        let used: Vec<_> =
+            before.filter(|p| used.as_ref().is_none_or(|u| u.contains(&p.name))).collect();
+        let waits = used.iter().any(|p| {
+            p.required
+                && match known.get(&p.name) {
+                    Some(ParamValue::One(value)) => value.is_null(),
+                    Some(ParamValue::Many(values)) => values.is_empty(),
+                    None => true,
+                }
+        });
+        Ok((used.into_iter().map(|p| p.name.clone()).collect(), waits))
+    }
+
+    /// The parameters that a dataset uses. `None` if only running it would tell.
+    async fn used_by(&self, dataset: &str) -> ApiResult<Option<Vec<String>>> {
+        let dataset = self.dataset(dataset)?;
+        let mut all = Vec::new();
+        let mut next = Some(dataset.clone());
+        while let Some(dataset) = next.take() {
+            if dataset.transform.is_some_and(|script| script.contains("params")) {
+                return Ok(None);
+            }
+            match dataset.source {
+                Some(Source::Shared { id }) => {
+                    let sql = "SELECT definition FROM shared_datasets WHERE id = $1";
+                    let shared: Option<Json<Dataset>> = sqlx::query_scalar(sql)
+                        .bind(parse_id(&id)?)
+                        .fetch_optional(&self.app.db)
+                        .await?;
+                    // One inside another is refused when it is read.
+                    next = shared
+                        .map(|Json(d)| d)
+                        .filter(|d| !matches!(d.source, Some(Source::Shared { .. })));
+                }
+                Some(Source::Query { connection, sql }) if !connection.is_empty() => {
+                    let target = connections::target(&self.app, parse_id(&connection)?).await?;
+                    all.extend(reporter_data::query_parameters(&sql, target.dialect()));
+                }
+                Some(Source::Tables(query)) => {
+                    all.extend(query.parameters().into_iter().map(str::to_owned));
+                }
+                _ => {}
+            }
+        }
+        Ok(Some(all))
+    }
+
+    /// Resolves only some of the parameters, and none of them has to have a value.
+    async fn relaxed(
+        &self,
+        parameters: &[Parameter],
+        supplied: Supplied,
+    ) -> ApiResult<BTreeMap<String, ParamValue>> {
+        let mut report = (*self.report).clone();
+        report.parameters = parameters.to_vec();
+        report.parameters.iter_mut().for_each(|p| p.required = false);
+        let (user, run_at) = (self.user.clone(), self.run_at);
+        self.blocking(move || resolve_params(&report, &supplied, &user, run_at))
+            .await?
+            .map_err(ApiError::Problems)
     }
 
     /// Without telling whether a value is among choices that come from data.
@@ -100,7 +244,13 @@ impl Loader {
     /// Values that must come from a dataset can only be checked once it is loaded.
     async fn check_choices(&self, values: &BTreeMap<String, ParamValue>) -> ApiResult<()> {
         let mut problems = Vec::new();
+        // A dataset for choices can use only the parameters before.
+        let mut before = BTreeMap::new();
         for p in &self.report.parameters {
+            let known = before.clone();
+            if let Some(value) = values.get(&p.name) {
+                before.insert(p.name.clone(), value.clone());
+            }
             let given: Vec<&Value> = match values.get(&p.name) {
                 Some(ParamValue::One(value)) => vec![value],
                 Some(ParamValue::Many(values)) => values.iter().collect(),
@@ -110,7 +260,7 @@ impl Loader {
             if given.is_empty() {
                 continue;
             }
-            let Some(choices) = self.choices(&p.options).await? else { continue };
+            let Some(choices) = self.choices(&p.options, &known).await? else { continue };
             let allowed: Vec<_> =
                 choices.iter().filter_map(|(v, _)| v.convert(p.data_type)).collect();
             for value in given {
@@ -128,9 +278,27 @@ impl Loader {
     }
 
     /// The rows of a pick list that comes from a dataset.
-    async fn choices(&self, options: &Option<Options>) -> ApiResult<Option<Vec<(Value, String)>>> {
+    async fn choices(
+        &self,
+        options: &Option<Options>,
+        known: &BTreeMap<String, ParamValue>,
+    ) -> ApiResult<Option<Vec<(Value, String)>>> {
         let Some(Options::Dataset { dataset, value, label }) = options else { return Ok(None) };
-        let table = self.prepared(dataset, &BTreeMap::new()).await?;
+        self.column_pair(dataset, value, label, known).await.map(Some)
+    }
+
+    /// Two columns of a dataset, the second one as text.
+    async fn column_pair(
+        &self,
+        dataset: &str,
+        value: &str,
+        label: &str,
+        known: &BTreeMap<String, ParamValue>,
+    ) -> ApiResult<Vec<(Value, String)>> {
+        // Without its type, because the compiler gives up on futures that are nested too deeply.
+        let table: Pin<Box<dyn Future<Output = _> + Send + '_>> =
+            Box::pin(self.prepared(dataset, known));
+        let table: DataTable = table.await?;
         let mut choices = Vec::with_capacity(table.rows().len());
         for row in 0..table.rows().len() {
             let cell = |column: &str| {
@@ -140,24 +308,48 @@ impl Loader {
             };
             choices.push((cell(value)?.clone(), cell(label)?.to_plain_text()));
         }
-        Ok(Some(choices))
+        Ok(choices)
     }
 
     /// The parameters before anything is entered, so required values are not missed here.
     pub async fn defaults(&self) -> ApiResult<BTreeMap<String, ParamValue>> {
-        let mut relaxed = (*self.report).clone();
-        relaxed.parameters.iter_mut().for_each(|p| p.required = false);
-        let (user, run_at) = (self.user.clone(), self.run_at);
-        self.blocking(move || resolve_params(&relaxed, &Supplied::new(), &user, run_at))
-            .await?
-            .map_err(ApiError::Problems)
+        self.relaxed(&self.report.parameters, Supplied::new()).await
     }
 
-    /// What to ask before running the report.
-    pub async fn prompts(&self) -> ApiResult<Vec<Prompt>> {
+    /// What to ask before running the report. `given` is what has been entered so far, because
+    /// choices can depend on it.
+    pub async fn prompts(&self, mut given: Supplied) -> ApiResult<Vec<Prompt>> {
+        let parameters = &self.report.parameters;
+        given.retain(|name, v| !is_blank(v) && parameters.iter().any(|p| p.name == *name));
         let defaults = self.defaults().await?;
+        // Somebody may still be typing, so a wrong value counts as none.
+        let entered = match self.relaxed(parameters, given.clone()).await {
+            Err(ApiError::Problems(problems)) => {
+                given.retain(|name, _| !problems.iter().any(|p| p.component == *name));
+                self.relaxed(parameters, given.clone()).await?
+            }
+            other => other?,
+        };
+        let mut known = BTreeMap::new();
         let mut prompts = Vec::new();
-        for p in &self.report.parameters {
+        for (at, p) in parameters.iter().enumerate() {
+            let mut needs = Vec::new();
+            let mut default = defaults.get(&p.name).cloned();
+            if let Some(from) = &p.default_from {
+                let (used, waits) = self.waits_for(at, &from.dataset, &known).await?;
+                needs.extend(used);
+                let start = match waits {
+                    true => None,
+                    false => self.start_of(p, from, &known).await?,
+                };
+                let start = start.map(|value| Supplied::from([(p.name.clone(), value)]));
+                let value = self.relaxed(std::slice::from_ref(p), start.unwrap_or_default());
+                default = value.await?.remove(&p.name);
+            }
+            let mut value = match given.contains_key(&p.name) {
+                true => entered.get(&p.name).cloned(),
+                false => default.clone(),
+            };
             let options = match &p.options {
                 Some(Options::List { items }) => Some(
                     items
@@ -165,25 +357,52 @@ impl Loader {
                         .map(|i| PromptOption { value: i.value.clone(), label: i.label.clone() })
                         .collect(),
                 ),
-                other => self.choices(other).await?.map(|choices| {
-                    choices
-                        .into_iter()
-                        .map(|(value, label)| PromptOption { value: value.to_json(), label })
-                        .collect()
-                }),
+                Some(Options::Dataset { dataset, .. }) => {
+                    let (used, waits) = self.waits_for(at, dataset, &known).await?;
+                    let choices = match waits {
+                        true => Vec::new(),
+                        false => self.choices(&p.options, &known).await?.unwrap_or_default(),
+                    };
+                    if !used.is_empty() {
+                        // What was chosen from the list before is often not in the new one.
+                        let listed: Vec<_> =
+                            choices.iter().filter_map(|(v, _)| v.convert(p.data_type)).collect();
+                        value = value.and_then(|v| among(v, &listed));
+                        default = default.and_then(|v| among(v, &listed));
+                        value = value.or_else(|| default.clone());
+                    }
+                    needs.extend(
+                        used.into_iter().filter(|n| !needs.contains(n)).collect::<Vec<_>>(),
+                    );
+                    let options = choices.into_iter();
+                    Some(
+                        options
+                            .map(|(value, label)| PromptOption { value: value.to_json(), label })
+                            .collect(),
+                    )
+                }
+                None => None,
             };
+            let empty = match p.multi {
+                true => ParamValue::Many(Vec::new()),
+                false => ParamValue::One(Value::Null),
+            };
+            known.insert(p.name.clone(), value.unwrap_or(empty));
             prompts.push(Prompt {
                 name: p.name.clone(),
                 label: if p.label.is_empty() { p.name.clone() } else { p.label.clone() },
                 data_type: p.data_type,
                 multi: p.multi,
                 required: p.required,
-                default: match defaults.get(&p.name) {
+                default: match default {
                     Some(ParamValue::One(value)) => value.to_json(),
                     Some(ParamValue::Many(values)) => values.iter().map(Value::to_json).collect(),
+                    None if p.multi => serde_json::Value::Array(Vec::new()),
                     None => serde_json::Value::Null,
                 },
                 options,
+                needs,
+                hidden: p.hidden,
             });
         }
         Ok(prompts)
@@ -375,6 +594,17 @@ impl Loader {
             }
         }
         Ok(images)
+    }
+}
+
+/// What is left of a value when only these can be chosen.
+fn among(value: ParamValue, listed: &[Value]) -> Option<ParamValue> {
+    match value {
+        ParamValue::One(value) => listed.contains(&value).then_some(ParamValue::One(value)),
+        ParamValue::Many(mut values) => {
+            values.retain(|v| listed.contains(v));
+            (!values.is_empty()).then_some(ParamValue::Many(values))
+        }
     }
 }
 

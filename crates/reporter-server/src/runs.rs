@@ -3,7 +3,7 @@
 use crate::App;
 use crate::access::{Access, StopOnDrop, declared, prepare};
 use crate::ai::access::need_designer;
-use crate::auth::User;
+use crate::auth::{Role, User};
 use crate::content::{attachment, need_report, stored_report};
 use crate::error::{ApiError, ApiResult};
 use crate::load::{Loader, Prompt, Supplied};
@@ -357,6 +357,54 @@ pub async fn published(app: &App, user: &User, id: Uuid) -> ApiResult<Report> {
     stored_report(app, id, version.ok_or(ApiError::NotFound)?).await
 }
 
+/// Whether somebody sees the hidden parameters of a report and may give them a value.
+pub async fn sees_hidden(app: &App, user: &User, report: Uuid) -> ApiResult<bool> {
+    if user.role == Role::Viewer {
+        return Ok(false);
+    }
+    let sql = "SELECT folder_access($1, folder_id) FROM reports WHERE id = $2";
+    let access: Option<Access> =
+        sqlx::query_scalar(sql).bind(user.id).bind(report).fetch_one(&app.db).await?;
+    Ok(access.is_some_and(|a| a >= Access::Edit))
+}
+
+/// Refuses values for hidden parameters from people who only run the report, because those can
+/// decide which rows they see.
+pub async fn check_hidden(
+    app: &App,
+    user: &User,
+    id: Uuid,
+    report: &Report,
+    params: &Supplied,
+) -> ApiResult<()> {
+    let set = |name: &String| params.get(name).is_some_and(|v| !reporter_engine::is_blank(v));
+    let hidden: Vec<_> = report.parameters.iter().filter(|p| p.hidden && set(&p.name)).collect();
+    if hidden.is_empty() || sees_hidden(app, user, id).await? {
+        return Ok(());
+    }
+    let problem = |name: &String| Problem {
+        component: name.clone(),
+        message: "only people who can change the report can set this".into(),
+        line: 0,
+        column: 0,
+    };
+    Err(ApiError::Problems(hidden.iter().map(|p| problem(&p.name)).collect()))
+}
+
+/// What to ask somebody who runs the published version.
+pub async fn prompts(
+    app: Arc<App>,
+    user: &User,
+    id: Uuid,
+    given: Supplied,
+) -> ApiResult<Json<Vec<Prompt>>> {
+    let report = published(&app, user, id).await?;
+    check_hidden(&app, user, id, &report, &given).await?;
+    let all = sees_hidden(&app, user, id).await?;
+    let prompts = loader(app, user, report).await?.prompts(given).await?;
+    Ok(Json(Prompt::only(prompts, |p| all || !p.is_hidden())))
+}
+
 /// Runs the published version.
 pub async fn run_report(
     State(app): State<Arc<App>>,
@@ -365,6 +413,7 @@ pub async fn run_report(
     Json(form): Json<RunForm>,
 ) -> ApiResult<Json<Uuid>> {
     let report = published(&app, &user, id).await?;
+    check_hidden(&app, &user, id, &report, &form.params).await?;
     let order = Order { report, params: form.params, format: form.format, key: None, link: None };
     start(app, &user, Some(id), order).await.map(|(run, _)| Json(run))
 }
@@ -410,8 +459,23 @@ pub async fn report_prompts(
     user: User,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<Prompt>>> {
-    let report = published(&app, &user, id).await?;
-    loader(app, &user, report).await?.prompts().await.map(Json)
+    prompts(app, &user, id, Supplied::new()).await
+}
+
+#[derive(Deserialize)]
+pub struct Entered {
+    #[serde(default)]
+    pub params: Supplied,
+}
+
+/// The same again after something was entered that choices depend on.
+pub async fn report_prompts_for(
+    State(app): State<Arc<App>>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(form): Json<Entered>,
+) -> ApiResult<Json<Vec<Prompt>>> {
+    prompts(app, &user, id, form.params).await
 }
 
 /// Nobody should wait long for pages without data.
@@ -541,7 +605,7 @@ pub async fn preview_prompts(
     Json(draft): Json<Draft>,
 ) -> ApiResult<Json<Vec<Prompt>>> {
     let draft = check_draft(&app, &user, draft).await?;
-    loader(app, &user, draft.definition).await?.prompts().await.map(Json)
+    loader(app, &user, draft.definition).await?.prompts(draft.params).await.map(Json)
 }
 
 pub async fn preview_outline(
