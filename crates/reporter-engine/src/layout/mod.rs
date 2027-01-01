@@ -6,14 +6,14 @@ mod fragment;
 mod tablix;
 
 use crate::barcode;
-use crate::compile::{CBorders, CChart, CItem, CKind, CProp, CReport, CStyle, CText};
+use crate::compile::{CBorders, CChart, CItem, CKind, CPart, CProp, CReport, CStyle, CText};
 use crate::control::{Control, Stop};
 use crate::display::{Color, DisplayList, Page, Prim, Rect};
 use crate::expr::{Context, EvalError, Expr, Scripts};
 use crate::format::Locale;
 use crate::image::ImageData;
 use crate::model::{Align, Fit, PageSetup, Report, VAlign};
-use crate::text::{HAlign, SANS, ShapedText, Shaper, TextStyle};
+use crate::text::{HAlign, SANS, ShapedText, Shaper, Span, TextStyle};
 use crate::units::Um;
 use crate::value::Value;
 use fragment::{Cursor, Fragment, Pager, shifted};
@@ -400,10 +400,33 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// The value of a text and how it reads. No value means that something failed.
+    /// The value of a text and how it reads, with the length of each part. No value means that
+    /// something failed.
     fn text_value(
         &mut self,
         t: &CText,
+        context: &Context,
+        component: &str,
+    ) -> Result<(Option<Value>, Arc<str>, Vec<usize>)> {
+        if let [only] = &t.parts[..] {
+            let (value, text) = self.part_value(only, context, component)?;
+            let length = text.len();
+            return Ok((value, text, vec![length]));
+        }
+        let mut all = String::new();
+        let mut lengths = Vec::with_capacity(t.parts.len());
+        for part in &t.parts {
+            let (_, text) = self.part_value(part, context, component)?;
+            all.push_str(&text);
+            lengths.push(text.len());
+        }
+        let all: Arc<str> = all.into();
+        Ok((Some(Value::Text(all.clone())), all, lengths))
+    }
+
+    fn part_value(
+        &mut self,
+        t: &CPart,
         context: &Context,
         component: &str,
     ) -> Result<(Option<Value>, Arc<str>)> {
@@ -459,7 +482,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn text(&mut self, t: &CText, width: Um, context: &Context, component: &str) -> Result<Boxed> {
-        let (value, text) = self.text_value(t, context, component)?;
+        let (value, text, lengths) = self.text_value(t, context, component)?;
         let is_number = matches!(value, Some(Value::Int(_) | Value::Decimal(_)));
         let s: &CStyle = &t.style;
         let align = match s.align {
@@ -481,10 +504,26 @@ impl<'a> Renderer<'a> {
             };
             let color = self.prop(&s.color, context, component, Color::default())?;
             let width = width - s.padding - s.padding;
-            let mut shaped = self.shaper.shape(&text, &style, align, width);
+            let mut spans = Vec::new();
+            let mut end = 0;
+            for (part, length) in t.parts.iter().zip(lengths) {
+                end += length;
+                let looks = part.family.is_some()
+                    || part.size.is_some()
+                    || part.bold.is_some()
+                    || part.italic.is_some()
+                    || part.color.is_some();
+                if t.parts.len() == 1 && !looks {
+                    break;
+                }
+                let (style, color) = self.part_look(part, &style, color, context, component)?;
+                spans.push(Span { end, style, color });
+            }
+            let whole = spans.is_empty();
+            let mut shaped = self.shaper.shape_parts(&text, &style, spans, align, width);
             // The name of a field can be longer than what will be there, and must not make
             // its row taller.
-            if shaped.lines.len() > 1 && self.stand_in(&t.text).is_some() {
+            if whole && shaped.lines.len() > 1 && self.stand_in(&t.parts[0].text).is_some() {
                 let short = self.one_line(&text, &style, width.0 as f64);
                 shaped = self.shaper.shape(&short.text, &style, align, width);
             }
@@ -511,6 +550,35 @@ impl<'a> Renderer<'a> {
             padding: s.padding,
             content: Content::Fragment(content),
         })
+    }
+
+    /// The look of one part, given that of the whole text.
+    fn part_look(
+        &mut self,
+        part: &CPart,
+        whole: &TextStyle,
+        color: Color,
+        context: &Context,
+        component: &str,
+    ) -> Result<(TextStyle, Color)> {
+        let mut style = whole.clone();
+        if let Some(family) = &part.family {
+            style.family = family.clone();
+        }
+        if let Some(size) = &part.size {
+            style.size = (self.prop(size, context, component, 9.0)? * 100.0).round() as u32;
+        }
+        if let Some(bold) = &part.bold {
+            style.bold = self.prop(bold, context, component, false)?;
+        }
+        if let Some(italic) = &part.italic {
+            style.italic = self.prop(italic, context, component, false)?;
+        }
+        let color = match &part.color {
+            Some(own) => self.prop(own, context, component, color)?,
+            None => color,
+        };
+        Ok((style, color))
     }
 
     fn image(&mut self, source: &Arc<str>, component: &str) -> Option<Arc<ImageData>> {

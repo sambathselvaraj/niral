@@ -10,6 +10,7 @@ import {
   findTable,
   getCell,
   heading,
+  isBlankText,
   isNumber,
   mm,
   newItem,
@@ -139,7 +140,7 @@ export interface ChartPlace {
 }
 
 /** Whether a cell shows nothing. New tables have cells that hold blank text. */
-export const isBlank = (cell: Cell) => !cell.content || (cell.content.type === "text" && !cell.content.text.trim());
+export const isBlank = (cell: Cell) => !cell.content || (cell.content.type === "text" && isBlankText(cell.content));
 
 /** Adds a chart and returns its name. */
 export function addChart(report: Report, chart: ChartKind, place: ChartPlace) {

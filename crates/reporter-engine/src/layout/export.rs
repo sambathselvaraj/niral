@@ -202,7 +202,11 @@ impl Renderer<'_> {
     fn cell(&mut self, kind: &CKind, context: &Context, name: &str) -> Result<Option<Cell>> {
         Ok(match kind {
             CKind::Text(t) => {
-                let (value, text) = self.text_value(t, context, name)?;
+                let (value, text, _) = self.text_value(t, context, name)?;
+                let format = match &t.parts[..] {
+                    [only] => only.format.clone(),
+                    _ => Arc::default(),
+                };
                 let s = &t.style;
                 let look = Look {
                     bold: self.prop(&s.bold, context, name, false)?,
@@ -213,13 +217,13 @@ impl Renderer<'_> {
                     wide: false,
                 };
                 let value = match value {
-                    Some(value) => self.locale.shown(value, &t.format, &text),
+                    Some(value) => self.locale.shown(value, &format, &text),
                     None => Value::Text(text.clone()),
                 };
                 // Spreadsheets put dates on the right, unlike the pages.
                 let is_date = matches!(value, Value::Date(_) | Value::DateTime(_));
                 let look = Look { align: look.align.or(is_date.then_some(Align::Left)), ..look };
-                Some(Cell { value, text, format: t.format.clone(), look })
+                Some(Cell { value, text, format, look })
             }
             CKind::Barcode { value, .. } => {
                 Some(Cell::text(self.prop(value, context, name, "".into())?))

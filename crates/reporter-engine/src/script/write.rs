@@ -259,7 +259,7 @@ fn string(text: &str) -> String {
 const RESERVED: [&str; 1] = ["default"];
 
 /// The properties people look for first. The rest follows in alphabetical order.
-const ORDER: [&str; 27] = [
+const ORDER: [&str; 28] = [
     "type",
     "name",
     "label",
@@ -269,6 +269,7 @@ const ORDER: [&str; 27] = [
     "width",
     "height",
     "text",
+    "parts",
     "value",
     "format",
     "dataset",

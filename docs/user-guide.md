@@ -200,6 +200,9 @@ Parameters are the questions somebody answers before the report runs. Choose the
 | Rectangle | a colored or framed area that other components can stand in |
 | Line | horizontal, vertical or slanted |
 
+**Mix several looks in one text,** such as one bold word, with *Mix several looks*. Each part has its own text or expression, color, size,
+and bold or italic type. What a part does not set comes from the text style.
+
 **Page numbers** go into the page header or footer, as an expression:
 
 ```text
@@ -408,7 +411,7 @@ directly in the body.
 
 | `type` | Properties |
 | --- | --- |
-| `"text"` | `text`, `format`, `style` |
+| `"text"` | `text`, `format`, `style`. For several looks, `parts` in place of `text` and `format`: `[#{ text: "Total: " }, #{ text: expr("sum(fields.amount)"), bold: true }]`. Each part can have `format`, `font`, `size`, `bold`, `italic` and `color` |
 | `"line"` | `thickness`, `color` |
 | `"rectangle"` | `background`, `border`, `items` (a list of components, placed from its corner) |
 | `"image"` | `source`, `fit`: `"contain"` or `"stretch"` |

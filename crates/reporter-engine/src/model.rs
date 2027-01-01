@@ -97,6 +97,15 @@ impl Style {
     }
 }
 
+impl TextPart {
+    fn expressions(&mut self, visit: &mut Visit) {
+        visit(Slot::Marked, &mut self.text);
+        self.size.iter_mut().for_each(|p| prop(p, visit));
+        self.bold.iter_mut().chain(&mut self.italic).for_each(|p| prop(p, visit));
+        self.color.iter_mut().for_each(|c| visit(Slot::Marked, c));
+    }
+}
+
 impl Borders {
     fn expressions(&mut self, visit: &mut Visit) {
         for border in [&mut self.top, &mut self.right, &mut self.bottom, &mut self.left] {
@@ -137,6 +146,7 @@ impl ItemKind {
         match self {
             ItemKind::Text(t) => {
                 visit(Slot::Marked, &mut t.text);
+                t.parts.iter_mut().for_each(|p| p.expressions(visit));
                 t.style.expressions(visit);
             }
             ItemKind::Line(l) => visit(Slot::Marked, &mut l.color),
@@ -550,7 +560,33 @@ pub struct TextBox {
     pub text: String,
     /// For example `N2`, `C2`, `P1`, `d` or `yyyy-MM-dd`.
     pub format: Option<String>,
+    /// Texts printed one after another, each with a look of its own, in place of `text`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "types", ts(optional, as = "Option<Vec<TextPart>>"))]
+    pub parts: Vec<TextPart>,
     pub style: Style,
+}
+
+/// What is not set here comes from the style of the whole text.
+#[cfg_attr(feature = "types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "types", ts(optional_fields))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TextPart {
+    /// Like the text of a component. A new line in it starts a new line.
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontFamily>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<Prop<f32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bold: Option<Prop<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<Prop<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[cfg_attr(feature = "types", derive(ts_rs::TS))]

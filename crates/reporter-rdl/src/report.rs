@@ -9,7 +9,7 @@ use crate::xml::{Xml, find, is_true, list, name, text};
 use crate::{DataSource, Imported, Note, sql};
 use reporter_engine::model::{
     self, Align, Border, Borders, DefaultFrom, Fit, ImageItem, Item, ItemKind, LineItem, Options,
-    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, Top, VAlign,
+    PageSetup, Prop, Rectangle, Report, Section, Source, Style, TextBox, TextPart, Top, VAlign,
 };
 use reporter_engine::units::Um;
 use std::collections::{HashMap, HashSet};
@@ -1005,6 +1005,7 @@ impl<'a> Importer<'a> {
         ItemKind::Text(TextBox {
             text: format!("{what} from SSRS ({item}) was not imported"),
             format: None,
+            parts: Vec::new(),
             style: Style {
                 color: "#b3261e".into(),
                 background: Some("#fdecea".into()),
@@ -1095,16 +1096,12 @@ impl<'a> Importer<'a> {
         // The look comes from the first run that says something.
         let main = runs.iter().find(|r| text(r.1, "Value").is_some()).or(runs.first()).copied();
         let style = self.style(node, main.map(|(p, run, _)| (p, run)), item, place);
-        let looks = |run: Xml| {
-            let get = |path| text(run, path).unwrap_or_default().to_owned();
-            ["Style/FontFamily", "Style/FontSize", "Style/FontWeight", "Style/Color"].map(get)
-        };
-        if let Some((_, first, _)) = main
-            && runs.iter().any(|r| text(r.1, "Value").is_some() && looks(r.1) != looks(first))
-        {
+        let said: Vec<_> = runs.iter().filter(|r| text(r.1, "Value").is_some()).collect();
+        let align = |p: Xml| text(p, "Style/TextAlign").unwrap_or_default().to_owned();
+        if said.iter().any(|r| align(r.0) != align(said[0].0)) {
             self.check(
                 item,
-                "Parts of the text looked different. Niral gives a text one look.",
+                "Its paragraphs were aligned differently. Niral aligns a text in one way.",
                 None,
             );
         }
@@ -1115,12 +1112,52 @@ impl<'a> Importer<'a> {
             self.check(item, "SSRS leaves out repeated values here. Niral prints them all.", None);
         }
 
+        let looks: Vec<_> = runs.iter().map(|r| self.look(r.1, item, place)).collect();
+        let first = look_of(&style);
+        if runs.iter().zip(&looks).any(|(r, l)| text(r.1, "Value").is_some() && *l != first) {
+            let parts = self.parts(&runs, looks, &first, item, place);
+            return TextBox { text: String::new(), format: None, parts, style };
+        }
         let (text_value, format) = match &runs[..] {
             [] => (String::new(), None),
             [(_, run, _)] => self.single_run(*run, item, place),
             _ => (self.many_runs(&runs, item, place), None),
         };
-        TextBox { text: text_value, format, style }
+        TextBox { text: text_value, format, parts: Vec::new(), style }
+    }
+
+    /// Runs that do not all look the same. `first` is the look of the text as a whole.
+    fn parts(
+        &mut self,
+        runs: &[(Xml, Xml, bool)],
+        looks: Vec<TextPart>,
+        first: &TextPart,
+        item: &str,
+        place: &Place,
+    ) -> Vec<TextPart> {
+        let mut parts: Vec<TextPart> = Vec::new();
+        for ((_, run, new_line), look) in runs.iter().zip(looks) {
+            if *new_line {
+                match parts.last_mut() {
+                    Some(last) if !last.text.starts_with('=') => last.text.push('\n'),
+                    _ => parts.push(TextPart { text: "\n".into(), ..TextPart::default() }),
+                }
+            }
+            let (text, format) = self.single_run(*run, item, place);
+            if text.is_empty() {
+                continue;
+            }
+            parts.push(TextPart {
+                text,
+                format,
+                font: look.font.filter(|f| Some(f) != first.font.as_ref()),
+                size: look.size.filter(|s| Some(s) != first.size.as_ref()),
+                bold: look.bold.filter(|b| Some(b) != first.bold.as_ref()),
+                italic: look.italic.filter(|i| Some(i) != first.italic.as_ref()),
+                color: look.color.filter(|c| Some(c) != first.color.as_ref()),
+            });
+        }
+        parts
     }
 
     fn single_run(&mut self, run: Xml, item: &str, place: &Place) -> (String, Option<String>) {
@@ -1235,46 +1272,16 @@ impl<'a> Importer<'a> {
 
     fn style(&mut self, node: Xml, main: Option<(Xml, Xml)>, item: &str, place: &Place) -> Style {
         // SSRS starts from Arial in 10 points, without any space around the text.
-        let mut style = Style { size: 10.0.into(), padding: Um::ZERO, ..Style::default() };
-        if let Some(s) = main.and_then(|(_, run)| find(run, "Style")) {
-            if let Some(family) = text(s, "FontFamily") {
-                let (family, unknown) = font(family);
-                if unknown || text(s, "FontFamily").is_some_and(|f| f.starts_with('=')) {
-                    self.check(
-                        item,
-                        "Niral uses its own font in place of this one.",
-                        text(s, "FontFamily"),
-                    );
-                }
-                style.font = family;
-            }
-            if let Some(source) = text(s, "FontSize") {
-                let size = |t: &str| points(t).map(|p| p.clamp(1.0, 500.0));
-                let number = |p: f32| p.to_string().parse().ok().map(Ast::Num);
-                match self.property(source, item, place, &|t| number(size(t)?)) {
-                    Some(Prop::Literal(t)) => match size(&t) {
-                        Some(p) => style.size = p.into(),
-                        None => self.check(item, "The font size could not be read.", Some(source)),
-                    },
-                    Some(Prop::Expr(code)) => style.size = Prop::Expr(code),
-                    None => {}
-                }
-            }
-            style.bold = self.flag(s, "FontWeight", item, place, |t| {
-                matches!(
-                    t.to_ascii_lowercase().as_str(),
-                    "bold" | "semibold" | "extrabold" | "heavy" | "600" | "700" | "800" | "900"
-                )
-            });
-            style.italic =
-                self.flag(s, "FontStyle", item, place, |t| t.eq_ignore_ascii_case("italic"));
-            if let Some(color) = self.color(s, "Color", item, place).flatten() {
-                style.color = color;
-            }
-            if text(s, "TextDecoration").is_some_and(|t| !matches!(t, "None" | "Default")) {
-                self.check(item, "Niral does not underline or strike out text.", None);
-            }
-        }
+        let mut style = Style { padding: Um::ZERO, ..Style::default() };
+        let look = match main {
+            Some((_, run)) => self.look(run, item, place),
+            None => TextPart { size: Some(10.0.into()), ..TextPart::default() },
+        };
+        style.font = look.font.unwrap_or_default();
+        style.size = look.size.unwrap_or(style.size);
+        style.bold = look.bold.unwrap_or(style.bold);
+        style.italic = look.italic.unwrap_or(style.italic);
+        style.color = look.color.unwrap_or(style.color);
         if let Some(align) = main.and_then(|(paragraph, _)| text(paragraph, "Style/TextAlign")) {
             style.align = match align.trim() {
                 "Left" => Align::Left,
@@ -1313,6 +1320,51 @@ impl<'a> Importer<'a> {
             self.check(item, "Niral does not turn text sideways.", None);
         }
         style
+    }
+
+    /// How a run looks, with nothing left open.
+    fn look(&mut self, run: Xml, item: &str, place: &Place) -> TextPart {
+        let mut style = Style { size: 10.0.into(), ..Style::default() };
+        if let Some(s) = find(run, "Style") {
+            if let Some(family) = text(s, "FontFamily") {
+                let (family, unknown) = font(family);
+                if unknown || text(s, "FontFamily").is_some_and(|f| f.starts_with('=')) {
+                    self.check(
+                        item,
+                        "Niral uses its own font in place of this one.",
+                        text(s, "FontFamily"),
+                    );
+                }
+                style.font = family;
+            }
+            if let Some(source) = text(s, "FontSize") {
+                let size = |t: &str| points(t).map(|p| p.clamp(1.0, 500.0));
+                let number = |p: f32| p.to_string().parse().ok().map(Ast::Num);
+                match self.property(source, item, place, &|t| number(size(t)?)) {
+                    Some(Prop::Literal(t)) => match size(&t) {
+                        Some(p) => style.size = p.into(),
+                        None => self.check(item, "The font size could not be read.", Some(source)),
+                    },
+                    Some(Prop::Expr(code)) => style.size = Prop::Expr(code),
+                    None => {}
+                }
+            }
+            style.bold = self.flag(s, "FontWeight", item, place, |t| {
+                matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "bold" | "semibold" | "extrabold" | "heavy" | "600" | "700" | "800" | "900"
+                )
+            });
+            style.italic =
+                self.flag(s, "FontStyle", item, place, |t| t.eq_ignore_ascii_case("italic"));
+            if let Some(color) = self.color(s, "Color", item, place).flatten() {
+                style.color = color;
+            }
+            if text(s, "TextDecoration").is_some_and(|t| !matches!(t, "None" | "Default")) {
+                self.check(item, "Niral does not underline or strike out text.", None);
+            }
+        }
+        look_of(&style)
     }
 
     /// A property that is a fixed text or an expression. `map` turns the texts that the
@@ -1412,6 +1464,18 @@ impl<'a> Importer<'a> {
             bottom: side("BottomBorder"),
             left: side("LeftBorder"),
         }
+    }
+}
+
+/// The look of a text as a whole, to compare that of its parts with.
+fn look_of(style: &Style) -> TextPart {
+    TextPart {
+        font: Some(style.font.clone()),
+        size: Some(style.size.clone()),
+        bold: Some(style.bold.clone()),
+        italic: Some(style.italic.clone()),
+        color: Some(style.color.clone()),
+        ..TextPart::default()
     }
 }
 

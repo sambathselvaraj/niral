@@ -721,3 +721,37 @@ fn shared_datasets_come_along() {
     assert!(error(rdl.as_bytes()).starts_with("A.rsd is not a shared dataset"));
     assert!(error(b"<a>").starts_with("A.rsd: the file could not be read"));
 }
+
+#[test]
+fn texts_with_several_looks() {
+    let run = |value: &str, style: &str| {
+        format!("<TextRun><Value>{value}</Value><Style>{style}</Style></TextRun>")
+    };
+    let paragraph = |runs: String| format!("<Paragraph><TextRuns>{runs}</TextRuns></Paragraph>");
+    let bold = "<FontWeight>Bold</FontWeight>";
+    let first = run("Total: ", "") + &*run("=1 + 1", &format!("<Format>N2</Format>{bold}"));
+    let second =
+        run("=\"for \" &amp; \"Ann\"", "<Color>Red</Color>") + &*run("", bold) + &*run("!", "");
+    let text = format!(
+        r#"<Textbox Name="Mixed"><Paragraphs>{}{}</Paragraphs><CanGrow>true</CanGrow><Height>1in</Height><Width>4in</Width></Textbox>"#,
+        paragraph(first),
+        paragraph(second)
+    );
+    let imported = small(&text, "");
+    assert_eq!(imported.notes, []);
+    let ItemKind::Text(t) = &imported.report.body.items[0].kind else { panic!() };
+    let parts: Vec<_> = t.parts.iter().map(|p| (&*p.text, p.bold.is_some(), &p.color)).collect();
+    let red = Some("#ff0000".to_owned());
+    assert_eq!(
+        parts,
+        [
+            ("Total: ", false, &None),
+            ("=1 + 1", true, &None),
+            ("\n", false, &None),
+            ("=\"for \" + \"Ann\"", false, &red),
+            ("!", false, &None)
+        ]
+    );
+    same_as_script(&imported.report);
+    assert_eq!(pages(&imported.report), ["Total: 2.00|for Ann!"]);
+}

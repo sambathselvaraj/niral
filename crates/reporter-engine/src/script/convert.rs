@@ -52,33 +52,42 @@ pub(super) fn quoted_text(text: &str) -> String {
     out
 }
 
+/// What is being converted, which decides what may be given as a number or a date.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    Declared,
+    Item,
+    /// The parts of a text.
+    Parts,
+}
+
 pub(super) fn json(value: &Dynamic) -> Fallible<Json> {
-    convert(value, false)
+    convert(value, Within::Declared)
 }
 
 pub(super) fn plain_json(map: Map) -> Fallible<Json> {
-    object(&map, false)
+    object(&map, Within::Declared)
 }
 
 /// A component. Numbers and dates given as its text keep their kind, so that they are
 /// formatted and aligned as such.
 pub(super) fn item_json(map: Map) -> Fallible<Json> {
-    object(&map, true)
+    object(&map, Within::Item)
 }
 
 fn marked(source: &str) -> Json {
     format!("{MARK}{source}").into()
 }
 
-fn convert(value: &Dynamic, in_item: bool) -> Fallible<Json> {
+fn convert(value: &Dynamic, within: Within) -> Fallible<Json> {
     if let Some(formula) = value.read_lock::<Formula>() {
         return Ok(marked(&formula.0));
     }
     if let Some(items) = value.read_lock::<Array>() {
-        return items.iter().map(|i| convert(i, in_item)).collect();
+        return items.iter().map(|i| convert(i, within)).collect();
     }
     if let Some(map) = value.read_lock::<Map>() {
-        return object(&map, in_item);
+        return object(&map, within);
     }
     Ok(match to_value(value.clone()).map_err(|e| failure(e.message))? {
         Value::Null => Json::Null,
@@ -95,17 +104,16 @@ fn convert(value: &Dynamic, in_item: bool) -> Fallible<Json> {
     })
 }
 
-fn object(map: &Map, in_item: bool) -> Fallible<Json> {
+fn object(map: &Map, within: Within) -> Fallible<Json> {
     let kind = map.get("type").and_then(|t| t.clone().into_immutable_string().ok());
     let mut out = serde_json::Map::new();
     for (key, value) in map {
-        let printed = in_item
-            && match kind.as_deref() {
-                Some("text") => key == "text",
-                Some("barcode") => key == "value",
-                Some("chart") => key == "title",
-                _ => false,
-            };
+        let printed = match (within, kind.as_deref()) {
+            (Within::Item, Some("text")) | (Within::Parts, _) => key == "text",
+            (Within::Item, Some("barcode")) => key == "value",
+            (Within::Item, Some("chart")) => key == "title",
+            _ => false,
+        };
         let single = if printed { to_value(value.clone()).ok() } else { None };
         let json = match single {
             Some(Value::Null) => "".into(),
@@ -113,7 +121,8 @@ fn object(map: &Map, in_item: bool) -> Fallible<Json> {
                 "text" => marked(&quoted(&single)),
                 _ => single.to_plain_text().into(),
             },
-            _ => convert(value, in_item)?,
+            _ if within == Within::Item && key == "parts" => convert(value, Within::Parts)?,
+            _ => convert(value, within)?,
         };
         out.insert(key.to_string(), json);
     }
@@ -168,7 +177,8 @@ fn compare(given: &Json, kept: &Json, at: &str) -> Result<(), String> {
             match kept.get(key) {
                 Some(kept) => compare(value, kept, key),
                 // Left out when it is not set.
-                None if key == "new_page" => Ok(()),
+                None if key == "new_page" || value.is_null() && is_look(key) => Ok(()),
+                None if key == "parts" && *value == Json::Array(Vec::new()) => Ok(()),
                 None => Err(format!("there is no property \"{key}\" here")),
             }
         }),
@@ -180,6 +190,11 @@ fn compare(given: &Json, kept: &Json, at: &str) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// What the part of a text can leave to the whole text.
+fn is_look(key: &str) -> bool {
+    matches!(key, "format" | "font" | "size" | "bold" | "italic" | "color")
 }
 
 pub(super) fn read_item(json: Json) -> Fallible<Item> {

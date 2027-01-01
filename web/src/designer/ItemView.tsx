@@ -34,15 +34,22 @@ export function boxStyle(background: string | null, borders: Borders, scale: num
 
 const VERTICAL = { top: "start", middle: "center", bottom: "end" } as const;
 
-function textStyle(style: Style, scale: number): CSSProperties {
+/** What a part of a text can have of its own. */
+function partStyle(style: Pick<Style, "size" | "color" | "font" | "bold" | "italic">, scale: number): CSSProperties {
   const size = typeof style.size === "number" ? style.size : 9;
   return {
-    ...boxStyle(style.background, style.border, scale),
     color: fixed(style.color) ?? "#000",
     fontFamily: `${FONTS[style.font] ?? `"${style.font}"`}, "Noto Sans"`,
     fontSize: `${(size * PX_PER_POINT * scale) / PX_PER_UM}px`,
     fontWeight: style.bold === true ? 700 : 400,
     fontStyle: style.italic === true ? "italic" : "normal",
+  };
+}
+
+function textStyle(style: Style, scale: number): CSSProperties {
+  return {
+    ...boxStyle(style.background, style.border, scale),
+    ...partStyle(style, scale),
     textAlign: style.align === "auto" ? "start" : style.align,
     padding: `${style.padding * scale}px`,
     alignContent: VERTICAL[style.valign],
@@ -57,6 +64,24 @@ function TextView({ kind, scale }: { kind: TextKind; scale: number }) {
     const all = Object.values(fields).flat();
     const numbers = new Set(all.filter((f) => isNumber(f.type)).map((f) => f.name));
     if (looksNumeric(kind.text, kind.format, numbers)) style.textAlign = "end";
+  }
+  if (kind.parts?.length) {
+    return (
+      <div className="d-text" style={style}>
+        {kind.parts.map((part, i) => {
+          const { text, expression } = displayText(part.text);
+          return (
+            <span
+              key={i}
+              className={expression ? "d-expression" : undefined}
+              style={partStyle({ ...kind.style, ...part }, scale)}
+            >
+              {text}
+            </span>
+          );
+        })}
+      </div>
+    );
   }
   return (
     <div className="d-text" style={style}>

@@ -271,3 +271,20 @@ it("renames datasets with everything that names them", () => {
   expect(report.parameters[0]?.options).toMatchObject({ dataset: "Orders" });
   expect(report.parameters[0]?.default_from).toEqual({ dataset: "Orders", value: "id" });
 });
+
+it("splits a text into parts and joins them again", () => {
+  const kind = m.textKind("=fields.qty", {}, "N2");
+  const text: m.TextKind = kind;
+  m.splitText(text);
+  expect(text.parts).toEqual([
+    { text: "=fields.qty", format: "N2" },
+    { text: " text", bold: true },
+  ]);
+  expect([text.text, text.format, m.isBlankText(text)]).toEqual(["", null, false]);
+  m.joinParts(text);
+  expect([text.text, text.parts]).toEqual(['="" + format(fields.qty, "N2") + " text"', undefined]);
+
+  const fixed: m.TextKind = { ...m.textKind(""), parts: [{ text: "One" }, { text: "\ntwo", color: "red" }] };
+  m.joinParts(fixed);
+  expect(fixed.text).toBe("One\ntwo");
+});

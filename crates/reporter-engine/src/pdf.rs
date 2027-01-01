@@ -77,10 +77,10 @@ fn draw(surface: &mut Surface, resources: &mut Resources, prim: &Prim) -> Result
             }
         }
         Prim::Text { rect, text, line, color } => {
-            fill(surface, *color);
             let line = &text.lines[*line];
             let y = rect.y.to_pt() + line.baseline;
             for run in &line.runs {
+                fill(surface, run.color.unwrap_or(*color));
                 draw_run(surface, resources, text, run, rect.x.to_pt() + run.x, y)?;
             }
         }

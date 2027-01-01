@@ -6,7 +6,7 @@ import type { Contents, Item, ItemKind, Member, Report, Style, Tablix } from "..
 import { Button, Checkbox, DraftInput, IconButton, Select } from "../ui";
 import { notify } from "../ui/announce";
 import { ChartProperties } from "./ChartProperties";
-import { BorderControl, Color, ExpressionButton, ExpressionText, Flag, Length, Prop, TopControl } from "./controls";
+import { BorderControl, Color, ExpressionButton, ExpressionText, Flag, FormatControl, Length, Prop, TopControl } from "./controls";
 import { openDialog } from "./dialogs";
 import {
   type Axis,
@@ -32,9 +32,11 @@ import {
   type SectionName,
   setSpan,
   type SimpleType,
+  splitText,
   type TableKind,
 } from "./model";
 import { edit, editItem, select, useDesigner } from "./store";
+import { TextParts } from "./TextParts";
 
 export function Properties() {
   const selection = useDesigner((s) => s.selection);
@@ -281,17 +283,6 @@ function SharedProperties({ names, report }: { names: string[]; report: Report }
   );
 }
 
-const FORMATS = [
-  ["", "Automatic"],
-  ["N0", "1,234"],
-  ["N2", "1,234.56"],
-  ["C2", "Currency"],
-  ["P1", "Percent"],
-  ["d", "Short date"],
-  ["D", "Long date"],
-  ["g", "Date and time"],
-] as const;
-
 interface KindProps {
   kind: ItemKind;
   dataset: string | undefined;
@@ -307,7 +298,15 @@ function KindProperties({ kind, dataset, change }: KindProps) {
   };
   switch (kind.type) {
     case "text": {
-      const known = FORMATS.some(([f]) => f === (kind.format ?? ""));
+      const { parts } = kind;
+      if (parts?.length) {
+        return (
+          <>
+            <TextParts kind={{ ...kind, parts }} dataset={dataset} change={change} />
+            <StyleProperties style={kind.style} dataset={dataset} change={change} />
+          </>
+        );
+      }
       return (
         <>
           <ExpressionText
@@ -315,30 +314,15 @@ function KindProperties({ kind, dataset, change }: KindProps) {
               if (k.type === "text") k.text = v;
             })}
           />
-          <Prop label="Format">
-            {(id) => (
-              <>
-                <Select
-                  id={id}
-                  value={known ? (kind.format ?? "") : "custom"}
-                  options={[...FORMATS, ["custom", "Custom"] as const] as [string, string][]}
-                  onChange={(f) => {
-                    const format = f === "custom" ? (kind.format ?? "yyyy-MM-dd") : f || null;
-                    edit((draft) => change(draft, (k) => k.type === "text" && (k.format = format)));
-                  }}
-                />
-                <DraftInput
-                  aria-label="Format code"
-                  title="For example N2, C0, P1, d or yyyy-MM-dd"
-                  className="short"
-                  value={kind.format ?? ""}
-                  onCommit={(f) =>
-                    edit((draft) => change(draft, (k) => k.type === "text" && (k.format = f.trim() || null)))
-                  }
-                />
-              </>
-            )}
-          </Prop>
+          <FormatControl
+            value={kind.format}
+            onChange={(format) => edit((draft) => change(draft, (k) => k.type === "text" && (k.format = format)))}
+          />
+          <div className="row">
+            <Button onClick={() => edit((draft) => change(draft, (k) => k.type === "text" && splitText(k)))}>
+              Mix several looks
+            </Button>
+          </div>
           <StyleProperties style={kind.style} dataset={dataset} change={change} />
         </>
       );

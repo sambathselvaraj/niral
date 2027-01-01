@@ -88,7 +88,7 @@ expression) and, directly in the body only, `new_page`: true, which starts a new
 
 | type | Properties |
 | --- | --- |
-| text | `text`, `format`, `style`. Grows downwards when it does not fit |
+| text | `text`, `format`, `style`. Grows downwards when it does not fit. For several looks in one text, leave out `text` and `format` and give `parts`: `[{"text": "Total: "}, {"text": "=sum(fields.amount)", "format": "N2", "bold": true}]`. Each part can have `font`, `size`, `bold`, `italic` and `color`; the rest comes from `style`. `\n` starts a new line |
 | line | `thickness`, `color`. From its top left to its bottom right corner, so a horizontal line has `height` 0 |
 | rectangle | `background`, `border`, `items`: components placed from its corner |
 | image | `source`: the id of an uploaded picture, a `data:` address, or an expression. `fit`: "contain" or "stretch" |

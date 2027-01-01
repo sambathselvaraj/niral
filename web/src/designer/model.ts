@@ -13,6 +13,7 @@ import type {
   Section,
   Style,
   Tablix,
+  TextPart,
 } from "../types";
 
 export const SECTIONS = ["page_header", "body", "page_footer"] as const;
@@ -327,6 +328,43 @@ export function alignItems(report: Report, names: string[], how: Alignment) {
     item.x = Math.max(0, item.x);
     item.y = Math.max(0, item.y);
   }
+}
+
+// Texts with several looks
+
+export const isBlankText = (kind: TextKind) => !kind.text.trim() && !kind.parts?.length;
+
+/** Makes a text the first of several parts. */
+export function splitText(kind: TextKind) {
+  const part: TextPart = { text: kind.text };
+  if (kind.format) part.format = kind.format;
+  kind.parts = [part, { text: kind.text ? " text" : "Text", bold: true }];
+  kind.text = "";
+  kind.format = null;
+}
+
+/** Puts the parts back together, as they read but without their own looks. */
+export function joinParts(kind: TextKind) {
+  const parts = kind.parts ?? [];
+  delete kind.parts;
+  if (parts.every((p) => !p.text.startsWith("="))) {
+    kind.text = parts.map((p) => p.text).join("");
+    return;
+  }
+  const [only] = parts;
+  if (only && parts.length === 1) {
+    kind.text = only.text;
+    kind.format = only.format ?? null;
+    return;
+  }
+  const code = parts.map((p) => {
+    if (!p.text.startsWith("=")) return JSON.stringify(p.text);
+    const value = p.text.slice(1).trim();
+    return p.format ? `format(${value}, ${JSON.stringify(p.format)})` : `(${value})`;
+  });
+  // Starting with a text, so that two numbers are not added up.
+  if (parts[0]?.text.startsWith("=")) code.unshift('""');
+  kind.text = `=${code.join(" + ")}`;
 }
 
 // Expressions
@@ -858,7 +896,7 @@ export function putField(report: Report, ref: CellRef, dataset: string, field: S
   if (ref.part !== "body" || !repeated || !repeated.member.group) return;
   const above = placeMembers(table, "rows").findLast((p) => p.leaf && p.member.repeat && p.from < ref.row);
   const title = above && table.rows[above.from]?.cells[ref.column];
-  if (title && (title.content === null || (title.content.type === "text" && !title.content.text))) {
+  if (title && (title.content === null || (title.content.type === "text" && isBlankText(title.content)))) {
     const style = title.content?.type === "text" ? title.content.style : defaultStyle({ bold: true });
     title.content = { ...textKind(heading(field.name)), style };
   }

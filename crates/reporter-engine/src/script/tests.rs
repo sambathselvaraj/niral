@@ -390,3 +390,21 @@ fn stand_ins_bring_no_new_functions() {
     let added: Vec<_> = names(&engine).difference(&before).cloned().collect();
     assert_eq!(added, Vec::<String>::new());
 }
+
+#[test]
+fn texts_with_several_looks() {
+    let page = "report.body.add(#{ type: \"text\", width: mm(50), height: mm(5), parts: [
+        #{ text: \"=1 \" }, #{ text: 12.5, format: \"N2\", bold: true },
+        #{ text: expr(\"first(fields.n)\"), color: \"red\" }] });";
+    let rows = json!([["a", 7, null, null]]);
+    assert_eq!(texts(page, rows), [["=1 12.507"]]);
+
+    let parts = json!([{"text": "A "}, {"text": "=first(fields.n)", "format": "N0", "bold": "=true",
+        "size": 12.5, "font": "serif", "color": "=\"red\""}, {"text": "B", "bold": false}]);
+    round_trip(
+        &serde_json::from_value(json!({"schema_version": 1, "name": "R",
+            "datasets": [{"name": "D"}], "body": {"height": 9000, "items": [{"type": "text",
+            "name": "T", "x": 0, "y": 0, "width": 9000, "height": 9000, "parts": parts}]}}))
+        .unwrap(),
+    );
+}

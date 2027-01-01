@@ -88,6 +88,15 @@ pub struct TextStyle {
     pub italic: bool,
 }
 
+/// A part of a text with a look of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Span {
+    /// Where it ends in the text, in bytes. It starts where the one before ends.
+    pub end: usize,
+    pub style: TextStyle,
+    pub color: Color,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HAlign {
     Left,
@@ -121,6 +130,8 @@ pub struct GlyphRun {
     /// Points from the left edge of the text box.
     pub x: f32,
     pub glyphs: Vec<Glyph>,
+    /// In a text made of parts. Otherwise all of it has the color it is drawn with.
+    pub color: Option<Color>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -163,6 +174,7 @@ impl ShapedText {
 struct Key {
     text: Arc<str>,
     style: TextStyle,
+    spans: Vec<Span>,
     align: HAlign,
     width: Um,
 }
@@ -200,11 +212,23 @@ impl Shaper {
         align: HAlign,
         width: Um,
     ) -> Arc<ShapedText> {
-        let key = Key { text: text.clone(), style: style.clone(), align, width };
+        self.shape_parts(text, style, Vec::new(), align, width)
+    }
+
+    /// Like `shape`, for a text with several looks. There are spans for all of it, or none.
+    pub fn shape_parts(
+        &mut self,
+        text: &Arc<str>,
+        style: &TextStyle,
+        spans: Vec<Span>,
+        align: HAlign,
+        width: Um,
+    ) -> Arc<ShapedText> {
+        let key = Key { text: text.clone(), style: style.clone(), spans, align, width };
         if let Some(shaped) = self.cache.get(&key) {
             return shaped.clone();
         }
-        let shaped = Arc::new(self.layout(text, style, align, width));
+        let shaped = Arc::new(self.layout(text, style, &key.spans, align, width));
         if self.cache.len() >= CACHE_ENTRIES {
             self.cache.clear();
         }
@@ -216,6 +240,7 @@ impl Shaper {
         &mut self,
         text: &Arc<str>,
         style: &TextStyle,
+        spans: &[Span],
         align: HAlign,
         width: Um,
     ) -> ShapedText {
@@ -223,12 +248,14 @@ impl Shaper {
             return ShapedText { text: text.clone(), lines: Vec::new(), missing: None };
         }
         let size = style.size as f32 / 100.0;
-        let families: Vec<_> = std::iter::once(&*style.family)
-            .chain(self.fallbacks.iter().map(String::as_str))
-            .map(|f| FontFamilyName::Named(Cow::Borrowed(f)))
-            .collect();
+        let fallbacks = &self.fallbacks;
+        let families = |first| {
+            let all = std::iter::once(first).chain(fallbacks.iter().map(String::as_str));
+            let all = all.map(|f| FontFamilyName::Named(Cow::Borrowed(f))).collect();
+            StyleProperty::FontFamily(FontFamily::List(Cow::Owned(all)))
+        };
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, 1.0, false);
-        builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Owned(families))));
+        builder.push_default(families(&style.family));
         builder.push_default(StyleProperty::FontSize(size));
         // Fixed, so that a fallback font does not change the spacing of a table.
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.25)));
@@ -238,6 +265,21 @@ impl Shaper {
         }
         if style.italic {
             builder.push_default(StyleProperty::FontStyle(FontStyle::Italic));
+        }
+        let mut start = 0;
+        for span in spans {
+            let (range, style) = (start..span.end, &span.style);
+            start = span.end;
+            if range.is_empty() {
+                continue;
+            }
+            let weight = if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+            let slope = if style.italic { FontStyle::Italic } else { FontStyle::Normal };
+            builder.push(families(&style.family), range.clone());
+            builder.push(StyleProperty::FontSize(style.size as f32 / 100.0), range.clone());
+            builder.push(StyleProperty::FontWeight(weight), range.clone());
+            builder.push(StyleProperty::FontStyle(slope), range.clone());
+            builder.push(StyleProperty::Brush(span.color), range);
         }
         let mut layout = builder.build(text);
         let alignment = match align {
@@ -258,10 +300,24 @@ impl Shaper {
             let mut x = metrics.offset;
             let mut runs = Vec::new();
             for run in line.runs() {
-                let start = x;
-                let mut glyphs: Vec<Glyph> = Vec::with_capacity(run.len());
+                let font = run.font();
+                let font = FontFace { data: font.data.clone(), index: font.index };
+                let begin = |x, color| GlyphRun {
+                    font: font.clone(),
+                    size: run.font_size(),
+                    x,
+                    glyphs: Vec::new(),
+                    color,
+                };
+                let mut part: Option<GlyphRun> = None;
                 for cluster in run.visual_clusters() {
                     let range = cluster.text_range();
+                    let color = (!spans.is_empty()).then(|| cluster.style().brush);
+                    // One font can go on through several colors.
+                    if let Some(done) = part.take_if(|p| p.color != color) {
+                        runs.push(done);
+                    }
+                    let glyphs = &mut part.get_or_insert_with(|| begin(x, color)).glyphs;
                     if cluster.is_ligature_continuation() {
                         if let Some(last) = glyphs.last_mut() {
                             last.end = last.end.max(range.end as u32);
@@ -284,13 +340,8 @@ impl Shaper {
                         x += glyph.advance;
                     }
                 }
-                let font = run.font();
-                runs.push(GlyphRun {
-                    font: FontFace { data: font.data.clone(), index: font.index },
-                    size: run.font_size(),
-                    x: start,
-                    glyphs,
-                });
+                // A new line has nothing to draw.
+                runs.extend(part.filter(|p| !p.glyphs.is_empty()));
             }
             lines.push(ShapedLine {
                 top,

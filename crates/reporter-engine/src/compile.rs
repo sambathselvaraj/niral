@@ -54,9 +54,19 @@ pub(crate) enum CKind {
 }
 
 pub(crate) struct CText {
+    /// At least one. What a part does not say about its look comes from `style`.
+    pub parts: Vec<CPart>,
+    pub style: CStyle,
+}
+
+pub(crate) struct CPart {
     pub text: CProp<Arc<str>>,
     pub format: Arc<str>,
-    pub style: CStyle,
+    pub family: Option<Arc<str>>,
+    pub size: Option<CProp<f32>>,
+    pub bold: Option<CProp<bool>>,
+    pub italic: Option<CProp<bool>>,
+    pub color: Option<CProp<Color>>,
 }
 
 pub(crate) type CBorders = [Option<(Um, CProp<Color>)>; 4];
@@ -312,8 +322,8 @@ impl Compiler<'_> {
         })
     }
 
-    fn style(&mut self, component: &str, style: &Style) -> CStyle {
-        let family = match &style.font {
+    fn family(&mut self, component: &str, font: &FontFamily) -> Arc<str> {
+        match font {
             FontFamily::Sans => SANS,
             FontFamily::Serif => SERIF,
             FontFamily::Mono => MONO,
@@ -323,13 +333,39 @@ impl Compiler<'_> {
                 }
                 name
             }
-        };
-        if matches!(style.size, Prop::Literal(size) if !(1.0..=500.0).contains(&size)) {
+        }
+        .into()
+    }
+
+    fn size(&mut self, component: &str, size: &Prop<f32>) -> CProp<f32> {
+        if matches!(size, Prop::Literal(size) if !(1.0..=500.0).contains(size)) {
             self.problem(component, "the font size must be between 1 and 500");
         }
+        self.prop(component, "font size", size, 9.0)
+    }
+
+    fn text(&mut self, name: &str, t: &TextBox) -> CText {
+        if !t.parts.is_empty() && (!t.text.is_empty() || t.format.is_some()) {
+            self.problem(name, "a text made of parts has no text or format besides them");
+        }
+        let whole = TextPart { text: t.text.clone(), format: t.format.clone(), ..<_>::default() };
+        let parts = if t.parts.is_empty() { std::slice::from_ref(&whole) } else { &t.parts };
+        let part = |p: &TextPart| CPart {
+            text: self.text_prop(name, "text", &p.text),
+            format: p.format.as_deref().unwrap_or_default().into(),
+            family: p.font.as_ref().map(|f| self.family(name, f)),
+            size: p.size.as_ref().map(|s| self.size(name, s)),
+            bold: p.bold.as_ref().map(|b| self.prop(name, "bold", b, false)),
+            italic: p.italic.as_ref().map(|i| self.prop(name, "italic", i, false)),
+            color: p.color.as_ref().map(|c| self.color(name, "colour", c)),
+        };
+        CText { parts: parts.iter().map(part).collect(), style: self.style(name, &t.style) }
+    }
+
+    fn style(&mut self, component: &str, style: &Style) -> CStyle {
         CStyle {
-            family: family.into(),
-            size: self.prop(component, "font size", &style.size, 9.0),
+            family: self.family(component, &style.font),
+            size: self.size(component, &style.size),
             bold: self.prop(component, "bold", &style.bold, false),
             italic: self.prop(component, "italic", &style.italic, false),
             color: self.color(component, "colour", &style.color),
@@ -372,11 +408,7 @@ impl Compiler<'_> {
 
     fn kind(&mut self, name: &str, kind: &ItemKind, place: Place) -> CKind {
         match kind {
-            ItemKind::Text(t) => CKind::Text(Box::new(CText {
-                text: self.text_prop(name, "text", &t.text),
-                format: t.format.as_deref().unwrap_or_default().into(),
-                style: self.style(name, &t.style),
-            })),
+            ItemKind::Text(t) => CKind::Text(Box::new(self.text(name, t))),
             ItemKind::Line(l) => {
                 CKind::Line { thickness: l.thickness, color: self.color(name, "colour", &l.color) }
             }

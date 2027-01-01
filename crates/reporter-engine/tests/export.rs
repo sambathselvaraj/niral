@@ -243,3 +243,14 @@ fn files_are_reproducible() {
     let bytes = || export(&report, &data, false).unwrap().bytes;
     assert!(bytes() == bytes());
 }
+
+#[test]
+fn parts_of_a_text_are_one_cell() {
+    let mut table = table(&[("", None)]);
+    table["rows"][0]["cells"][0]["content"]["parts"] =
+        json!([{"text": "=fields.k"}, {"text": ": "}, {"text": "=fields.n", "format": "N2"}]);
+    assert_eq!(
+        csv(&report(json!([table])), &rows(&[("a", 1), ("b", 2)])),
+        "a: 1.00\r\nb: 2.00\r\n"
+    );
+}

@@ -465,3 +465,66 @@ fn mistakes_in_a_transform_are_found_without_data() {
     assert_eq!(problems.len(), 1);
     assert_eq!((problems[0].component.as_str(), problems[0].line), ("D, transform", 2));
 }
+
+#[test]
+fn parts_of_a_text_have_their_own_look() {
+    let parts = json!([
+        {"text": "Total: "},
+        {"text": "=sum(fields.n)", "format": "N2", "bold": true, "color": "#cc0000"},
+        {"text": "\nfor "},
+        {"text": "=fields.k", "italic": "=fields.n > 0", "size": 18}
+    ]);
+    let mut item = text("A", 0, 5000, "");
+    item["parts"] = parts;
+    let out = layout(&report(json!([item])), &rows(&[("Ann", 1), ("Bob", 2)]));
+    assert_eq!(out.warnings, []);
+    assert_eq!(out.texts(), [["Total: 3.00", "for Ann"]]);
+    let prims = out.prims(0);
+    let lines: Vec<_> = prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Text { text, line, .. } => Some(&text.lines[*line]),
+            _ => None,
+        })
+        .collect();
+    let looks = |line: usize| -> Vec<_> {
+        let runs = lines[line].runs.iter();
+        runs.map(|r| (r.size, r.color.unwrap().0, r.glyphs.len())).collect()
+    };
+    assert_eq!(looks(0), [(9.0, [0, 0, 0], 7), (9.0, [0xcc, 0, 0], 4)]);
+    assert_eq!(looks(1), [(9.0, [0, 0, 0], 4), (18.0, [0, 0, 0], 3)]);
+    assert!(lines[1].height > lines[0].height, "the larger part needs more room");
+    // The bold part has another font, and starts where the first one ends.
+    let [first, second] = &lines[0].runs[..] else { panic!() };
+    assert_ne!(first.font.data.id(), second.font.data.id());
+    let end = first.x + first.glyphs.iter().map(|g| g.advance).sum::<f32>();
+    assert!((end - second.x).abs() < 0.01, "{end} {}", second.x);
+}
+
+#[test]
+fn a_color_can_change_within_one_font() {
+    let mut item = text("A", 0, 5000, "");
+    item["parts"] = json!([{"text": "one"}, {"text": "two", "color": "red"}, {"text": "three"}]);
+    let out = layout(&report(json!([item])), &rows(&[]));
+    let Prim::Text { text, .. } = &out.prims(0)[0] else { panic!() };
+    let runs: Vec<_> = text.lines[0].runs.iter().map(|r| r.glyphs.len()).collect();
+    assert_eq!((runs, &*text.text), (vec![3, 3, 5], "onetwothree"));
+}
+
+#[test]
+fn parts_and_a_text_do_not_mix() {
+    let mut item = text("A", 0, 5000, "both");
+    item["parts"] = json!([{"text": "one", "size": 0}]);
+    let problems = match try_layout(&report(json!([item])), &rows(&[])) {
+        Err(RenderError::Invalid(problems)) => problems,
+        other => panic!("{other:?}"),
+    };
+    let messages: Vec<_> = problems.iter().map(|p| p.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "a text made of parts has no text or format besides them",
+            "the font size must be between 1 and 500"
+        ]
+    );
+}

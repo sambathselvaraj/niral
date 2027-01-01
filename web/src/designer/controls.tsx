@@ -106,6 +106,43 @@ export function ExpressionText({ placeholder, ...props }: ExpressionProps & { pl
   );
 }
 
+const FORMATS = [
+  ["", "Automatic"],
+  ["N0", "1,234"],
+  ["N2", "1,234.56"],
+  ["C2", "Currency"],
+  ["P1", "Percent"],
+  ["d", "Short date"],
+  ["D", "Long date"],
+  ["g", "Date and time"],
+] as const;
+
+/** How a number or date is written. */
+export function FormatControl({ value, onChange }: { value: string | null; onChange: (format: string | null) => void }) {
+  const known = FORMATS.some(([f]) => f === (value ?? ""));
+  return (
+    <Prop label="Format">
+      {(id) => (
+        <>
+          <Select
+            id={id}
+            value={known ? (value ?? "") : "custom"}
+            options={[...FORMATS, ["custom", "Custom"] as const] as [string, string][]}
+            onChange={(f) => onChange(f === "custom" ? (value ?? "yyyy-MM-dd") : f || null)}
+          />
+          <DraftInput
+            aria-label="Format code"
+            title="For example N2, C0, P1, d or yyyy-MM-dd"
+            className="short"
+            value={value ?? ""}
+            onCommit={(f) => onChange(f.trim() || null)}
+          />
+        </>
+      )}
+    </Prop>
+  );
+}
+
 const KEEP = [
   ["all", "All"],
   ["largest", "The largest"],
